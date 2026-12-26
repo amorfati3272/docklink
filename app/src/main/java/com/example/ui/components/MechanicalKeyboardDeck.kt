@@ -548,24 +548,11 @@ private fun LockLed(label: String, active: Boolean) {
 
 @Composable
 private fun MechToolbarChip(label: String, onClick: () -> Unit, tag: String) {
-    Surface(
+    DockCompactLabelButton(
+        label = label,
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.heightIn(min = 38.dp).testTag(tag)
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
+        modifier = Modifier.testTag(tag)
+    )
 }
 
 @Composable

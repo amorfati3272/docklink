@@ -39,7 +39,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -52,6 +54,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,11 +83,10 @@ import com.example.core.link.WifiAudioSource
 import com.example.core.model.RemoteMode
 import com.example.data.AppThemeMode
 import com.example.ui.DockViewModel
+import com.example.ui.components.LocalIsAndroidTv
 import com.example.ui.components.StartupGuideDeckBanner
 import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
-import com.example.ui.icons.DucklingLaunchSplash
-import com.example.ui.icons.DucklingMascotVariant
 import com.example.ui.theme.DockLinkTheme
 import com.example.ui.theme.LightBg
 import com.example.ui.theme.ObsidianBg
@@ -383,6 +385,8 @@ private fun DockLinkApp(
     val embeddedTailnetState by viewModel.embeddedTailnetState.collectAsStateWithLifecycle()
     val embeddedWireGuardState by viewModel.embeddedWireGuardState.collectAsStateWithLifecycle()
     val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
+    val castReceiverState by viewModel.castReceiverState.collectAsStateWithLifecycle()
+    val showCastStageOverlay by viewModel.showCastStageOverlay.collectAsStateWithLifecycle()
     val powerBudgetState by viewModel.powerBudgetState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
@@ -688,11 +692,6 @@ private fun DockLinkApp(
                     onEnableHid = ::requestEnableBluetoothHid,
                     onMakeDiscoverable = ::requestBluetoothDiscoverable
                 )
-                DucklingLaunchSplash(
-                    variant = DucklingMascotVariant.DOCK_WEAR,
-                    appLabel = stringResource(R.string.app_name),
-                    compact = true
-                )
             }
             return@DockLinkTheme
         }
@@ -772,8 +771,11 @@ private fun DockLinkApp(
                     }
                 )
         ) {
-            val useNavRail = isTv || maxWidth >= 600.dp
+            val isPhoneLandscape = !isTv && maxWidth > maxHeight && maxHeight < 520.dp
+            val useNavRail = isTv || maxWidth >= 600.dp || isPhoneLandscape
+            val showRailLabels = !(isPhoneLandscape && maxHeight < 420.dp)
 
+            CompositionLocalProvider(LocalIsAndroidTv provides isTv) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = if (ambientDestination != null) Color.Transparent else MaterialTheme.colorScheme.background,
@@ -877,8 +879,11 @@ private fun DockLinkApp(
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface
                         ) {
-                            DockDestination.entries.forEach { dest ->
-                                val selected = currentRoute == dest.route
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState())
+                            ) {
+                                DockDestination.entries.forEach { dest ->
+                                    val selected = currentRoute == dest.route
                                     val label = dest.labelText()
                                     NavigationRailItem(
                                         selected = selected,
@@ -889,16 +894,21 @@ private fun DockLinkApp(
                                                 contentDescription = label
                                             )
                                         },
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        label = if (showRailLabels) {
+                                            {
+                                                Text(
+                                                    text = label,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        } else {
+                                            null
                                         },
-                                    modifier = Modifier.testTag("nav_rail_${dest.route}")
-                                )
+                                        modifier = Modifier.testTag("nav_rail_${dest.route}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -1042,14 +1052,36 @@ private fun DockLinkApp(
                 systemWireGuardActive = uiState.networkSnapshot.isWireGuardVpnActive,
                 embeddedTailnetState = embeddedTailnetState,
                 embeddedWireGuardState = embeddedWireGuardState,
+                adbDeviceConnected = adbState == com.example.core.model.AdbConnectionState.CONNECTED,
+                adbDeviceLabel = connectedEndpoint,
+                onCastToLocalStage = { url, title, mime ->
+                    viewModel.closeBuiltInBrowser()
+                    viewModel.castReceiverDelegate.castManualUrl(
+                        url = url,
+                        title = title,
+                        mimeType = mime,
+                        openStage = true
+                    )
+                },
+                onCastToAdbDevice = viewModel::castUrlToLinkedAdbDevice,
+                onNotify = viewModel::showBanner,
                 resolveHomeServerHost = viewModel::resolveHomeServerHost,
                 onClose = viewModel::closeBuiltInBrowser
             )
 
-            DucklingLaunchSplash(
-                variant = DucklingMascotVariant.DOCK_LINK,
-                appLabel = stringResource(R.string.app_name)
-            )
+            if (showCastStageOverlay) {
+                com.example.ui.components.CastReceiverStageDialog(
+                    state = castReceiverState,
+                    onStartReceiver = { viewModel.castReceiverDelegate.start() },
+                    onTogglePlayPause = viewModel.castReceiverDelegate::togglePlayPause,
+                    onSeekTo = viewModel.castReceiverDelegate::seekTo,
+                    onUpdatePlaybackTelemetry = viewModel.castReceiverDelegate::updatePlaybackTelemetry,
+                    onSetVolume = viewModel.castReceiverDelegate::setVolume,
+                    onStopMedia = viewModel.castReceiverDelegate::stopActiveMedia,
+                    onClose = viewModel.castReceiverDelegate::closeStage
+                )
+            }
+            }
         }
     }
 }

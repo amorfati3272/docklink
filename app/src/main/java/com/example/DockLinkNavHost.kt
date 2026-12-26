@@ -332,7 +332,9 @@ internal fun DockLinkNavHost(
     val featureModulesState by viewModel.featureModulesState.collectAsStateWithLifecycle()
     val moonlightSessionState by viewModel.moonlightSessionState.collectAsStateWithLifecycle()
     val moonlightHostState by viewModel.moonlightHostState.collectAsStateWithLifecycle()
+    val castReceiverState by viewModel.castReceiverState.collectAsStateWithLifecycle()
     val wifiAudioState by viewModel.wifiAudioState.collectAsStateWithLifecycle()
+    val sndcpyRemoteStatus by viewModel.sndcpyRemoteStatus.collectAsStateWithLifecycle()
     val hostVolumeState by viewModel.hostVolumeState.collectAsStateWithLifecycle()
     val vncSessionState by viewModel.vncSessionState.collectAsStateWithLifecycle()
     val vncFramebuffer by viewModel.vncFramebuffer.collectAsStateWithLifecycle()
@@ -502,7 +504,9 @@ internal fun DockLinkNavHost(
                         fallbackLan = settings.sunshineHost,
                         fallbackTailnet = settings.moonlightVPlusConfig.tailnetHost,
                         fallbackWg = settings.wireguardConfig.peerIp
-                    ).trim()
+                    ).trim(),
+                    castReceiverRunning = castReceiverState.running,
+                    castReceiverEndpoint = castReceiverState.webCasterUrl ?: castReceiverState.lanIp.takeIf { it.isNotBlank() }
                 ),
                 onUseCaseStepAction = { action ->
                     when (action) {
@@ -726,6 +730,39 @@ internal fun DockLinkNavHost(
                             viewModel.setLastControlInputMode("air_mouse")
                             onSetPendingControlMode("air_mouse")
                             onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.CAST_RECEIVER_TV -> {
+                            val nextCfg = castReceiverState.config.copy(
+                                enableAirPlay = true,
+                                enableGoogleCast = true,
+                                enableDlna = true,
+                                enableMiracast = true,
+                                autoOpenIncomingMedia = true
+                            )
+                            viewModel.castReceiverDelegate.start(overrideConfig = nextCfg, openStage = true)
+                        }
+                        com.example.ui.components.DockUseCasePreset.WEB_VIDEO_CASTER -> {
+                            viewModel.openInBuiltInBrowser(
+                                url = "https://www.youtube.com",
+                                title = "Web Video Caster"
+                            )
+                        }
+                        com.example.ui.components.DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER -> {
+                            val nextCfg = castReceiverState.config.copy(
+                                enableAirPlay = true,
+                                enableDlna = true,
+                                autoOpenIncomingMedia = true
+                            )
+                            viewModel.castReceiverDelegate.start(overrideConfig = nextCfg, openStage = true)
+                        }
+                        com.example.ui.components.DockUseCasePreset.WIRELESS_PRESENTATION_HUB -> {
+                            val nextCfg = castReceiverState.config.copy(
+                                enableAirPlay = true,
+                                enableGoogleCast = true,
+                                enableDlna = true,
+                                autoOpenIncomingMedia = true
+                            )
+                            viewModel.castReceiverDelegate.start(overrideConfig = nextCfg, openStage = true)
                         }
                     }
                 },
@@ -1044,6 +1081,13 @@ internal fun DockLinkNavHost(
                 onSetWifiAudioGain = viewModel::setWifiAudioGain,
                 onSetWifiAudioDelay = viewModel::setWifiAudioDelay,
                 onRefreshWifiAudioIp = viewModel::refreshWifiAudioIp,
+                sndcpyRemoteStatus = sndcpyRemoteStatus,
+                onRefreshSndcpyStatus = viewModel::refreshRemoteSndcpyStatus,
+                onDownloadAndInstallSndcpy = viewModel::downloadAndInstallSndcpyOnTarget,
+                onOpenSndcpyGitHub = viewModel::openSndcpyGitHubReleases,
+                onToggleSndcpyHiddenOnTv = viewModel::setSndcpyHiddenOnTarget,
+                onToggleSndcpyAutoHide = viewModel::setSndcpyAutoHideWhenIdle,
+                onUninstallSndcpyFromTv = viewModel::uninstallSndcpyFromTarget,
                 onSetBrightness = viewModel.deviceLink::setBrightness,
                 onSetAutoBrightness = viewModel.deviceLink::setAutoBrightness,
                 onSetScreenTimeout = viewModel.deviceLink::setScreenTimeout,
@@ -1082,6 +1126,7 @@ internal fun DockLinkNavHost(
                     )
                 },
                 onRunShellCommand = { cmd -> viewModel.runTerminalCommand(DockTerminalContext.LINK, cmd) },
+                onRunRemoteAdbShell = viewModel::runRemoteAdbShell,
                 termuxInstalled = uiState.installedStatus.termuxInstalled,
                 onOpenTermux = viewModel::openExternalTermux,
                 clipboardAllowedForTarget = remember(
@@ -1672,6 +1717,8 @@ internal fun DockLinkNavHost(
                 onPairEmbeddedLocalAdb = viewModel::pairEmbeddedLocalAdb,
                 onConnectEmbeddedLocalAdb = viewModel::connectEmbeddedLocalAdb,
                 onDisconnectEmbeddedLocalAdb = viewModel::disconnectEmbeddedLocalAdb,
+                onRunLocalAdbShell = viewModel::runLocalAdbShell,
+                onRunRemoteAdbShell = viewModel::runRemoteAdbShell,
                 moonlightHostState = moonlightHostState,
                 onStartMoonlightHost = {
                     val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
@@ -1689,6 +1736,14 @@ internal fun DockLinkNavHost(
                 onUnpairMoonlightHostClient = viewModel::unpairMoonlightHostClient,
                 onUnpairAllMoonlightHostClients = viewModel::unpairAllMoonlightHostClients,
                 onUpdateMoonlightHostConfig = viewModel::updateMoonlightHostConfig,
+                castReceiverState = castReceiverState,
+                onStartCastReceiver = { viewModel.castReceiverDelegate.start() },
+                onStopCastReceiver = viewModel.castReceiverDelegate::stop,
+                onOpenCastReceiverStage = { viewModel.castReceiverDelegate.openStage(autoStartIfStopped = true) },
+                onCastManualUrl = { url, title ->
+                    viewModel.castReceiverDelegate.castManualUrl(url = url, title = title, openStage = true)
+                },
+                onUpdateCastReceiverConfig = viewModel.castReceiverDelegate::updateConfig,
                 onSendClipboardToTarget = viewModel::sendRemoteText,
                 onUpdateWebHubPort = viewModel::updateWebHubPort,
                 onSetAllowRemoteAdbShell = viewModel::setAllowRemoteAdbShell,

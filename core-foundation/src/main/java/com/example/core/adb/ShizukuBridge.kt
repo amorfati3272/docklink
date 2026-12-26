@@ -213,6 +213,7 @@ class ShizukuBridge(
      */
     suspend fun runShell(command: String): Result<String> = withContext(Dispatchers.IO) {
         val st = refreshStatus()
+        var externalFailure: Throwable? = null
         if (st.isExternalShizukuReady) {
             val externalResult = runCatching {
                 val method = Shizuku::class.java.getDeclaredMethod(
@@ -229,6 +230,7 @@ class ShizukuBridge(
                 if (out.isNotBlank()) out.trim() else err.trim()
             }
             if (externalResult.isSuccess) return@withContext externalResult
+            externalFailure = externalResult.exceptionOrNull()
         }
 
         if (embeddedAdbClient.isConnected()) {
@@ -239,11 +241,12 @@ class ShizukuBridge(
             return@withContext localRes
         }
 
-        Result.failure(
-            IllegalStateException(
-                "Local privileged bridge inactive. Connect Local ADB (127.0.0.1) or authorize external Shizuku."
-            )
-        )
+        val reason = if (externalFailure != null) {
+            "External Shizuku restricted direct shell (${externalFailure.javaClass.simpleName}); connect Local Wireless ADB (127.0.0.1) in DockLink for full UID 2000 shell access."
+        } else {
+            "Local privileged bridge inactive. Connect Local ADB (127.0.0.1) or authorize external Shizuku."
+        }
+        Result.failure(IllegalStateException(reason))
     }
 
     /**

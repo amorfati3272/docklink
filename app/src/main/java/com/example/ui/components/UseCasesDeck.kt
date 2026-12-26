@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.icons.filled.AutoAwesome
+import com.example.ui.icons.filled.Cast
 import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.DeveloperBoard
 import com.example.ui.icons.filled.GraphicEq
@@ -240,11 +241,45 @@ enum class DockUseCasePreset(
         badgeRes = R.string.use_case_air_cinema_badge,
         icon = Icons.Filled.Sensors,
         secondaryIcon = Icons.Filled.Headphones
+    ),
+    CAST_RECEIVER_TV(
+        id = "cast_receiver_tv",
+        titleRes = R.string.use_case_cast_receiver_title,
+        subtitleRes = R.string.use_case_cast_receiver_desc,
+        badgeRes = R.string.use_case_cast_receiver_badge,
+        icon = Icons.Filled.Cast,
+        secondaryIcon = Icons.Filled.Tv
+    ),
+    WEB_VIDEO_CASTER(
+        id = "web_video_caster",
+        titleRes = R.string.use_case_web_video_caster_title,
+        subtitleRes = R.string.use_case_web_video_caster_desc,
+        badgeRes = R.string.use_case_web_video_caster_badge,
+        icon = Icons.Filled.Public,
+        secondaryIcon = Icons.Filled.Cast
+    ),
+    AIRPLAY_MEDIA_SPEAKER(
+        id = "airplay_media_speaker",
+        titleRes = R.string.use_case_airplay_media_title,
+        subtitleRes = R.string.use_case_airplay_media_desc,
+        badgeRes = R.string.use_case_airplay_media_badge,
+        icon = Icons.Filled.Cast,
+        secondaryIcon = Icons.Filled.Headphones
+    ),
+    WIRELESS_PRESENTATION_HUB(
+        id = "wireless_presentation_hub",
+        titleRes = R.string.use_case_wireless_presenter_title,
+        subtitleRes = R.string.use_case_wireless_presenter_desc,
+        badgeRes = R.string.use_case_wireless_presenter_badge,
+        icon = Icons.Filled.Slideshow,
+        secondaryIcon = Icons.Filled.Cast
     );
 
     companion object {
         val DEFAULT_ENABLED_IDS: Set<String> = setOf(
             SCREEN_MIRROR.id,
+            CAST_RECEIVER_TV.id,
+            WEB_VIDEO_CASTER.id,
             BEDSIDE_TRACKPAD.id,
             WIRELESS_KEYBOARD.id,
             WIRELESS_GAMEPAD.id,
@@ -283,6 +318,10 @@ internal fun useCaseAccentColor(preset: DockUseCasePreset) = when (preset) {
     DockUseCasePreset.WEB_BRIDGE_STUDIO -> MaterialTheme.colorScheme.tertiary
     DockUseCasePreset.PRO_STREAM_STUDIO -> MaterialTheme.colorScheme.secondary
     DockUseCasePreset.AIR_CINEMA_SUITE -> MaterialTheme.colorScheme.primary
+    DockUseCasePreset.CAST_RECEIVER_TV -> MaterialTheme.colorScheme.secondary
+    DockUseCasePreset.WEB_VIDEO_CASTER -> MaterialTheme.colorScheme.primary
+    DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER -> MaterialTheme.colorScheme.tertiary
+    DockUseCasePreset.WIRELESS_PRESENTATION_HUB -> MaterialTheme.colorScheme.secondary
 }
 
 @Composable

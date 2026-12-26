@@ -45,17 +45,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.link.WifiAudioCodec
 import com.example.core.link.WifiAudioConfig
@@ -63,15 +64,17 @@ import com.example.core.link.WifiAudioPacketCodec
 import com.example.core.link.WifiAudioRole
 import com.example.core.link.WifiAudioSource
 import com.example.core.link.WifiAudioState
-import com.example.core.scrcpy.SndcpyCaptureActivity
-import com.example.core.scrcpy.SndcpyHostRuntime
-import com.example.core.scrcpy.SndcpyHostService
+import com.example.ui.SndcpyRemoteStatus
+import com.example.ui.components.DockCompactPrimaryButton
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.ContentCopy
+import com.example.ui.icons.filled.Download
 import com.example.ui.icons.filled.GraphicEq
 import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.MusicNote
 import com.example.ui.icons.filled.Speaker
 import com.example.ui.icons.filled.Stop
+import com.example.ui.icons.filled.Tv
 import com.example.ui.icons.filled.VolumeOff
 import com.example.ui.icons.filled.VolumeUp
 import com.example.ui.theme.MonoTextStyle
@@ -95,11 +98,22 @@ fun WifiAudioCard(
     onSetGainPct: (Int) -> Unit,
     onSetDelayMs: (Int) -> Unit = {},
     onRefreshIp: () -> Unit = {},
+    isAdbConnected: Boolean = false,
+    sndcpyRemoteStatus: SndcpyRemoteStatus = SndcpyRemoteStatus(),
+    onRefreshSndcpyStatus: () -> Unit = {},
+    onDownloadAndInstallSndcpy: () -> Unit = {},
+    onOpenSndcpyGitHub: () -> Unit = {},
+    onPickSndcpyApk: () -> Unit = {},
+    onToggleSndcpyHiddenOnTv: (Boolean) -> Unit = {},
+    onToggleSndcpyAutoHide: (Boolean) -> Unit = {},
+    onUninstallSndcpyFromTv: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val sndcpyHostState by SndcpyHostRuntime.state.collectAsStateWithLifecycle()
+    val copyToClipboard: (String) -> Unit = { text ->
+        context.getSystemService(ClipboardManager::class.java)
+            ?.setPrimaryClip(ClipData.newPlainText("DockLink", text))
+    }
     var roleId by rememberSaveable { mutableStateOf(state.role.id) }
     var sourceId by rememberSaveable {
         mutableStateOf(
@@ -239,7 +253,7 @@ fun WifiAudioCard(
                         )
                     }
                     IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(endpointLabel)) },
+                        onClick = { copyToClipboard(endpointLabel) },
                         modifier = Modifier.testTag("wifi_audio_copy_endpoint_btn")
                     ) {
                         Icon(
@@ -608,13 +622,13 @@ fun WifiAudioCard(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(12.dp))
 
-        // Embedded sndcpy host (localabstract:sndcpy) — serve internal Android 10+ audio directly over ADB
+        // TV / Target sndcpy Helper (GitHub Download -> Wireless ADB Install, Hide on TV, Uninstall)
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(
                 1.dp,
-                if (sndcpyHostState.isRunning) MaterialTheme.colorScheme.primary
+                if (sndcpyRemoteStatus.isInstalled == true) MaterialTheme.colorScheme.secondary
                 else MaterialTheme.colorScheme.outlineVariant
             ),
             modifier = Modifier
@@ -634,15 +648,15 @@ fun WifiAudioCard(
                     Icon(
                         imageVector = Icons.Filled.MusicNote,
                         contentDescription = null,
-                        tint = if (sndcpyHostState.isRunning) {
-                            MaterialTheme.colorScheme.primary
+                        tint = if (sndcpyRemoteStatus.isInstalled == true) {
+                            MaterialTheme.colorScheme.secondary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = stringResource(R.string.wifi_audio_sndcpy_host_title),
+                        text = stringResource(R.string.wifi_audio_sndcpy_tv_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -650,93 +664,187 @@ fun WifiAudioCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    IconButton(
+                        onClick = onRefreshSndcpyStatus,
+                        enabled = isAdbConnected && !sndcpyRemoteStatus.isBusy,
+                        modifier = Modifier.testTag("wifi_audio_sndcpy_refresh_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.wifi_audio_sndcpy_tv_refresh_cd),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 Text(
-                    text = if (sndcpyHostState.isSupported) {
-                        stringResource(R.string.wifi_audio_sndcpy_host_desc)
-                    } else {
-                        stringResource(R.string.wifi_audio_sndcpy_host_api29)
-                    },
+                    text = stringResource(R.string.wifi_audio_sndcpy_tv_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (sndcpyHostState.isRunning || !sndcpyHostState.error.isNullOrBlank()) {
-                    val statusLine = when {
-                        !sndcpyHostState.error.isNullOrBlank() -> sndcpyHostState.error.orEmpty()
-                        sndcpyHostState.bytesSent > 0L -> stringResource(
-                            R.string.wifi_audio_sndcpy_host_stats_fmt,
-                            sndcpyHostState.statusDetail,
-                            sndcpyHostState.bytesSent / 1024L
-                        )
-                        else -> sndcpyHostState.statusDetail
-                    }
+                val badgeText = when {
+                    !sndcpyRemoteStatus.error.isNullOrBlank() -> sndcpyRemoteStatus.error.orEmpty()
+                    sndcpyRemoteStatus.statusMessage.isNotBlank() -> sndcpyRemoteStatus.statusMessage
+                    !isAdbConnected -> stringResource(R.string.wifi_audio_sndcpy_tv_connect_hint)
+                    sndcpyRemoteStatus.isInstalled == true && sndcpyRemoteStatus.isHiddenOnLauncher ->
+                        stringResource(R.string.wifi_audio_sndcpy_tv_status_hidden)
+                    sndcpyRemoteStatus.isInstalled == true ->
+                        stringResource(R.string.wifi_audio_sndcpy_tv_status_installed)
+                    sndcpyRemoteStatus.isInstalled == false ->
+                        stringResource(R.string.wifi_audio_sndcpy_tv_status_missing)
+                    else -> ""
+                }
+                if (badgeText.isNotBlank()) {
                     Text(
-                        text = statusLine,
+                        text = badgeText,
                         style = MonoTextStyle,
-                        color = if (!sndcpyHostState.error.isNullOrBlank()) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.secondary
+                        color = when {
+                            !sndcpyRemoteStatus.error.isNullOrBlank() -> MaterialTheme.colorScheme.error
+                            sndcpyRemoteStatus.isInstalled == true -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("wifi_audio_sndcpy_status")
                     )
                 }
 
-                if (sndcpyHostState.isRunning) {
-                    Button(
-                        onClick = { SndcpyHostService.stop(context) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("wifi_audio_sndcpy_toggle_btn")
-                    ) {
+                DockCompactPrimaryButton(
+                    onClick = onDownloadAndInstallSndcpy,
+                    enabled = isAdbConnected && !sndcpyRemoteStatus.isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wifi_audio_sndcpy_install_btn")
+                ) {
+                    if (sndcpyRemoteStatus.isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
                         Icon(
-                            imageVector = Icons.Filled.Stop,
+                            imageVector = Icons.Filled.Download,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.wifi_audio_sndcpy_host_stop),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
-                } else {
-                    OutlinedButton(
-                        onClick = { SndcpyCaptureActivity.launch(context) },
-                        enabled = sndcpyHostState.isSupported,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.wifi_audio_sndcpy_tv_install_btn),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenSndcpyGitHub,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.wifi_audio_sndcpy_tv_github_btn),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
                         modifier = Modifier
-                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("wifi_audio_sndcpy_toggle_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.wifi_audio_sndcpy_host_start),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                            .testTag("wifi_audio_sndcpy_github_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        enabled = isAdbConnected && !sndcpyRemoteStatus.isBusy,
+                        onClick = onPickSndcpyApk,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.wifi_audio_sndcpy_tv_pick_apk_btn),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("wifi_audio_sndcpy_pick_apk_btn")
+                    )
+                    FilterChip(
+                        selected = sndcpyRemoteStatus.isHiddenOnLauncher,
+                        enabled = isAdbConnected && !sndcpyRemoteStatus.isBusy,
+                        onClick = { onToggleSndcpyHiddenOnTv(!sndcpyRemoteStatus.isHiddenOnLauncher) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Tv,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(
+                                    if (sndcpyRemoteStatus.isHiddenOnLauncher) {
+                                        R.string.wifi_audio_sndcpy_tv_show_btn
+                                    } else {
+                                        R.string.wifi_audio_sndcpy_tv_hide_btn
+                                    }
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("wifi_audio_sndcpy_hide_toggle_btn")
+                    )
+                    FilterChip(
+                        selected = sndcpyRemoteStatus.autoHideWhenIdle,
+                        onClick = { onToggleSndcpyAutoHide(!sndcpyRemoteStatus.autoHideWhenIdle) },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.wifi_audio_sndcpy_tv_autohide_chip),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("wifi_audio_sndcpy_autohide_chip")
+                    )
+                    FilterChip(
+                        selected = false,
+                        enabled = isAdbConnected && !sndcpyRemoteStatus.isBusy,
+                        onClick = onUninstallSndcpyFromTv,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.wifi_audio_sndcpy_tv_uninstall_btn),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("wifi_audio_sndcpy_uninstall_btn")
+                    )
                 }
             }
         }

@@ -12,11 +12,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class Scrcpy3VirtualDisplayAndDeskflowTest {
+class ScrcpyVirtualDisplayAndDeskflowTest {
 
     @Test
-    fun buildManagedServerArgs_virtualDisplayUsesScrcpy334AndNewDisplayFlags() {
-        assertEquals("3.3.4", ScrcpySessionClient.SCRCPY_SERVER_VERSION)
+    fun buildManagedServerArgs_virtualDisplayUsesScrcpy52AndNewDisplayFlags() {
+        assertEquals("5.2", ScrcpySessionClient.SCRCPY_SERVER_VERSION)
+        assertEquals("scrcpy-server-v5.2.jar", ScrcpySessionClient.BUNDLED_SCRCPY_SERVER_ASSET)
+        assertEquals(
+            "/data/local/tmp/docklink-scrcpy-server-5.2.jar",
+            ScrcpySessionClient.TEMP_REMOTE_SCRCPY_SERVER_PATH
+        )
 
         val args = ScrcpySessionClient.buildManagedServerArgs(
             config = StreamConfig(
@@ -26,15 +31,19 @@ class Scrcpy3VirtualDisplayAndDeskflowTest {
                 dpi = 320,
                 maxFps = 60,
                 bitrateMbps = 12f,
-                videoCodec = VideoCodecType.HEVC
+                videoCodec = VideoCodecType.HEVC,
+                vdDesktopMode = true
             ),
             controlOnly = false
         )
 
-        assertEquals("3.3.4", args.first())
+        assertEquals("5.2", args.first())
+        assertTrue("send_stream_meta=true" in args)
         assertTrue("new_display=1920x1080/320" in args)
         assertTrue("vd_destroy_content=true" in args)
         assertTrue("display_ime_policy=local" in args)
+        assertTrue("vd_name=DockLink" in args)
+        assertTrue("vd_desktop_mode=true" in args)
         assertTrue("video=true" in args)
         assertTrue("control=true" in args)
         assertTrue("audio=false" in args)
@@ -57,6 +66,7 @@ class Scrcpy3VirtualDisplayAndDeskflowTest {
             serverVersion = "3.3.1"
         )
         assertEquals("3.3.1", camArgs.first())
+        assertTrue("send_codec_meta=true" in camArgs)
         assertTrue("video_source=camera" in camArgs)
         assertTrue("camera_facing=front" in camArgs)
         assertTrue("camera_size=1280x720" in camArgs)
@@ -114,14 +124,56 @@ class Scrcpy3VirtualDisplayAndDeskflowTest {
         )
         assertTrue("send_dummy_byte=false" in ctrlArgs)
         assertTrue("send_device_meta=false" in ctrlArgs)
-        assertTrue("send_codec_meta=false" in ctrlArgs)
+        assertTrue("send_stream_meta=false" in ctrlArgs)
         assertTrue("send_frame_meta=false" in ctrlArgs)
+    }
+
+    @Test
+    fun readScrcpyVideoHandshake_supportsV5SessionMetaAndLegacyV3CodecMeta() {
+        val v5Buf = java.nio.ByteBuffer.allocate(1 + 64 + 4 + 12).order(java.nio.ByteOrder.BIG_ENDIAN)
+        v5Buf.put(0)
+        val nameBytes = ByteArray(64)
+        "Pixel 9".toByteArray(Charsets.UTF_8).copyInto(nameBytes)
+        v5Buf.put(nameBytes)
+        v5Buf.putInt(0x68323634)
+        v5Buf.putInt(Int.MIN_VALUE)
+        v5Buf.putInt(1920)
+        v5Buf.putInt(1080)
+
+        val v5Handshake = ScrcpySessionClient.readScrcpyVideoHandshake(
+            input = java.io.ByteArrayInputStream(v5Buf.array()),
+            fallbackWidth = 1280,
+            fallbackHeight = 720
+        )
+        assertEquals("Pixel 9", v5Handshake.deviceName)
+        assertEquals(0x68323634, v5Handshake.codecId)
+        assertEquals(1920, v5Handshake.width)
+        assertEquals(1080, v5Handshake.height)
+        assertTrue(v5Handshake.isV5Protocol)
+
+        val v3Buf = java.nio.ByteBuffer.allocate(1 + 64 + 12).order(java.nio.ByteOrder.BIG_ENDIAN)
+        v3Buf.put(0)
+        v3Buf.put(nameBytes)
+        v3Buf.putInt(0x68323635)
+        v3Buf.putInt(2560)
+        v3Buf.putInt(1440)
+
+        val v3Handshake = ScrcpySessionClient.readScrcpyVideoHandshake(
+            input = java.io.ByteArrayInputStream(v3Buf.array()),
+            fallbackWidth = 1280,
+            fallbackHeight = 720
+        )
+        assertEquals("Pixel 9", v3Handshake.deviceName)
+        assertEquals(0x68323635, v3Handshake.codecId)
+        assertEquals(2560, v3Handshake.width)
+        assertEquals(1440, v3Handshake.height)
+        assertFalse(v3Handshake.isV5Protocol)
     }
 
     @Test
     fun buildScrcpyTouchPacket_encodesMouseHoverAndClick() {
         val hover = ScrcpySessionClient.buildScrcpyTouchPacket(
-            action = 7, // ACTION_HOVER_MOVE
+            action = 7,
             x = 640,
             y = 360,
             w = 1920,
@@ -132,25 +184,25 @@ class Scrcpy3VirtualDisplayAndDeskflowTest {
         )
         assertEquals(32, hover.size)
         val hoverBb = java.nio.ByteBuffer.wrap(hover).order(java.nio.ByteOrder.BIG_ENDIAN)
-        assertEquals(2.toByte(), hoverBb.get()) // SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT
+        assertEquals(2.toByte(), hoverBb.get())
         assertEquals(7.toByte(), hoverBb.get())
         assertEquals(ScrcpySessionClient.POINTER_ID_MOUSE, hoverBb.long)
         assertEquals(640, hoverBb.int)
         assertEquals(360, hoverBb.int)
         assertEquals(1920.toShort(), hoverBb.short)
         assertEquals(1080.toShort(), hoverBb.short)
-        assertEquals(0.toShort(), hoverBb.short) // hover pressure must be 0
+        assertEquals(0.toShort(), hoverBb.short)
         assertEquals(0, hoverBb.int)
         assertEquals(0, hoverBb.int)
 
         val clickDown = ScrcpySessionClient.buildScrcpyTouchPacket(
-            action = 0, // ACTION_DOWN
+            action = 0,
             x = 640,
             y = 360,
             w = 1920,
             h = 1080,
             pointerId = ScrcpySessionClient.POINTER_ID_MOUSE,
-            actionButton = 1, // BUTTON_PRIMARY
+            actionButton = 1,
             buttons = 1
         )
         val clickBb = java.nio.ByteBuffer.wrap(clickDown).order(java.nio.ByteOrder.BIG_ENDIAN)

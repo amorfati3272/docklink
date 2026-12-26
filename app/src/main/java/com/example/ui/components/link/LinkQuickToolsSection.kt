@@ -50,6 +50,8 @@ import com.example.core.link.LinkFeatureCompatibility
 import com.example.core.link.LinkSupportTier
 import com.example.core.link.QuickTogglesState
 import com.example.core.link.SoundMediaState
+import com.example.ui.components.DockCompactOutlinedButton
+import com.example.ui.components.DockCompactTonalButton
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChipFlow
@@ -633,18 +635,16 @@ private fun LinkQuickActionsCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilledTonalButton(
+                DockCompactTonalButton(
                     onClick = onTakeRemoteScreenshot,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("link_quick_screenshot_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CenterFocusStrong,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -655,18 +655,16 @@ private fun LinkQuickActionsCard(
                     )
                 }
 
-                OutlinedButton(
+                DockCompactOutlinedButton(
                     onClick = onLockRemoteScreen,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("link_quick_lock_screen_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.ScreenLockPortrait,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -728,19 +726,17 @@ internal fun LinkClipboardCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilledTonalButton(
+                DockCompactTonalButton(
                     onClick = onPushClipboard,
                     enabled = clipboardAllowedForTarget,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("link_clipboard_push_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.ContentPaste,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -751,19 +747,17 @@ internal fun LinkClipboardCard(
                     )
                 }
 
-                OutlinedButton(
+                DockCompactOutlinedButton(
                     onClick = onPullClipboard,
                     enabled = clipboardAllowedForTarget,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("link_clipboard_pull_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.ContentCopy,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(

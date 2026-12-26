@@ -47,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.AdbConnectionState
+import com.example.ui.components.DockCompactOutlinedButton
+import com.example.ui.components.DockCompactPrimaryButton
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TelemetryPill
@@ -93,17 +95,15 @@ fun LinkAdbRemoteInstallCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
+            DockCompactPrimaryButton(
                 onClick = onDownloadAndInstallWearApk,
                 enabled = adbState == AdbConnectionState.CONNECTED && !isInstallingSelf,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.secondary,
                     contentColor = MaterialTheme.colorScheme.onSecondary
                 ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1.25f)
-                    .heightIn(min = 48.dp)
                     .testTag("link_download_wear_apk_button")
             ) {
                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -116,12 +116,10 @@ fun LinkAdbRemoteInstallCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            OutlinedButton(
+            DockCompactOutlinedButton(
                 onClick = onOpenWatchPlayStore,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
                     .testTag("link_open_watch_play_store_button")
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -166,13 +164,11 @@ fun LinkAdbRemoteInstallCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(
+            DockCompactOutlinedButton(
                 onClick = onInstallSelfToTarget,
                 enabled = adbState == AdbConnectionState.CONNECTED && !isInstallingSelf,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1.25f)
-                    .heightIn(min = 48.dp)
                     .testTag("link_install_docklink_adb_button")
             ) {
                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -184,13 +180,11 @@ fun LinkAdbRemoteInstallCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            OutlinedButton(
+            DockCompactOutlinedButton(
                 onClick = onLaunchSelfOnTarget,
                 enabled = adbState == AdbConnectionState.CONNECTED,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
                     .testTag("link_launch_docklink_adb_button")
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -211,13 +205,11 @@ fun LinkAdbRemoteInstallCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(
+            DockCompactOutlinedButton(
                 onClick = onPickCustomApkForTarget,
                 enabled = adbState == AdbConnectionState.CONNECTED && !isInstallingSelf,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1.25f)
-                    .heightIn(min = 48.dp)
                     .testTag("link_pick_apk_adb_button")
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -229,12 +221,10 @@ fun LinkAdbRemoteInstallCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            OutlinedButton(
+            DockCompactOutlinedButton(
                 onClick = onOpenGitHubReleases,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
                     .testTag("link_open_github_releases_button")
             ) {
                 Text(

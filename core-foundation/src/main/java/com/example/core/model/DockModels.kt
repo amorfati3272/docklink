@@ -452,7 +452,11 @@ data class StreamConfig(
     val lowLatencyDecoder: Boolean = true,
     val scrcpyPort: Int = 27183,
     val audioBufferMs: Int = 50,
-    val enableAudioWithVideo: Boolean = false
+    val enableAudioWithVideo: Boolean = false,
+    val vdDesktopMode: Boolean = false,
+    val audioDup: Boolean = false,
+    val showTouches: Boolean = false,
+    val captureOrientationLock: Boolean = false
 ) {
     fun withDisplayGeometry(
         tier: ResolutionTier = this.resolutionTier,
@@ -597,11 +601,15 @@ data class StreamConfig(
         when (mode) {
             RemoteMode.VIRTUAL_DISPLAY -> {
                 parts += "--new-display=$displaySpec"
+                if (vdDesktopMode) parts += "--vd-desktop-mode"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 if (maxFps > 0) parts += "--max-fps=$maxFps"
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
+                if (audioDup) parts += "--audio-dup"
+                if (captureOrientationLock) parts += "--capture-orientation=@0"
+                if (showTouches) parts += "--show-touches"
                 if (turnScreenOff) parts += "--turn-screen-off"
             }
             RemoteMode.MIRROR -> {
@@ -610,16 +618,23 @@ data class StreamConfig(
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--max-size=${maxOf(width, height)}"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
+                if (audioDup && enableAudioWithVideo) parts += "--audio-dup"
+                if (captureOrientationLock) parts += "--capture-orientation=@0"
+                if (showTouches) parts += "--show-touches"
                 if (turnScreenOff) parts += "--turn-screen-off"
                 if (stayAwake) parts += "--stay-awake"
             }
             RemoteMode.GAME_MODE -> {
                 parts += "--new-display=$displaySpec"
+                if (vdDesktopMode) parts += "--vd-desktop-mode"
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 if (maxFps > 0) parts += "--max-fps=$maxFps"
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
                 parts += "--gamepad=uhid"
+                if (audioDup && enableAudioWithVideo) parts += "--audio-dup"
+                if (captureOrientationLock) parts += "--capture-orientation=@0"
+                if (showTouches) parts += "--show-touches"
                 if (launchAppPackage.isNotBlank()) parts += "--start-app=$launchAppPackage"
                 if (turnScreenOff) parts += "--turn-screen-off"
             }
@@ -628,6 +643,7 @@ data class StreamConfig(
                 parts += "--audio-source=${audioSource.scrcpyArg}"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
                 parts += "--audio-buffer=${audioBufferMs.coerceIn(MIN_AUDIO_BUFFER_MS, MAX_AUDIO_BUFFER_MS)}"
+                if (audioDup) parts += "--audio-dup"
                 if (turnScreenOff) parts += "--turn-screen-off"
             }
             RemoteMode.REMOTE_CAM -> {

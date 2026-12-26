@@ -35,8 +35,19 @@ import javax.net.ssl.X509TrustManager
  * with live Bitmap framebuffer rendering and pointer/keyboard injection.
  * Also reports LibFreeRDP optional JNI availability separately via [isNativeAvailable].
  */
-class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Context) {
+class FreeRdpSessionClient(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val knownHostsPrefs by lazy {
+        context.getSharedPreferences(PREFS_RDP_KNOWN_HOSTS, Context.MODE_PRIVATE)
+    }
+
+    fun clearKnownHostFingerprint(rawHost: String, port: Int = 3389) {
+        val (host, resolvedPort) = parseHostPort(rawHost, port)
+        if (host.isBlank()) return
+        knownHostsPrefs.edit().remove(hostKey(host, resolvedPort)).apply()
+    }
+
+    private fun hostKey(host: String, port: Int): String = "${host.trim().lowercase()}:$port"
 
     private val _state = MutableStateFlow(FreeRdpSessionState())
     val state: StateFlow<FreeRdpSessionState> = _state.asStateFlow()
@@ -167,6 +178,7 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
             onLog("RDP sign-in required for $endpoint")
             return
         }
+        val savedFp = knownHostsPrefs.getString(hostKey(host, port), null)
         startPureKotlinRdpSession(
             host = host,
             port = port,
@@ -175,7 +187,8 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
             username = user,
             domain = config.domain.trim(),
             password = pw,
-            trustedFingerprint = if (config.ignoreCertErrors) "*" else null,
+            trustedFingerprint = if (config.ignoreCertErrors) "*" else savedFp,
+            explicitUserTrust = false,
             routeLabel = routeLabel,
             onLog = onLog
         )
@@ -192,7 +205,8 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
         if (cleanUser.isBlank()) return
         pending.value = null
         val endpoint = if (':' in request.host) "[${request.host}]:${request.port}" else "${request.host}:${request.port}"
-        val trustedFp = request.fingerprint ?: if (request.config.ignoreCertErrors) "*" else null
+        val savedFp = knownHostsPrefs.getString(hostKey(request.host, request.port), null)
+        val trustedFp = request.fingerprint ?: if (request.config.ignoreCertErrors) "*" else savedFp
         startPureKotlinRdpSession(
             host = request.host,
             port = request.port,
@@ -202,6 +216,7 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
             domain = domain.trim(),
             password = password,
             trustedFingerprint = trustedFp,
+            explicitUserTrust = request.fingerprint != null,
             routeLabel = _state.value.routeLabel,
             onLog = onLog
         )
@@ -216,6 +231,7 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
         domain: String,
         password: String,
         trustedFingerprint: String?,
+        explicitUserTrust: Boolean = false,
         routeLabel: String,
         onLog: (String) -> Unit
     ) {
@@ -306,25 +322,52 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
                     ?: (sslSocket.session.peerCertificates.firstOrNull() as? X509Certificate)
                     ?: throw IllegalStateException("Server presented no X.509 certificate")
                 val certFingerprint = computeSha256Fingerprint(leafCert.encoded)
-                if (!config.ignoreCertErrors && trustedFingerprint != "*" && trustedFingerprint != certFingerprint) {
-                    closeActiveSocket()
-                    if (gen == connectGen.get()) {
-                        pending.value = Login(
-                            host = host,
-                            port = port,
-                            config = config.copy(username = username, domain = domain, password = ""),
-                            fingerprint = certFingerprint
-                        )
-                        _state.update {
-                            it.copy(
-                                isConnecting = true,
-                                isConnected = false,
-                                pendingFingerprint = certFingerprint,
-                                statusDetail = "Verify server certificate"
+                val key = hostKey(host, port)
+                val savedFp = knownHostsPrefs.getString(key, null)
+                if (!config.ignoreCertErrors) {
+                    when {
+                        explicitUserTrust && trustedFingerprint == certFingerprint -> {
+                            knownHostsPrefs.edit().putString(key, certFingerprint).apply()
+                            onLog("RDP TLS TOFU pinned for $endpoint ($certFingerprint)")
+                        }
+                        savedFp != null && savedFp == certFingerprint -> {
+                            onLog("RDP TLS TOFU verified for $endpoint")
+                        }
+                        else -> {
+                            val isMismatch = savedFp != null && savedFp != certFingerprint
+                            closeActiveSocket()
+                            if (gen == connectGen.get()) {
+                                pending.value = Login(
+                                    host = host,
+                                    port = port,
+                                    config = config.copy(username = username, domain = domain, password = ""),
+                                    fingerprint = certFingerprint
+                                )
+                                _state.update {
+                                    it.copy(
+                                        isConnecting = true,
+                                        isConnected = false,
+                                        pendingFingerprint = certFingerprint,
+                                        statusDetail = if (isMismatch) {
+                                            "WARNING: Host certificate changed!"
+                                        } else {
+                                            "Verify new server certificate (TOFU)"
+                                        },
+                                        error = if (isMismatch) {
+                                            "Certificate mismatch for $endpoint (pinned ${savedFp.take(17)}…, got ${certFingerprint.take(17)}…). Sign in again only if you trust this certificate."
+                                        } else {
+                                            null
+                                        }
+                                    )
+                                }
+                            }
+                            onLog(
+                                if (isMismatch) "RDP TLS WARNING: certificate changed for $endpoint"
+                                else "RDP TLS TOFU prompt for new host $endpoint"
                             )
+                            return@launch
                         }
                     }
-                    return@launch
                 }
 
                 val inp = BufferedInputStream(sslSocket.getInputStream())
@@ -907,6 +950,10 @@ class FreeRdpSessionClient(@Suppress("UNUSED_PARAMETER") private val context: Co
 
     private fun parseHostPort(rawHost: String, defaultPort: Int): Pair<String, Int> =
         NetworkEndpointUtils.parseHostPort(rawHost, defaultPort)
+
+    companion object {
+        private const val PREFS_RDP_KNOWN_HOSTS = "docklink_rdp_known_hosts"
+    }
 }
 
 internal object RdpX224Probe {

@@ -844,17 +844,12 @@ private fun ExpandedStreamDeckView(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.tertiary
                     )
-                    OutlinedButton(
+                    DockCompactLabelButton(
+                        label = stringResource(R.string.expanded_deck_new_preset),
+                        icon = Icons.Filled.Add,
                         onClick = onCreateCustomMode,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("expanded_stream_new_custom_btn")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.expanded_deck_new_preset))
-                    }
+                        modifier = Modifier.testTag("expanded_stream_new_custom_btn")
+                    )
                 }
             }
 
@@ -901,13 +896,11 @@ private fun ExpandedStreamDeckView(
                                         Text(custom.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(custom.summaryLabel(), style = MonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    FilledTonalButton(
+                                    DockCompactLabelButton(
+                                        label = stringResource(R.string.expanded_deck_edit),
                                         onClick = { onEditCustomMode(custom) },
-                                        contentPadding = PaddingValues(horizontal = 12.dp),
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Text(stringResource(R.string.expanded_deck_edit))
-                                    }
+                                        selected = false
+                                    )
                                 }
                             }
                         }

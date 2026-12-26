@@ -59,6 +59,7 @@ import com.example.data.GamepadLayoutMode
 import com.example.data.GamepadStyle
 import com.example.data.GamepadTouchpadVisibility
 import com.example.ui.components.ChipGroupSeparator
+import com.example.ui.components.DockCompactChipButton
 import com.example.ui.components.DockMotion
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.RemoteKeyboardDeck
@@ -116,30 +117,21 @@ internal fun StreamInputModeStrip(
             )
         }
         ChipGroupSeparator()
-        Surface(
+        DockCompactChipButton(
             onClick = onEnterFullScreen,
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.primary,
+            containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .height(32.dp)
-                .testTag("stream_fullscreen_btn")
+            borderColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("stream_fullscreen_btn")
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text(
-                    text = stringResource(R.string.control_fullscreen_btn),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+            Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(
+                text = stringResource(R.string.control_fullscreen_btn),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

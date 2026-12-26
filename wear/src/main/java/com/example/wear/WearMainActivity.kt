@@ -14,12 +14,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -63,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.KeyEventType
@@ -107,8 +111,6 @@ import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.icons.filled.Slideshow
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tune
-import com.example.ui.icons.DucklingLaunchSplash
-import com.example.ui.icons.DucklingMascotVariant
 import com.example.ui.icons.filled.ViewCarousel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -143,14 +145,7 @@ class WearMainActivity : ComponentActivity() {
                 )
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        WearStandaloneConsole(wearApp = wearApp, surfaceExtra = requestedSurface)
-                        DucklingLaunchSplash(
-                            variant = DucklingMascotVariant.DOCK_WEAR,
-                            appLabel = stringResource(R.string.app_name),
-                            compact = true
-                        )
-                    }
+                    WearStandaloneConsole(wearApp = wearApp, surfaceExtra = requestedSurface)
                 }
             }
         }
@@ -471,7 +466,7 @@ private fun WearStandaloneConsole(wearApp: DockLinkWearApplication, surfaceExtra
 
     LaunchedEffect(Unit) {
         wearApp.linkTransportRouter.setHostServerEnabled(settings.linkHostServerEnabled)
-        LinkTransportType.fromId(settings.lastLinkTransportId)?.let { wearApp.linkTransportRouter.selectTransport(it) }
+        wearApp.linkTransportRouter.selectTransport(LinkTransportType.fromId(settings.lastLinkTransportId))
         wearApp.powerBudgetManager.setUserPowerMode(settings.batteryPowerMode)
         if (settings.autoConnectLinkPeer) autoConnectPhone()
     }
@@ -642,134 +637,196 @@ private fun WearStandaloneConsole(wearApp: DockLinkWearApplication, surfaceExtra
             }
     ) {
         val diameter = minOf(maxWidth, maxHeight)
-        val topPad = if (isRound) (diameter * 0.045f).coerceIn(8.dp, 16.dp) else 6.dp
-        val bottomPad = if (isRound) (diameter * 0.032f).coerceIn(6.dp, 12.dp) else 6.dp
-        val arcLift = if (isRound) (if (diameter < 240.dp) 16.dp else 12.dp) else 0.dp
+        val topPad = if (isRound) (diameter * 0.045f).coerceIn(8.dp, 15.dp) else 6.dp
+        val bottomPad = if (isRound) (diameter * 0.032f).coerceIn(6.dp, 11.dp) else 6.dp
+        val arcLift = if (isRound) (if (diameter < 240.dp) 15.dp else 11.dp) else 0.dp
         val dockHeight = 48.dp + arcLift
-        val dockSideOffset = if (isRound) (diameter * 0.238f).coerceIn(46.dp, 62.dp) else 56.dp
-        val headerMaxWidth = if (isRound) diameter * 0.56f else maxWidth - 20.dp
-        val bodyMaxWidth = if (isRound) diameter * 0.78f else maxWidth - 20.dp
-        val middlePadV = if (diameter < 240.dp) 2.dp else 4.dp
-        val estMiddleH = (maxHeight - topPad - bottomPad - 16.dp - dockHeight - middlePadV * 2).coerceAtLeast(94.dp)
+        val dockSideOffset = if (isRound) (diameter * 0.242f).coerceIn(48.dp, 64.dp) else 56.dp
+        val headerMaxWidth = if (isRound) diameter * 0.62f else maxWidth - 18.dp
+        val bodyMaxWidth = if (isRound) diameter * 0.80f else maxWidth - 18.dp
+        val middlePadV = if (diameter < 240.dp) 3.dp else 5.dp
+        val estMiddleH = (maxHeight - topPad - bottomPad - 20.dp - dockHeight - middlePadV * 2).coerceAtLeast(94.dp)
         val isTightWatch = estMiddleH < 120.dp
-        val bodyGap = if (estMiddleH < 110.dp) 2.dp else if (isTightWatch) 4.dp else 6.dp
+        val bodyGap = if (estMiddleH < 110.dp) 3.dp else if (isTightWatch) 5.dp else 7.dp
         val pickerTileHeight = if (isTightWatch) 48.dp else 58.dp
-        val primaryCircleSize = if (isTightWatch) 48.dp else 52.dp
+        val primaryCircleSize = if (isTightWatch) 48.dp else 54.dp
+        val activeAccent = WearConsolePalette.accentFor(activeTab, dockSurface)
+
+        // Subtle OLED-safe radial top glow that adapts to active tab/surface
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to activeAccent.copy(alpha = 0.14f),
+                        0.32f to Color.Black,
+                        1f to Color.Black
+                    )
+                )
+        )
 
         Column(
             modifier = Modifier.fillMaxSize().padding(top = topPad, bottom = bottomPad),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = WearConsolePalette.CardBg.copy(alpha = 0.9f),
+                border = BorderStroke(
+                    0.8.dp,
+                    if (feedbackText != null) WearConsolePalette.SignalCyan.copy(alpha = 0.55f)
+                    else WearConsolePalette.CardBorder.copy(alpha = 0.7f)
+                ),
                 modifier = Modifier.widthIn(max = headerMaxWidth)
             ) {
-                if (settings.wearShowClockHeader) {
-                    Text(clockText, style = WearConsolePalette.MonoStyle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, modifier = Modifier.testTag("wear_clock_text"))
-                    val battPct = linkState.powerSystem.batteryPercent.takeIf { it in 0..100 }
-                    if (battPct != null) {
-                        val bolt = if (linkState.powerSystem.isCharging) "⚡" else ""
-                        Text("$bolt$battPct%", style = WearConsolePalette.MonoStyle, fontSize = 10.sp, color = if (battPct <= 20) WearConsolePalette.AlertCoral else WearConsolePalette.MeshEmerald, maxLines = 1)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    if (settings.wearShowClockHeader) {
+                        Text(
+                            text = clockText,
+                            style = WearConsolePalette.MonoStyle,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("wear_clock_text")
+                        )
+                        val battPct = linkState.powerSystem.batteryPercent.takeIf { it in 0..100 }
+                        if (battPct != null) {
+                            val bolt = if (linkState.powerSystem.isCharging) "⚡" else ""
+                            Text(
+                                text = "$bolt$battPct%",
+                                style = WearConsolePalette.MonoStyle,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (battPct <= 20) WearConsolePalette.AlertCoral else WearConsolePalette.MeshEmerald,
+                                maxLines = 1
+                            )
+                        }
                     }
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (isHidConnected || isPhoneLinked) WearConsolePalette.MeshEmerald else WearConsolePalette.TelemetryAmber)
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontWeight = if (feedbackText != null) FontWeight.Bold else FontWeight.Medium,
+                        color = if (feedbackText != null) WearConsolePalette.SignalCyan else WearConsolePalette.SubText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(if (isHidConnected || isPhoneLinked) WearConsolePalette.MeshEmerald else WearConsolePalette.TelemetryAmber))
-                Text(statusLabel, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = if (feedbackText != null) WearConsolePalette.SignalCyan else Color(0xFF9BA8B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = middlePadV), contentAlignment = Alignment.Center) {
-                when (activeTab) {
-                    WearPaneTab.DOCK -> WearDockInputPanes(
-                        surface = dockSurface, onSelectSurface = { dockSurface = it },
-                        bodyMaxWidth = bodyMaxWidth, bodyGap = bodyGap, pickerTileHeight = pickerTileHeight, primaryCircleSize = primaryCircleSize,
-                        isTightWatch = isTightWatch, isHidConnected = isHidConnected, listState = airListState,
-                        airMouseActive = airMouseActive, onSetAirMouseActive = { airMouseActive = it },
-                        airMouseSpeedLevel = airMouseSpeedLevel, onCycleAirMouseSpeed = {
-                            airMouseSpeedLevel = (airMouseSpeedLevel + 1) % 3
-                            feedbackText = when (airMouseSpeedLevel) { 0 -> "Speed: Slow"; 2 -> "Speed: Fast"; else -> "Speed: Norm" }
-                        },
-                        pinchClickEnabled = pinchClickEnabled,
-                        onTogglePinchOrReleaseHold = { if (isPinchHeld) { sensorController.forceReleaseHold(); isPinchHeld = false } else pinchClickEnabled = !pinchClickEnabled },
-                        pinchMode = pinchMode, onSelectPinchMode = { pinchMode = it; feedbackText = it.shortLabel },
-                        pinchClickCount = pinchClickCount, isPinchHeld = isPinchHeld, impulseLevelProvider = { impulseLevel },
-                        haptics = haptics, onFeedback = { feedbackText = it },
-                        onSendMediaOrKey = ::sendMediaOrKey, onHidKeyTap = { u, m -> wearApp.bluetoothHid.sendKeyTap(u, m) },
-                        onDispatchPointerMove = ::dispatchPointerMove, onDispatchMouseClick = ::dispatchMouseClick,
-                        onRecenterAirMouse = { sensorController.recenter(); feedbackText = "Gyro centered" }
-                    )
-
-                    WearPaneTab.LINK -> LazyColumn(
-                        state = linkListState,
-                        modifier = Modifier.widthIn(max = bodyMaxWidth).fillMaxHeight().testTag("wear_link_lazy_column"),
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        wearStandalonePhoneLinkItems(
-                            filter = linkCategory, onSelectFilter = { linkCategory = it },
-                            deviceLinkState = linkState, linkTransportState = transportState,
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = middlePadV),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) },
+                    label = "wear_tab_content"
+                ) { tab ->
+                    when (tab) {
+                        WearPaneTab.DOCK -> WearDockInputPanes(
+                            surface = dockSurface, onSelectSurface = { dockSurface = it },
+                            bodyMaxWidth = bodyMaxWidth, bodyGap = bodyGap, pickerTileHeight = pickerTileHeight, primaryCircleSize = primaryCircleSize,
+                            isTightWatch = isTightWatch, isHidConnected = isHidConnected, listState = airListState,
+                            airMouseActive = airMouseActive, onSetAirMouseActive = { airMouseActive = it },
+                            airMouseSpeedLevel = airMouseSpeedLevel, onCycleAirMouseSpeed = {
+                                airMouseSpeedLevel = (airMouseSpeedLevel + 1) % 3
+                                feedbackText = when (airMouseSpeedLevel) { 0 -> "Speed: Slow"; 2 -> "Speed: Fast"; else -> "Speed: Norm" }
+                            },
+                            pinchClickEnabled = pinchClickEnabled,
+                            onTogglePinchOrReleaseHold = { if (isPinchHeld) { sensorController.forceReleaseHold(); isPinchHeld = false } else pinchClickEnabled = !pinchClickEnabled },
+                            pinchMode = pinchMode, onSelectPinchMode = { pinchMode = it; feedbackText = it.shortLabel },
+                            pinchClickCount = pinchClickCount, isPinchHeld = isPinchHeld, impulseLevelProvider = { impulseLevel },
                             haptics = haptics, onFeedback = { feedbackText = it },
-                            onConnectOrSync = { scope.launch { if (isPhoneLinked) refreshPhoneState(true) else autoConnectPhone() } },
-                            onStopScan = { wearApp.linkTransportRouter.stopDiscovery() },
-                            onConnectPeer = { peer: DiscoveredLinkPeer -> scope.launch { wearApp.linkTransportRouter.connectPeer(peer); refreshPhoneState(true) } },
-                            onToggleFindPhone = { scope.launch { if (linkState.soundMedia.isFindingDevice) wearApp.deviceLinkController.stopFindDeviceAlert() else wearApp.deviceLinkController.triggerFindDevicePulse(7, 15); refreshPhoneState(false) } },
-                            onMediaAction = { act -> scope.launch { wearApp.deviceLinkController.sendMediaAction(act); refreshPhoneState(false) } },
-                            onSetVolume = { s, v -> scope.launch { val max = (linkState.soundMedia.volumes[s]?.max ?: 15).coerceAtLeast(1); wearApp.deviceLinkController.setVolume(s, v, max); refreshPhoneState(false) } },
-                            onSetRingerMode = { m -> scope.launch { wearApp.deviceLinkController.setRingerMode(m); refreshPhoneState(false) } },
-                            onSetDndMode = { m -> scope.launch { wearApp.deviceLinkController.setDndMode(m); refreshPhoneState(false) } },
-                            onSetBrightness = { v -> scope.launch { wearApp.deviceLinkController.setBrightness(v); refreshPhoneState(true) } },
-                            onSetAutoBrightness = { en -> scope.launch { wearApp.deviceLinkController.setAutoBrightness(en); refreshPhoneState(true) } },
-                            onSetDarkMode = { m -> scope.launch { wearApp.deviceLinkController.setDarkMode(m); refreshPhoneState(true) } },
-                            onSetNightLight = { en -> scope.launch { wearApp.deviceLinkController.setNightLight(en); refreshPhoneState(true) } },
-                            onSetAutoRotation = { en -> scope.launch { wearApp.deviceLinkController.setAutoRotation(en); refreshPhoneState(true) } },
-                            onSetExtraDim = { en -> scope.launch { wearApp.deviceLinkController.setExtraDim(en); refreshPhoneState(true) } },
-                            onSetKeepScreenAwake = { en -> scope.launch { wearApp.deviceLinkController.setKeepScreenAwake(en); refreshPhoneState(true) } },
-                            onSetScreenAwake = { wake -> scope.launch { wearApp.deviceLinkController.setScreenAwake(wake); refreshPhoneState(true) } },
-                            onSetAod = { en -> scope.launch { wearApp.deviceLinkController.setAlwaysOnDisplay(en); refreshPhoneState(true) } },
-                            onSetBatterySaver = { en -> scope.launch { wearApp.deviceLinkController.setBatterySaver(en); refreshPhoneState(true) } },
-                            onToggleQuickSetting = { k, en -> scope.launch { wearApp.deviceLinkController.setQuickToggle(k, en); refreshPhoneState(true) } }
+                            onSendMediaOrKey = ::sendMediaOrKey, onHidKeyTap = { u, m -> wearApp.bluetoothHid.sendKeyTap(u, m) },
+                            onDispatchPointerMove = ::dispatchPointerMove, onDispatchMouseClick = ::dispatchMouseClick,
+                            onRecenterAirMouse = { sensorController.recenter(); feedbackText = "Gyro centered" }
                         )
-                    }
 
-                    WearPaneTab.SETTINGS -> LazyColumn(
-                        state = settingsListState,
-                        modifier = Modifier.widthIn(max = bodyMaxWidth).fillMaxHeight().testTag("wear_settings_lazy_column"),
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        wearStandaloneSettingsItems(
-                            section = settingsSection, onSelectSection = { settingsSection = it },
-                            settings = settings, deviceLinkState = linkState, linkTransportState = transportState,
-                            hidState = hidState, hasBtPermissions = hasBtPerms, isHidConnected = isHidConnected,
-                            powerBudgetState = powerBudgetState, airMouseSpeedLevel = airMouseSpeedLevel, pinchClickEnabled = pinchClickEnabled,
-                            haptics = haptics, onFeedback = { feedbackText = it },
-                            onRefreshStatus = { scope.launch { if (isPhoneLinked) refreshPhoneState(true) else autoConnectPhone() } },
-                            onExecuteShortcut = ::executeQuickShortcut,
-                            onSetWatchQuickCardCount = { cnt -> scope.launch { wearApp.preferences.setWatchQuickCardCount(cnt); DockLinkWatchTileService.requestTileUpdate(context) } },
-                            onSetWatchQuickShortcutSlot = { slot, sc -> scope.launch { wearApp.preferences.setWatchQuickShortcutSlot(slot, sc); DockLinkWatchTileService.requestTileUpdate(context) } },
-                            onResetWatchQuickShortcuts = { scope.launch { wearApp.preferences.resetWatchQuickShortcuts(); DockLinkWatchTileService.requestTileUpdate(context) } },
-                            onSaveHomePcConfig = { mac, bip, port -> scope.launch { wearApp.preferences.setHomePcWolConfig(mac, bip, port) } },
-                            onSendWakePc = ::sendWakePc,
-                            onEnableBtHid = ::enableBtHidFlow,
-                            onMakeDiscoverable = { if (!hasBtPerms) enableBtHidFlow() else discoverableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 180)) },
-                            onConnectHidHost = { addr -> scope.launch { if (!hidState.isRegistered) wearApp.bluetoothHid.registerHidProfile(); wearApp.bluetoothHid.connectHost(addr); wearApp.preferences.setLastHidHostAddress(addr) } },
-                            onDisconnectHid = { wearApp.bluetoothHid.disconnectHost() },
-                            onSetAutoReconnectHid = { en -> scope.launch { wearApp.preferences.setAutoReconnectHidOnResume(en) } },
-                            onSelectLinkTransport = { t -> scope.launch { wearApp.linkTransportRouter.selectTransport(t); wearApp.preferences.setLastLinkTransportId(t.id) } },
-                            onSetAutoConnectLink = { en -> scope.launch { wearApp.preferences.setAutoConnectLinkPeer(en) } },
-                            onSetLinkHostServer = { en -> scope.launch { wearApp.linkTransportRouter.setHostServerEnabled(en); wearApp.preferences.setLinkHostServerEnabled(en) } },
-                            onScanLinkPeers = { wearApp.linkTransportRouter.scanForPeers() },
-                            onStopScanLinkPeers = { wearApp.linkTransportRouter.stopDiscovery() },
-                            onConnectLinkPeer = { p -> scope.launch { wearApp.linkTransportRouter.connectPeer(p); refreshPhoneState(true) } },
-                            onDisconnectLinkPeer = { wearApp.linkTransportRouter.disconnectDirectPeersOnly(includeWear = true) },
-                            onSetWearShowClockHeader = { en -> scope.launch { wearApp.preferences.setWearShowClockHeader(en) } },
-                            onSetKeepScreenOn = { en -> scope.launch { wearApp.preferences.setKeepScreenOn(en) } },
-                            onSetBatteryPowerMode = { m -> scope.launch { wearApp.powerBudgetManager.setUserPowerMode(m); wearApp.preferences.setBatteryPowerMode(m) } },
-                            onTogglePinchClick = { pinchClickEnabled = !pinchClickEnabled },
-                            onCycleAirMouseSpeed = { airMouseSpeedLevel = (airMouseSpeedLevel + 1) % 3 }
-                        )
+                        WearPaneTab.LINK -> LazyColumn(
+                            state = linkListState,
+                            modifier = Modifier.widthIn(max = bodyMaxWidth).fillMaxHeight().testTag("wear_link_lazy_column"),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            wearStandalonePhoneLinkItems(
+                                filter = linkCategory, onSelectFilter = { linkCategory = it },
+                                deviceLinkState = linkState, linkTransportState = transportState,
+                                haptics = haptics, onFeedback = { feedbackText = it },
+                                onConnectOrSync = { scope.launch { if (isPhoneLinked) refreshPhoneState(true) else autoConnectPhone() } },
+                                onStopScan = { wearApp.linkTransportRouter.stopDiscovery() },
+                                onConnectPeer = { peer: DiscoveredLinkPeer -> scope.launch { wearApp.linkTransportRouter.connectPeer(peer); refreshPhoneState(true) } },
+                                onToggleFindPhone = { scope.launch { if (linkState.soundMedia.isFindingDevice) wearApp.deviceLinkController.stopFindDeviceAlert() else wearApp.deviceLinkController.triggerFindDevicePulse(7, 15); refreshPhoneState(false) } },
+                                onMediaAction = { act -> scope.launch { wearApp.deviceLinkController.sendMediaAction(act); refreshPhoneState(false) } },
+                                onSetVolume = { s, v -> scope.launch { val max = (linkState.soundMedia.volumes[s]?.max ?: 15).coerceAtLeast(1); wearApp.deviceLinkController.setVolume(s, v, max); refreshPhoneState(false) } },
+                                onSetRingerMode = { m -> scope.launch { wearApp.deviceLinkController.setRingerMode(m); refreshPhoneState(false) } },
+                                onSetDndMode = { m -> scope.launch { wearApp.deviceLinkController.setDndMode(m); refreshPhoneState(false) } },
+                                onSetBrightness = { v -> scope.launch { wearApp.deviceLinkController.setBrightness(v); refreshPhoneState(true) } },
+                                onSetAutoBrightness = { en -> scope.launch { wearApp.deviceLinkController.setAutoBrightness(en); refreshPhoneState(true) } },
+                                onSetDarkMode = { m -> scope.launch { wearApp.deviceLinkController.setDarkMode(m); refreshPhoneState(true) } },
+                                onSetNightLight = { en -> scope.launch { wearApp.deviceLinkController.setNightLight(en); refreshPhoneState(true) } },
+                                onSetAutoRotation = { en -> scope.launch { wearApp.deviceLinkController.setAutoRotation(en); refreshPhoneState(true) } },
+                                onSetExtraDim = { en -> scope.launch { wearApp.deviceLinkController.setExtraDim(en); refreshPhoneState(true) } },
+                                onSetKeepScreenAwake = { en -> scope.launch { wearApp.deviceLinkController.setKeepScreenAwake(en); refreshPhoneState(true) } },
+                                onSetScreenAwake = { wake -> scope.launch { wearApp.deviceLinkController.setScreenAwake(wake); refreshPhoneState(true) } },
+                                onSetAod = { en -> scope.launch { wearApp.deviceLinkController.setAlwaysOnDisplay(en); refreshPhoneState(true) } },
+                                onSetBatterySaver = { en -> scope.launch { wearApp.deviceLinkController.setBatterySaver(en); refreshPhoneState(true) } },
+                                onToggleQuickSetting = { k, en -> scope.launch { wearApp.deviceLinkController.setQuickToggle(k, en); refreshPhoneState(true) } }
+                            )
+                        }
+
+                        WearPaneTab.SETTINGS -> LazyColumn(
+                            state = settingsListState,
+                            modifier = Modifier.widthIn(max = bodyMaxWidth).fillMaxHeight().testTag("wear_settings_lazy_column"),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            wearStandaloneSettingsItems(
+                                section = settingsSection, onSelectSection = { settingsSection = it },
+                                settings = settings, deviceLinkState = linkState, linkTransportState = transportState,
+                                hidState = hidState, hasBtPermissions = hasBtPerms, isHidConnected = isHidConnected,
+                                powerBudgetState = powerBudgetState, airMouseSpeedLevel = airMouseSpeedLevel, pinchClickEnabled = pinchClickEnabled,
+                                haptics = haptics, onFeedback = { feedbackText = it },
+                                onRefreshStatus = { scope.launch { if (isPhoneLinked) refreshPhoneState(true) else autoConnectPhone() } },
+                                onExecuteShortcut = ::executeQuickShortcut,
+                                onSetWatchQuickCardCount = { cnt -> scope.launch { wearApp.preferences.setWatchQuickCardCount(cnt); DockLinkWatchTileService.requestTileUpdate(context) } },
+                                onSetWatchQuickShortcutSlot = { slot, sc -> scope.launch { wearApp.preferences.setWatchQuickShortcutSlot(slot, sc); DockLinkWatchTileService.requestTileUpdate(context) } },
+                                onResetWatchQuickShortcuts = { scope.launch { wearApp.preferences.resetWatchQuickShortcuts(); DockLinkWatchTileService.requestTileUpdate(context) } },
+                                onSaveHomePcConfig = { mac, bip, port -> scope.launch { wearApp.preferences.setHomePcWolConfig(mac, bip, port) } },
+                                onSendWakePc = ::sendWakePc,
+                                onEnableBtHid = ::enableBtHidFlow,
+                                onMakeDiscoverable = { if (!hasBtPerms) enableBtHidFlow() else discoverableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 180)) },
+                                onConnectHidHost = { addr -> scope.launch { if (!hidState.isRegistered) wearApp.bluetoothHid.registerHidProfile(); wearApp.bluetoothHid.connectHost(addr); wearApp.preferences.setLastHidHostAddress(addr) } },
+                                onDisconnectHid = { wearApp.bluetoothHid.disconnectHost() },
+                                onSetAutoReconnectHid = { en -> scope.launch { wearApp.preferences.setAutoReconnectHidOnResume(en) } },
+                                onSelectLinkTransport = { t -> scope.launch { wearApp.linkTransportRouter.selectTransport(t); wearApp.preferences.setLastLinkTransportId(t.id) } },
+                                onSetAutoConnectLink = { en -> scope.launch { wearApp.preferences.setAutoConnectLinkPeer(en) } },
+                                onSetLinkHostServer = { en -> scope.launch { wearApp.linkTransportRouter.setHostServerEnabled(en); wearApp.preferences.setLinkHostServerEnabled(en) } },
+                                onScanLinkPeers = { wearApp.linkTransportRouter.scanForPeers() },
+                                onStopScanLinkPeers = { wearApp.linkTransportRouter.stopDiscovery() },
+                                onConnectLinkPeer = { p -> scope.launch { wearApp.linkTransportRouter.connectPeer(p); refreshPhoneState(true) } },
+                                onDisconnectLinkPeer = { wearApp.linkTransportRouter.disconnectDirectPeersOnly(includeWear = true) },
+                                onSetWearShowClockHeader = { en -> scope.launch { wearApp.preferences.setWearShowClockHeader(en) } },
+                                onSetKeepScreenOn = { en -> scope.launch { wearApp.preferences.setKeepScreenOn(en) } },
+                                onSetBatteryPowerMode = { m -> scope.launch { wearApp.powerBudgetManager.setUserPowerMode(m); wearApp.preferences.setBatteryPowerMode(m) } },
+                                onTogglePinchClick = { pinchClickEnabled = !pinchClickEnabled },
+                                onCycleAirMouseSpeed = { airMouseSpeedLevel = (airMouseSpeedLevel + 1) % 3 }
+                            )
+                        }
                     }
                 }
             }
@@ -833,7 +890,16 @@ private fun WearStandaloneBottomDock(
         if (!isDockSub) {
             WearPaneTab.entries.forEachIndexed { idx, tab ->
                 val selected = activeTab == tab
-                val icon = when (tab) { WearPaneTab.DOCK -> Icons.Filled.TouchApp; WearPaneTab.LINK -> Icons.Filled.PhoneAndroid; WearPaneTab.SETTINGS -> Icons.Filled.Tune }
+                val tabAccent = when (tab) {
+                    WearPaneTab.DOCK -> WearConsolePalette.SignalCyan
+                    WearPaneTab.LINK -> WearConsolePalette.MeshEmerald
+                    WearPaneTab.SETTINGS -> WearConsolePalette.TelemetryAmber
+                }
+                val icon = when (tab) {
+                    WearPaneTab.DOCK -> Icons.Filled.TouchApp
+                    WearPaneTab.LINK -> Icons.Filled.PhoneAndroid
+                    WearPaneTab.SETTINGS -> Icons.Filled.Tune
+                }
                 val mod = when (idx) {
                     0 -> Modifier.align(Alignment.TopCenter).offset(x = -dockSideOffset)
                     1 -> Modifier.align(Alignment.BottomCenter)
@@ -842,21 +908,38 @@ private fun WearStandaloneBottomDock(
                 Surface(
                     onClick = { onSelectTab(tab) },
                     shape = CircleShape,
-                    color = if (selected) WearConsolePalette.SignalCyan else WearConsolePalette.CardElevated,
-                    border = BorderStroke(1.dp, if (selected) WearConsolePalette.SignalCyan else WearConsolePalette.CardBorder),
+                    color = if (selected) tabAccent else WearConsolePalette.CardElevated,
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) tabAccent else WearConsolePalette.CardBorder
+                    ),
                     modifier = mod.size(48.dp).testTag("wear_tab_${tab.name.lowercase()}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(icon, contentDescription = tab.label, tint = if (selected) WearConsolePalette.ObsidianBg else Color.White, modifier = Modifier.size(20.dp))
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = tab.label,
+                            tint = if (selected) WearConsolePalette.ObsidianBg else Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
         } else {
-            val bezelActive = when (dockSurface) { WearDockSurface.MEDIA -> mediaBezelControlsVolume; WearDockSurface.SLIDES -> slidesBezelControlsSlides; else -> mouseBezelScrollsWheel }
+            val bezelActive = when (dockSurface) {
+                WearDockSurface.MEDIA -> mediaBezelControlsVolume
+                WearDockSurface.SLIDES -> slidesBezelControlsSlides
+                else -> mouseBezelScrollsWheel
+            }
             val bezelIcon = when (dockSurface) {
                 WearDockSurface.MEDIA -> if (bezelActive) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.ViewCarousel
                 WearDockSurface.SLIDES -> if (bezelActive) Icons.Filled.Slideshow else Icons.Filled.ViewCarousel
                 else -> if (bezelActive) Icons.Filled.Mouse else Icons.Filled.ViewCarousel
+            }
+            val bezelShort = when (dockSurface) {
+                WearDockSurface.MEDIA -> if (bezelActive) "VOL" else "TAB"
+                WearDockSurface.SLIDES -> if (bezelActive) "SLD" else "TAB"
+                else -> if (bezelActive) "WHL" else "SCR"
             }
             Box(modifier = Modifier.align(Alignment.TopCenter).offset(x = -dockSideOffset)) {
                 WearCircleIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", Color.White, onBackToPicker, "wear_mouse_back_to_picker")
@@ -868,8 +951,24 @@ private fun WearStandaloneBottomDock(
                 border = BorderStroke(1.2.dp, if (bezelActive) WearConsolePalette.SignalCyan else WearConsolePalette.CardBorder),
                 modifier = Modifier.align(Alignment.BottomCenter).size(48.dp).testTag("wear_bezel_mode_toggle")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(bezelIcon, contentDescription = "Toggle bezel mode", tint = if (bezelActive) WearConsolePalette.SignalCyan else Color.White, modifier = Modifier.size(20.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = bezelIcon,
+                        contentDescription = "Toggle bezel mode",
+                        tint = if (bezelActive) WearConsolePalette.SignalCyan else Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = bezelShort,
+                        style = WearConsolePalette.MonoStyle,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (bezelActive) WearConsolePalette.SignalCyan else WearConsolePalette.SubText,
+                        maxLines = 1
+                    )
                 }
             }
             Box(modifier = Modifier.align(Alignment.TopCenter).offset(x = dockSideOffset)) {

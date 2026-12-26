@@ -7,6 +7,7 @@ import android.net.http.SslError
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -29,8 +30,10 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
 import com.example.R
+import com.example.core.cast.WebVideoStreamSniffer
 import com.example.core.link.transports.LinkSecurityPolicy
 import com.example.core.network.DockHttpClients
+import java.io.ByteArrayInputStream
 
 private data class PendingWebViewSslPrompt(
     val host: String,
@@ -40,8 +43,8 @@ private data class PendingWebViewSslPrompt(
 /**
  * Hardened WebView wrapper with automatic WebView ProxyController routing
  * (for Embedded Tailnet / Embedded WireGuard local HTTP bridges), HTTP(S)-only
- * navigation filtering, and a user-confirmed SSL prompt for private LAN / Tailnet
- * self-signed certificates.
+ * navigation filtering, optional Web Video Caster media sniffing & ad/popup blocking,
+ * and a user-confirmed SSL prompt for private LAN / Tailnet self-signed certificates.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -50,6 +53,7 @@ fun ProxiedWebView(
     proxyRule: String?,
     modifier: Modifier = Modifier,
     autoSyncUrl: Boolean = false,
+    blockPopups: Boolean = false,
     sslProceedTestTag: String = "proxied_webview_ssl_proceed",
     sslCancelTestTag: String = "proxied_webview_ssl_cancel",
     onWebViewReady: (WebView?) -> Unit = {},
@@ -57,7 +61,9 @@ fun ProxiedWebView(
     onProgressChanged: ((Int) -> Unit)? = null,
     onTitleChanged: ((String) -> Unit)? = null,
     onPageStarted: ((url: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit)? = null,
-    onPageFinished: ((url: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit)? = null
+    onPageFinished: ((url: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit)? = null,
+    onMediaUrlIntercepted: ((url: String, headers: Map<String, String>) -> Unit)? = null,
+    onPopupBlocked: ((url: String) -> Unit)? = null
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pendingSsl by remember { mutableStateOf<PendingWebViewSslPrompt?>(null) }
@@ -68,6 +74,9 @@ fun ProxiedWebView(
     val latestOnTitleChanged by rememberUpdatedState(onTitleChanged)
     val latestOnPageStarted by rememberUpdatedState(onPageStarted)
     val latestOnPageFinished by rememberUpdatedState(onPageFinished)
+    val latestBlockPopups by rememberUpdatedState(blockPopups)
+    val latestOnMediaUrlIntercepted by rememberUpdatedState(onMediaUrlIntercepted)
+    val latestOnPopupBlocked by rememberUpdatedState(onPopupBlocked)
 
     LaunchedEffect(proxyRule) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
@@ -171,8 +180,32 @@ fun ProxiedWebView(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
+                        val rawUrl = request?.url?.toString().orEmpty()
                         val scheme = request?.url?.scheme?.lowercase().orEmpty()
-                        return scheme != "http" && scheme != "https"
+                        if (scheme != "http" && scheme != "https") return true
+                        if (latestBlockPopups && WebVideoStreamSniffer.isLikelyAdOrPopupUrl(rawUrl)) {
+                            latestOnPopupBlocked?.invoke(rawUrl)
+                            return true
+                        }
+                        return false
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        val rawUrl = request?.url?.toString().orEmpty()
+                        if (rawUrl.isNotBlank()) {
+                            if (latestBlockPopups && WebVideoStreamSniffer.isLikelyAdOrPopupUrl(rawUrl)) {
+                                latestOnPopupBlocked?.invoke(rawUrl)
+                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                            }
+                            latestOnMediaUrlIntercepted?.let { listener ->
+                                val headers = request?.requestHeaders ?: emptyMap()
+                                listener(rawUrl, headers)
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request)
                     }
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {

@@ -755,10 +755,16 @@ fun HubSingleExtraProtocolCard(
         borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f),
         modifier = modifier.animateContentSize(animationSpec = DockMotion.sizeSpring)
     ) {
+        val modeBadge = when {
+            proto == ExtraRemoteProtocol.DESKFLOW -> "Native KVM"
+            proto.hasWebClient && proto.hasExternalApp -> "WebView / App"
+            proto.hasWebClient -> "WebView"
+            else -> "Companion App"
+        }
         HubRemoteDesktopSolutionHeader(
             icon = Icons.Filled.Monitor,
             title = proto.label,
-            subtitle = "$summary · ${proto.transportSummary}",
+            subtitle = "$summary · $modeBadge",
             trailingPill = {
                 TelemetryPill(
                     label = when {
@@ -780,8 +786,8 @@ fun HubSingleExtraProtocolCard(
                     selected = config.routingPreference,
                     onSelect = { pref -> onUpdateConfig { it.copy(routingPreference = pref) } },
                     testTagPrefix = "hub_extra_${proto.id}_routing",
-                    embeddedLabel = "${proto.label} $",
-                    externalLabel = "${proto.label} #",
+                    embeddedLabel = "${proto.label} Web",
+                    externalLabel = "${proto.label} App",
                     hasEmbedded = proto.hasWebClient,
                     hasExternal = proto.hasExternalApp
                 )

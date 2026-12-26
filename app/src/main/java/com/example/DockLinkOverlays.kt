@@ -231,6 +231,11 @@ internal fun BuiltInBrowserOverlayHost(
     systemWireGuardActive: Boolean,
     embeddedTailnetState: EmbeddedTailnetState,
     embeddedWireGuardState: EmbeddedWireGuardState,
+    adbDeviceConnected: Boolean = false,
+    adbDeviceLabel: String? = null,
+    onCastToLocalStage: (url: String, title: String, mimeType: String) -> Unit = { _, _, _ -> },
+    onCastToAdbDevice: (url: String, mimeType: String) -> Unit = { _, _ -> },
+    onNotify: (String) -> Unit = {},
     resolveHomeServerHost: () -> String,
     onClose: () -> Unit
 ) {
@@ -256,6 +261,7 @@ internal fun BuiltInBrowserOverlayHost(
                     val hubHost = lanIp ?: "127.0.0.1"
                     add(BrowserBookmark("Web Hub", "http://$hubHost:$webHubActivePort"))
                 }
+                add(BrowserBookmark("YouTube", "https://www.youtube.com"))
                 add(BrowserBookmark("Tailscale Admin", "https://login.tailscale.com/admin/machines"))
             }
         }
@@ -267,6 +273,11 @@ internal fun BuiltInBrowserOverlayHost(
             wireguardState = embeddedWireGuardState,
             systemWireGuardActive = systemWireGuardActive,
             bookmarks = browserBookmarks,
+            adbDeviceConnected = adbDeviceConnected,
+            adbDeviceLabel = adbDeviceLabel,
+            onCastToLocalStage = onCastToLocalStage,
+            onCastToAdbDevice = onCastToAdbDevice,
+            onNotify = onNotify,
             onClose = onClose
         )
     }

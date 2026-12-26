@@ -1624,6 +1624,20 @@ internal fun StreamTuningCard(
                         .heightIn(min = 48.dp)
                         .testTag("tuning_scrcpy_stay_awake")
                 )
+                FilterChip(
+                    selected = config.audioDup,
+                    onClick = { onUpdateConfig { it.copy(audioDup = !it.audioDup) } },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.scrcpy_audio_dup_chip),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tuning_scrcpy_audio_dup_audio")
+                )
             }
 
             Spacer(Modifier.height(8.dp))
@@ -2032,6 +2046,34 @@ internal fun StreamTuningCard(
                             label = { Text(stringResource(R.string.stream_turn_screen_off)) },
                             modifier = Modifier.testTag("turn_target_screen_off_chip")
                         )
+                        if (config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) {
+                            FilterChip(
+                                selected = config.vdDesktopMode,
+                                onClick = { onUpdateConfig { cfg -> cfg.copy(vdDesktopMode = !cfg.vdDesktopMode) } },
+                                label = { Text(stringResource(R.string.scrcpy_vd_desktop_mode_chip), maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("scrcpy_vd_desktop_mode_chip")
+                            )
+                        }
+                        FilterChip(
+                            selected = config.audioDup,
+                            onClick = { onUpdateConfig { cfg -> cfg.copy(audioDup = !cfg.audioDup) } },
+                            label = { Text(stringResource(R.string.scrcpy_audio_dup_chip), maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("scrcpy_audio_dup_chip")
+                        )
+                        FilterChip(
+                            selected = config.showTouches,
+                            onClick = { onUpdateConfig { cfg -> cfg.copy(showTouches = !cfg.showTouches) } },
+                            label = { Text(stringResource(R.string.scrcpy_show_touches_chip), maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("scrcpy_show_touches_chip")
+                        )
+                        if (config.mode != RemoteMode.MIC_AUDIO && config.mode != RemoteMode.REMOTE_CAM) {
+                            FilterChip(
+                                selected = config.captureOrientationLock,
+                                onClick = { onUpdateConfig { cfg -> cfg.copy(captureOrientationLock = !cfg.captureOrientationLock) } },
+                                label = { Text(stringResource(R.string.scrcpy_lock_orientation_chip), maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("scrcpy_lock_orientation_chip")
+                            )
+                        }
                         ChipGroupSeparator()
                     }
                 }

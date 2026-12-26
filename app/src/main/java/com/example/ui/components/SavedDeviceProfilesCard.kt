@@ -829,28 +829,23 @@ fun SavedDeviceProfilesCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(
+                                DockCompactPrimaryButton(
                                     onClick = {
                                         onMergeProfiles(suggestion.primary.profileId, suggestion.secondary.profileId)
                                     },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 48.dp)
                                         .testTag("devices_suggested_merge_confirm_btn")
                                 ) {
                                     Icon(Icons.Filled.MergeType, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Merge Devices", maxLines = 1, softWrap = false)
                                 }
-                                OutlinedButton(
+                                DockCompactOutlinedButton(
                                     onClick = {
                                         dismissedMergePairs = dismissedMergePairs + suggestion.pairKey
                                     },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("devices_suggested_merge_dismiss_btn")
+                                    modifier = Modifier.testTag("devices_suggested_merge_dismiss_btn")
                                 ) {
                                     Text("Dismiss", maxLines = 1, softWrap = false)
                                 }

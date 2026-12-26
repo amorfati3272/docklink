@@ -8,7 +8,7 @@ import java.nio.ByteOrder
 
 /**
  * Pure-Kotlin implementation of the ADB `sync:` wire protocol (`SEND`, `DATA`, `DONE`, `QUIT`,
- * `OKAY`, `FAIL`) used to temporarily push bundled binaries (`scrcpy-server-v3.3.4.jar`,
+ * `OKAY`, `FAIL`) used to temporarily push bundled binaries (`scrcpy-server-v5.2.jar`,
  * `sndcpy.apk`) to `/data/local/tmp/` without an external `adb` executable.
  */
 object AdbSyncProtocol {

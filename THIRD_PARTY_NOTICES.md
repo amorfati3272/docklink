@@ -17,7 +17,7 @@ Full license text: https://www.gnu.org/licenses/gpl-3.0.html
 | **Moonlight V+ / Artemis** | ClassicOldSong & Community Fork Contributors | GPL-3.0 | Inspiration for Background Play, Adaptive Bitrate, Virtual Display, Frame Pacing & Stats HUD |
 | **Sunshine & Apollo / Vibepollo** | LizardByte, ClassicOldSong & Contributors | GPL-3.0 | Self-hosted PC streaming host, Web UI & virtual display integration |
 | **Jellyfin** | Jellyfin Contributors | GPL-2.0 | Media server integration & built-in browser bookmarks |
-| **scrcpy** | Romain Vimont (Genymobile) & Contributors | Apache-2.0 | Android display mirroring, virtual display, remote camera & UHID input protocol (bundled `scrcpy-server-v3.3.4.jar`, pushed temporarily to `/data/local/tmp/` over ADB) |
+| **scrcpy** | Romain Vimont (Genymobile) & Contributors | Apache-2.0 | Android display mirroring, virtual display, remote camera & UHID input protocol (bundled `scrcpy-server-v5.2.jar`, pushed temporarily to `/data/local/tmp/` over ADB) |
 | **sndcpy** | Romain Vimont (`rom1v`) & Contributors | MIT | Android 10 (API 29+) internal audio forwarding via ADB (embedded `localabstract:sndcpy` host in DockLink/Dock Scrcpy/Dock Control; legacy `sndcpy.apk` fallback bundled only in GitHub flavor & `dock-scrcpy`) |
 | **Tailscale** | Tailscale Inc. & WireGuard Contributors | BSD-3-Clause | WireGuard Tailnet, MagicDNS (`*.ts.net`) & mesh peer status |
 | **Headscale** | Juan Font & Headscale Contributors | BSD-3-Clause | Self-hosted Tailscale control server support |

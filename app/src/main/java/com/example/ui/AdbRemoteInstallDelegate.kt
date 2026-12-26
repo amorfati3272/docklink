@@ -1,17 +1,37 @@
 package com.example.ui
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import com.example.DockLinkApplication
 import com.example.core.adb.AdbTcpClient
 import com.example.core.adb.ShizukuBridge
 import com.example.core.model.TargetAppEntry
+import com.example.core.network.DockHttpClients
+import com.example.core.scrcpy.ScrcpySessionClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.Request
+import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+
+data class SndcpyRemoteStatus(
+    val isBusy: Boolean = false,
+    val isInstalled: Boolean? = null,
+    val isHiddenOnLauncher: Boolean = false,
+    val autoHideWhenIdle: Boolean = false,
+    val statusMessage: String = "",
+    val error: String? = null
+)
 
 /**
  * Handles remote APK sideloading (self-install and custom APK push), self-launch,
@@ -30,8 +50,292 @@ class AdbRemoteInstallDelegate(
     private val onTargetAppsLoaded: (List<TargetAppEntry>) -> Unit,
     private val logEvent: (category: String, message: String) -> Unit,
     private val appendShellOutput: (String) -> Unit,
-    private val showBanner: (String) -> Unit
+    private val showBanner: (String) -> Unit,
+    private val onAutoHideSndcpyChanged: (Boolean) -> Unit = {}
 ) {
+    private val _sndcpyStatus = MutableStateFlow(SndcpyRemoteStatus())
+    val sndcpyStatus: StateFlow<SndcpyRemoteStatus> = _sndcpyStatus.asStateFlow()
+
+    fun openSndcpyGitHubReleases() {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(SNDCPY_RELEASES_URL)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+        }.onFailure {
+            showBanner("Unable to open sndcpy GitHub Releases in browser")
+        }
+    }
+
+    fun setSndcpyAutoHideWhenIdle(enabled: Boolean) {
+        onAutoHideSndcpyChanged(enabled)
+        _sndcpyStatus.update { it.copy(autoHideWhenIdle = enabled) }
+        if (enabled && adbClient.isConnected() && _sndcpyStatus.value.isInstalled == true) {
+            setSndcpyHiddenOnTarget(hide = true)
+        }
+    }
+
+    fun refreshRemoteSndcpyStatus() {
+        if (!adbClient.isConnected()) {
+            _sndcpyStatus.update {
+                it.copy(
+                    isBusy = false,
+                    isInstalled = null,
+                    isHiddenOnLauncher = false,
+                    statusMessage = "",
+                    error = null
+                )
+            }
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            _sndcpyStatus.update { it.copy(isBusy = true, error = null) }
+            val pkg = ScrcpySessionClient.SNDCPY_PACKAGE
+            val pathOut = adbClient.shell("pm path $pkg 2>/dev/null || true", timeoutMs = 3_000L)
+                .getOrDefault("")
+            val installed = pathOut.contains("package:")
+            val hidden = if (installed) {
+                val disabledOut = adbClient.shell("pm list packages -d $pkg 2>/dev/null || true", timeoutMs = 3_000L)
+                    .getOrDefault("")
+                disabledOut.contains("package:$pkg")
+            } else {
+                false
+            }
+            _sndcpyStatus.update {
+                it.copy(
+                    isBusy = false,
+                    isInstalled = installed,
+                    isHiddenOnLauncher = hidden,
+                    error = null
+                )
+            }
+        }
+    }
+
+    fun downloadAndInstallSndcpyOnTarget() {
+        if (!adbClient.isConnected()) {
+            val msg = "Connect Wireless ADB to your TV or target first"
+            _sndcpyStatus.update { it.copy(error = msg) }
+            showBanner(msg)
+            return
+        }
+        if (isInstallingProvider() || _sndcpyStatus.value.isBusy) return
+
+        scope.launch(Dispatchers.IO) {
+            onInstallingChanged(true)
+            _sndcpyStatus.update {
+                it.copy(isBusy = true, error = null, statusMessage = "Checking latest rom1v/sndcpy release…")
+            }
+            val downloadedFile = File(app.cacheDir, "gh_sndcpy_download_${System.currentTimeMillis()}.tmp")
+            val extractedApk = File(app.cacheDir, "gh_sndcpy_extracted_${System.currentTimeMillis()}.apk")
+            try {
+                val (downloadUrl, assetName) = resolveLatestSndcpyAssetUrl()
+                _sndcpyStatus.update { it.copy(statusMessage = "Downloading $assetName from GitHub…") }
+                appendShellOutput("Downloading $assetName ($downloadUrl)…")
+
+                val req = Request.Builder()
+                    .url(downloadUrl)
+                    .header("User-Agent", "DockLink-Android")
+                    .build()
+                val downloadClient = DockHttpClients.shared.newBuilder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
+                    .build()
+                downloadClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("GitHub download failed (HTTP ${resp.code})")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("Empty download response")
+                    body.byteStream().use { inp ->
+                        downloadedFile.outputStream().use { out -> inp.copyTo(out) }
+                    }
+                }
+                if (downloadedFile.length() <= 0L) {
+                    throw IllegalStateException("Downloaded sndcpy file is empty")
+                }
+
+                val apkToInstall = if (assetName.endsWith(".zip", ignoreCase = true)) {
+                    _sndcpyStatus.update { it.copy(statusMessage = "Extracting sndcpy.apk from $assetName…") }
+                    var foundApk = false
+                    ZipInputStream(downloadedFile.inputStream().buffered()).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory && entry.name.endsWith(".apk", ignoreCase = true)) {
+                                extractedApk.outputStream().use { out -> zis.copyTo(out) }
+                                foundApk = true
+                                break
+                            }
+                            entry = zis.nextEntry
+                        }
+                    }
+                    if (!foundApk || extractedApk.length() <= 0L) {
+                        throw IllegalStateException("No .apk entry found inside $assetName")
+                    }
+                    extractedApk
+                } else {
+                    downloadedFile
+                }
+
+                _sndcpyStatus.update { it.copy(statusMessage = "Installing sndcpy on connected TV/target via ADB…") }
+                appendShellOutput("$ adb install -r -g sndcpy.apk")
+                val installRes = adbClient.installApks(listOf(apkToInstall)) { progress ->
+                    appendShellOutput(progress)
+                }
+                installRes.onSuccess { out ->
+                    val pkg = ScrcpySessionClient.SNDCPY_PACKAGE
+                    val shouldHide = _sndcpyStatus.value.autoHideWhenIdle
+                    val postCmd = buildString {
+                        append("pm grant $pkg android.permission.RECORD_AUDIO 2>/dev/null || true; ")
+                        append("appops set $pkg PROJECT_MEDIA allow 2>/dev/null || true")
+                        if (shouldHide) {
+                            append("; pm disable-user --user 0 $pkg 2>/dev/null || true")
+                        }
+                    }
+                    adbClient.shell(postCmd, timeoutMs = 4_000L)
+                    val doneMsg = if (shouldHide) {
+                        "Installed sndcpy on TV and hidden from launcher (auto-enables on audio start)"
+                    } else {
+                        "Installed sndcpy on TV ($out)"
+                    }
+                    _sndcpyStatus.update {
+                        it.copy(
+                            isBusy = false,
+                            isInstalled = true,
+                            isHiddenOnLauncher = shouldHide,
+                            statusMessage = doneMsg,
+                            error = null
+                        )
+                    }
+                    logEvent("ADB", doneMsg)
+                    showBanner(doneMsg)
+                }.onFailure { err ->
+                    val msg = err.message ?: "sndcpy ADB install failed"
+                    _sndcpyStatus.update { it.copy(isBusy = false, error = msg, statusMessage = "") }
+                    appendShellOutput("error: $msg")
+                    showBanner(msg)
+                }
+            } catch (e: Exception) {
+                val msg = e.message ?: "Unable to download/install sndcpy"
+                _sndcpyStatus.update { it.copy(isBusy = false, error = msg, statusMessage = "") }
+                appendShellOutput("error: $msg")
+                showBanner(msg)
+            } finally {
+                runCatching { downloadedFile.delete() }
+                runCatching { extractedApk.delete() }
+                onInstallingChanged(false)
+            }
+        }
+    }
+
+    fun setSndcpyHiddenOnTarget(hide: Boolean) {
+        if (!adbClient.isConnected()) {
+            val msg = "Connect Wireless ADB to your TV or target first"
+            _sndcpyStatus.update { it.copy(error = msg) }
+            showBanner(msg)
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            _sndcpyStatus.update { it.copy(isBusy = true, error = null) }
+            val pkg = ScrcpySessionClient.SNDCPY_PACKAGE
+            val cmd = if (hide) {
+                "am force-stop $pkg 2>/dev/null || true; pm disable-user --user 0 $pkg 2>&1"
+            } else {
+                "pm enable $pkg 2>&1"
+            }
+            val res = adbClient.shell(cmd, timeoutMs = 5_000L)
+            res.onSuccess { out ->
+                val msg = if (hide) {
+                    "Hidden sndcpy from TV launcher (auto-re-enables when streaming)"
+                } else {
+                    "sndcpy is now visible on TV launcher"
+                }
+                _sndcpyStatus.update {
+                    it.copy(
+                        isBusy = false,
+                        isInstalled = true,
+                        isHiddenOnLauncher = hide,
+                        statusMessage = msg,
+                        error = null
+                    )
+                }
+                appendShellOutput(out.ifBlank { msg })
+                showBanner(msg)
+            }.onFailure { err ->
+                val msg = err.message ?: "Failed to update sndcpy launcher visibility"
+                _sndcpyStatus.update { it.copy(isBusy = false, error = msg) }
+                showBanner(msg)
+            }
+        }
+    }
+
+    fun uninstallSndcpyFromTarget() {
+        if (!adbClient.isConnected()) {
+            val msg = "Connect Wireless ADB to your TV or target first"
+            _sndcpyStatus.update { it.copy(error = msg) }
+            showBanner(msg)
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            _sndcpyStatus.update { it.copy(isBusy = true, error = null, statusMessage = "Uninstalling sndcpy from TV…") }
+            val pkg = ScrcpySessionClient.SNDCPY_PACKAGE
+            val out = adbClient.shell(
+                "am force-stop $pkg 2>/dev/null || true; pm uninstall $pkg 2>&1 || pm uninstall --user 0 $pkg 2>&1",
+                timeoutMs = 8_000L
+            ).getOrDefault("")
+            val removed = out.contains("Success", ignoreCase = true) ||
+                !adbClient.shell("pm path $pkg 2>/dev/null || true", timeoutMs = 2_500L)
+                    .getOrDefault("").contains("package:")
+            if (removed) {
+                val msg = "Uninstalled sndcpy from target TV"
+                _sndcpyStatus.update {
+                    it.copy(
+                        isBusy = false,
+                        isInstalled = false,
+                        isHiddenOnLauncher = false,
+                        statusMessage = msg,
+                        error = null
+                    )
+                }
+                logEvent("ADB", msg)
+                showBanner(msg)
+            } else {
+                val msg = out.lineSequence().firstOrNull()?.take(120).orEmpty().ifBlank { "Uninstall failed" }
+                _sndcpyStatus.update { it.copy(isBusy = false, error = msg, statusMessage = "") }
+                showBanner(msg)
+            }
+        }
+    }
+
+    private fun resolveLatestSndcpyAssetUrl(): Pair<String, String> {
+        val fallback = SNDCPY_FALLBACK_APK_URL to "sndcpy-v1.1.apk"
+        return runCatching {
+            val req = Request.Builder()
+                .url(SNDCPY_LATEST_RELEASE_API)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "DockLink-Android")
+                .build()
+            DockHttpClients.shared.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching fallback
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val assets = json.optJSONArray("assets") ?: return@runCatching fallback
+                var zipFallback: Pair<String, String>? = null
+                for (i in 0 until assets.length()) {
+                    val obj = assets.optJSONObject(i) ?: continue
+                    val name = obj.optString("name", "")
+                    val url = obj.optString("browser_download_url", "")
+                    if (url.isBlank()) continue
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        return@runCatching url to name
+                    }
+                    if (zipFallback == null && name.endsWith(".zip", ignoreCase = true) && !name.contains("windows", ignoreCase = true)) {
+                        zipFallback = url to name
+                    }
+                }
+                zipFallback ?: fallback
+            }
+        }.getOrDefault(fallback)
+    }
+
     fun loadTargetApps() {
         if (!adbClient.isConnected()) {
             showBanner("Connect Wireless ADB first to load target apps")
@@ -534,6 +838,9 @@ class AdbRemoteInstallDelegate(
     }.getOrDefault(false)
 
     companion object {
+        private const val SNDCPY_RELEASES_URL = "https://github.com/rom1v/sndcpy/releases"
+        private const val SNDCPY_LATEST_RELEASE_API = "https://api.github.com/repos/rom1v/sndcpy/releases/latest"
+        private const val SNDCPY_FALLBACK_APK_URL = "https://github.com/rom1v/sndcpy/releases/download/v1.1/sndcpy-v1.1.apk"
         private val KNOWN_DOCKLINK_PACKAGES = listOf(
             "com.aistudio.docklink.v7k2mx",
             "com.dock.link",

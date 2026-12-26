@@ -122,16 +122,7 @@ internal val STARTUP_GUIDE_STEPS: List<StartupGuideStep> = listOf(
         bullets = listOf(
             "Web Hub & Self-Hosted: Start the PIN-protected LAN/Tailscale Web Hub (with port & QR code right in Hub), wake PCs via WoL, monitor Home Server telemetry, and manage Tailnet, WireGuard, Syncthing, and SSH.",
             "Power & Privacy Controls: Pick Eco, Balanced, or Performance power profiles, fine-tune per-subsystem polling intervals, and control Remote ADB Shell & Destructive Link safety gates.",
-            "5 Deck Photos & Backup: Theme Classic Banners with up to 5 phone photos, export/restore full JSON profile backups, or re-open this 6-step guide anytime from Settings → System & Backup."
+            "5 Deck Photos & Backup: Theme Classic Banners with up to 5 phone photos, export/restore full JSON profile backups, or re-open this 5-step guide anytime from Settings → System & Backup."
         )
-    ),
-    StartupGuideStep(
-        id = "setup",
-        icon = Icons.Filled.AutoAwesome,
-        badge = "PERSONALIZE",
-        title = "6 · Tailor Your Devices & Services",
-        summary = "Tell DockLink what other devices and services you use so it can automatically enable what you need and hide unused desktop clutter.",
-        bullets = emptyList(),
-        isInteractiveSetup = true
     )
 )

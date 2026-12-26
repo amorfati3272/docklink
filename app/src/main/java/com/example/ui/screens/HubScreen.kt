@@ -3,15 +3,20 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +26,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
@@ -43,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,10 +62,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,6 +126,7 @@ import com.example.ui.components.isRemoteDesktopModeEnabled
 import com.example.ui.components.shortRemoteSolutionLabel
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChip
+import com.example.ui.components.CastReceiverCard
 import com.example.ui.components.MoonlightHostServerCard
 import com.example.ui.components.hub.WebHubSharingCard
 import com.example.ui.components.ShizukuStatusCard
@@ -291,6 +300,12 @@ fun HubScreen(
     onPairEmbeddedLocalAdb: (Int, String) -> Unit = { _, _ -> },
     onConnectEmbeddedLocalAdb: (Int) -> Unit = {},
     onDisconnectEmbeddedLocalAdb: () -> Unit = {},
+    onRunLocalAdbShell: suspend (String) -> Result<String> = {
+        Result.failure(IllegalStateException("Local ADB bridge unavailable"))
+    },
+    onRunRemoteAdbShell: suspend (String) -> Result<String> = {
+        Result.failure(IllegalStateException("Remote ADB is not connected"))
+    },
     moonlightHostState: com.example.core.moonlight.MoonlightHostState = com.example.core.moonlight.MoonlightHostState(),
     onStartMoonlightHost: () -> Unit = {},
     onStopMoonlightHost: () -> Unit = {},
@@ -300,6 +315,12 @@ fun HubScreen(
     onUnpairMoonlightHostClient: (String) -> Unit = {},
     onUnpairAllMoonlightHostClients: () -> Unit = {},
     onUpdateMoonlightHostConfig: ((com.example.core.moonlight.MoonlightHostConfig) -> com.example.core.moonlight.MoonlightHostConfig) -> Unit = {},
+    castReceiverState: com.example.core.cast.CastReceiverState = com.example.core.cast.CastReceiverState(),
+    onStartCastReceiver: () -> Unit = {},
+    onStopCastReceiver: () -> Unit = {},
+    onOpenCastReceiverStage: () -> Unit = {},
+    onCastManualUrl: (String, String?) -> Unit = { _, _ -> },
+    onUpdateCastReceiverConfig: ((com.example.core.cast.CastReceiverConfig) -> com.example.core.cast.CastReceiverConfig) -> Unit = {},
     onSendClipboardToTarget: (String) -> Unit = {},
     onUpdateWebHubPort: (Int) -> Unit = {},
     onSetAllowRemoteAdbShell: (Boolean) -> Unit = {},
@@ -309,7 +330,13 @@ fun HubScreen(
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val clipboard = LocalClipboardManager.current
+    val hubContext = LocalContext.current
+    val copyToClipboard: (String) -> Unit = remember(hubContext) {
+        { text ->
+            val cm = hubContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("DockLink", text))
+        }
+    }
 
     var activeFilter by rememberSaveable { mutableStateOf(HubDomainFilter.ALL) }
     var headerDrawerExpanded by rememberSaveable { mutableStateOf(false) }
@@ -403,14 +430,17 @@ fun HubScreen(
     val readyCount = featureModulesState.readyCount()
     val totalCount = featureModulesState.totalCount()
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isWideHub = maxWidth >= 780.dp
+        val hubMaxWidth = if (isWideHub) 1160.dp else 680.dp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp)
+                .widthIn(max = hubMaxWidth)
         ) {
             // 1. PINNED TOP BAR (Control / Link / Stream-matched chrome with domain cycle tile)
             HubTransportHeader(
@@ -440,20 +470,82 @@ fun HubScreen(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 2. SCROLLABLE STAGE
-            AnimatedContent(
-                targetState = activeFilter,
-                transitionSpec = { DockMotion.contentSwitch },
-                label = "hubDomainContent",
+            // 2. SCROLLABLE STAGE (2-pane List-Detail rail on tablets/TV/wide landscape)
+            Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-            ) { currentFilter ->
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+            ) {
+                if (isWideHub) {
+                    Column(
+                        modifier = Modifier
+                            .width(210.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HubDomainFilter.entries.forEach { domain ->
+                            val selected = activeFilter == domain
+                            Surface(
+                                onClick = { activeFilter = domain },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("hub_rail_domain_${domain.shortCode.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = domain.iconVector(),
+                                        contentDescription = null,
+                                        tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(domain.labelRes),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                AnimatedContent(
+                    targetState = activeFilter,
+                    transitionSpec = { DockMotion.contentSwitch },
+                    label = "hubDomainContent",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) { currentFilter ->
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = if (isWideHub) 16.dp else 12.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
         // 1. SHORTCUTS & SERVICES: Unified Web Hub Bridge (+ Tailscale), Favorites, Self-Hosted Shortcuts, Custom Shortcuts & Home Server Dashboard
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.SERVICES) {
             item(key = "hub_section_services") {
@@ -612,7 +704,7 @@ fun HubScreen(
                                     badgeColor = MaterialTheme.colorScheme.primary,
                                     url = lanUrl ?: "Connect Wi-Fi to expose LAN Hub",
                                     canCopy = lanUrl != null,
-                                    onCopy = { lanUrl?.let { clipboard.setText(AnnotatedString(it)) } },
+                                    onCopy = { lanUrl?.let { copyToClipboard(it) } },
                                     testTag = "copy_lan_url_button"
                                 )
                                 if (tailscaleUrl != null) {
@@ -622,7 +714,7 @@ fun HubScreen(
                                         badgeColor = MaterialTheme.colorScheme.secondary,
                                         url = tailscaleUrl,
                                         canCopy = true,
-                                        onCopy = { clipboard.setText(AnnotatedString(tailscaleUrl)) },
+                                        onCopy = { copyToClipboard(tailscaleUrl) },
                                         testTag = "copy_tailscale_url_button"
                                     )
                                 }
@@ -633,7 +725,7 @@ fun HubScreen(
                                         badgeColor = if (pcOnline) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
                                         url = settings.homeServerUrl,
                                         canCopy = true,
-                                        onCopy = { clipboard.setText(AnnotatedString(settings.homeServerUrl)) },
+                                        onCopy = { copyToClipboard(settings.homeServerUrl) },
                                         testTag = "copy_hub_home_url_button"
                                     )
                                 }
@@ -666,7 +758,7 @@ fun HubScreen(
                                         }
                                         Row {
                                             IconButton(
-                                                onClick = { clipboard.setText(AnnotatedString(settings.webHubPin)) },
+                                                onClick = { copyToClipboard(settings.webHubPin) },
                                                 modifier = Modifier.testTag("copy_pin_button")
                                             ) {
                                                 Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.cd_copy_token), tint = MaterialTheme.colorScheme.primary)
@@ -713,7 +805,7 @@ fun HubScreen(
                                 OutlinedButton(
                                     onClick = {
                                         val url = lanUrl ?: "http://127.0.0.1:$activePort"
-                                        clipboard.setText(AnnotatedString("$url?pin=${settings.webHubPin}"))
+                                        copyToClipboard("$url?pin=${settings.webHubPin}")
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1061,6 +1153,20 @@ fun HubScreen(
                                 onUpdateConfig = onUpdateMoonlightHostConfig
                             )
 
+                            // Multi-Protocol Cast Receiver (AirPlay, Chromecast/DIAL, DLNA/UPnP, Miracast/WFD)
+                            CastReceiverCard(
+                                state = castReceiverState,
+                                onStartReceiver = onStartCastReceiver,
+                                onStopReceiver = onStopCastReceiver,
+                                onOpenStage = onOpenCastReceiverStage,
+                                onCastManualUrl = onCastManualUrl,
+                                onUpdateConfig = onUpdateCastReceiverConfig,
+                                onOpenWebVideoCaster = {
+                                    onOpenBuiltInBrowser("https://www.youtube.com", "Web Video Caster")
+                                },
+                                onNotify = onNotify
+                            )
+
                             // Sunshine Host Web UI & Ping Card
                             if (sunshineShortcut != null) {
                                 val rtt = uiState.probeLatenciesMs[sunshineShortcut.id]
@@ -1325,7 +1431,12 @@ fun HubScreen(
                         onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb,
                         installStatus = shizukuApkInstallStatus,
                         isInstallingApk = isInstallingShizukuApk,
-                        onPickApkToInstallViaShizuku = onPickApkForShizuku
+                        onPickApkToInstallViaShizuku = onPickApkForShizuku,
+                        onRunLocalAdbShell = onRunLocalAdbShell,
+                        isRemoteAdbReady = adbState == AdbConnectionState.CONNECTED,
+                        remoteEndpointLabel = connectedEndpoint,
+                        onRunRemoteAdbShell = onRunRemoteAdbShell,
+                        onPickApkForRemoteAdb = onPickApkForAdb
                     )
 
                     // Multi-Step Automation Macros & Routines
@@ -1341,6 +1452,7 @@ fun HubScreen(
             }
         }
                 }
+            }
             }
         }
     }

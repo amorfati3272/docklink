@@ -600,15 +600,23 @@ class SteamLinkClient {
             }
 
             var prevRtt = tcpRtt.toFloat()
+            var emptyFramePolls = 0
             while (isActive && gen == sessionGen.get()) {
                 val rtt = (probeTcpRtt(host, port) ?: probeTcpRtt(host, DEFAULT_STREAM_PORT))?.toFloat()
                 val jitter = if (rtt != null) abs(rtt - prevRtt) else 0f
                 if (rtt != null) prevRtt = rtt
+                if (_state.value.decodedFrames == 0L) emptyFramePolls++ else emptyFramePolls = 0
                 _state.update {
+                    val waitingHint = if (rtt != null && it.decodedFrames == 0L && emptyFramePolls >= 3) {
+                        "Host $resolvedName online (${rtt.toInt()}ms) · Awaiting RTP video (use official Steam Link App if Valve encrypted streaming is required)"
+                    } else {
+                        it.statusMessage
+                    }
                     it.copy(
                         isConnected = rtt != null,
                         rttMs = rtt ?: it.rttMs,
-                        jitterMs = jitter
+                        jitterMs = jitter,
+                        statusMessage = waitingHint
                     )
                 }
                 delay(2_500L)

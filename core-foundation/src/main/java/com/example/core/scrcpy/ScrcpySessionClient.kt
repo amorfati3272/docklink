@@ -83,6 +83,7 @@ class ScrcpySessionClient(
     @Volatile private var managedRemoteServerStarted: Boolean = false
     @Volatile private var pushedTempScrcpyServerPath: String? = null
     @Volatile private var sndcpyStarted: Boolean = false
+    @Volatile var autoHideSndcpyOnTarget: Boolean = false
     @Volatile private var activeEmbeddedSndcpyPackage: String? = null
     @Volatile private var lastManagedServerError: String? = null
 
@@ -711,7 +712,7 @@ class ScrcpySessionClient(
                     return@launch
                 }
 
-                // Step 2: If Wireless ADB is connected, run bundled scrcpy-server 3.3.4 (or sndcpy on
+                // Step 2: If Wireless ADB is connected, run bundled scrcpy-server 5.2 (or sndcpy on
                 // Android 10 for internal output audio) directly over ADB `localabstract:*` tunnels.
                 if (adbClient.isConnected()) {
                     if (config.mode == RemoteMode.MIC_AUDIO && config.audioSource == AudioSourceType.OUTPUT) {
@@ -958,9 +959,11 @@ class ScrcpySessionClient(
             }
         }
 
-        // Pre-grant PROJECT_MEDIA + RECORD_AUDIO so Android 10 can capture immediately where allowed
+        // Re-enable if hidden on TV launcher, pre-grant PROJECT_MEDIA + RECORD_AUDIO, and launch
+        val enablePrefix = if (targetPkg == SNDCPY_PACKAGE) "pm enable $targetPkg 2>/dev/null || true; " else ""
         adbClient.shell(
-            "pm grant $targetPkg android.permission.RECORD_AUDIO 2>/dev/null || true; " +
+            enablePrefix +
+                "pm grant $targetPkg android.permission.RECORD_AUDIO 2>/dev/null || true; " +
                 "appops set $targetPkg PROJECT_MEDIA allow 2>/dev/null || true; " +
                 "am start -n $launchComponent >/dev/null 2>&1 || true",
             timeoutMs = 5_000L
@@ -1198,7 +1201,12 @@ class ScrcpySessionClient(
                     timeoutMs = 2_000L
                 )
             } else {
-                adbClient.shell("am force-stop $SNDCPY_PACKAGE 2>/dev/null || true", timeoutMs = 2_000L)
+                val hideSuffix = if (autoHideSndcpyOnTarget) {
+                    "; pm disable-user --user 0 $SNDCPY_PACKAGE 2>/dev/null || true"
+                } else {
+                    ""
+                }
+                adbClient.shell("am force-stop $SNDCPY_PACKAGE 2>/dev/null || true$hideSuffix", timeoutMs = 2_500L)
             }
         }
     }
@@ -1469,50 +1477,68 @@ class ScrcpySessionClient(
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // SCRCPY V2+ VIDEO & AUDIO TRANSPORT
+    // SCRCPY V2–V5.2 VIDEO & AUDIO TRANSPORT
     // ─────────────────────────────────────────────────────────────────────────
 
-    private data class ScrcpyVideoHandshake(
-        val deviceName: String,
-        val codecId: Int,
-        val width: Int,
-        val height: Int
-    )
+    private fun readScrcpyVideoHandshake(input: InputStream, config: StreamConfig): ScrcpyVideoHandshake =
+        Companion.readScrcpyVideoHandshake(input, config.width, config.height)
 
-    private fun readScrcpyVideoHandshake(input: InputStream, config: StreamConfig): ScrcpyVideoHandshake {
-        val first12 = readFully(input, 12)
-        val firstBb = ByteBuffer.wrap(first12).order(ByteOrder.BIG_ENDIAN)
-        val maybeCodecId = firstBb.int
-        val maybeW = firstBb.int
-        val maybeH = firstBb.int
-
-        // Raw 12-byte codec meta without dummy byte or device name
-        if (isKnownVideoCodecId(maybeCodecId) && maybeW in 128..7680 && maybeH in 128..7680) {
-            return ScrcpyVideoHandshake("", maybeCodecId, maybeW, maybeH)
+    private fun runScrcpyVideoDecodeLoop(
+        input: InputStream,
+        handshake: ScrcpyVideoHandshake,
+        deviceLabel: String,
+        onLog: (String) -> Unit,
+        isOpen: () -> Boolean
+    ) {
+        val hdr = ByteArray(12)
+        while (streamJob?.isActive == true && isOpen()) {
+            readFullyInto(input, hdr, 0, 12)
+            val headerBb = ByteBuffer.wrap(hdr).order(ByteOrder.BIG_ENDIAN)
+            val word0 = headerBb.int
+            val word1 = headerBb.int
+            val word2 = headerBb.int
+            val ptsAndFlags = (word0.toLong() shl 32) or (word1.toLong() and 0xFFFF_FFFFL)
+            if (handshake.isV5Protocol && (ptsAndFlags and SC_V5_PACKET_FLAG_SESSION) != 0L) {
+                // scrcpy 5.x mid-stream session meta (rotation / display resize): 0-byte payload, word1=width, word2=height
+                val newW = word1.takeIf { it in 128..7680 } ?: videoWidth
+                val newH = word2.takeIf { it in 128..7680 } ?: videoHeight
+                if (newW != videoWidth || newH != videoHeight) {
+                    videoWidth = newW
+                    videoHeight = newH
+                    _telemetry.update {
+                        it.copy(
+                            videoWidth = newW,
+                            videoHeight = newH,
+                            statusDetail = "Zero-copy ${newW}x${newH}$deviceLabel"
+                        )
+                    }
+                    onLog("scrcpy 5.2 session resized: ${newW}x${newH}")
+                }
+                continue
+            }
+            val packetSize = word2
+            if (packetSize <= 0 || packetSize > 8 * 1024 * 1024) break
+            val frameBytes = readFully(input, packetSize)
+            val isConfig = if (handshake.isV5Protocol) {
+                (ptsAndFlags and SC_V5_PACKET_FLAG_CONFIG) != 0L
+            } else {
+                (ptsAndFlags and SC_PACKET_FLAG_CONFIG) != 0L
+            }
+            val isKeyFrame = if (handshake.isV5Protocol) {
+                (ptsAndFlags and SC_V5_PACKET_FLAG_KEY_FRAME) != 0L
+            } else {
+                (ptsAndFlags and SC_PACKET_FLAG_KEY_FRAME) != 0L
+            }
+            val ptsMask = if (handshake.isV5Protocol) SC_V5_PACKET_PTS_MASK else SC_PACKET_PTS_MASK
+            val ptsUs = (ptsAndFlags and ptsMask).takeIf { !isConfig && it > 0L }
+            decoder.queueAccessUnit(
+                data = frameBytes,
+                isConfig = isConfig,
+                isKeyFrame = isKeyFrame,
+                ptsUs = ptsUs
+            )
         }
-
-        val nameBytes = ByteArray(64)
-        if (first12[0] == 0.toByte()) {
-            // Standard scrcpy v2+ tunnel_forward=true: 1B dummy 0x00 + 64B device name + 12B codec meta
-            System.arraycopy(first12, 1, nameBytes, 0, 11)
-            readFullyInto(input, nameBytes, offset = 11, length = 64 - 11)
-        } else {
-            // Device name without dummy byte: 64B device name + 12B codec meta
-            System.arraycopy(first12, 0, nameBytes, 0, 12)
-            readFullyInto(input, nameBytes, offset = 12, length = 64 - 12)
-        }
-
-        val deviceName = String(nameBytes, Charsets.UTF_8).substringBefore('\u0000').trim()
-        val codecMeta = readFully(input, 12)
-        val metaBb = ByteBuffer.wrap(codecMeta).order(ByteOrder.BIG_ENDIAN)
-        val codecId = metaBb.int
-        val w = metaBb.int.takeIf { it in 128..7680 } ?: config.width
-        val h = metaBb.int.takeIf { it in 128..7680 } ?: config.height
-        return ScrcpyVideoHandshake(deviceName, codecId, w, h)
     }
-
-    private fun isKnownVideoCodecId(codecId: Int): Boolean =
-        codecId == CODEC_ID_H264 || codecId == CODEC_ID_H265 || codecId == CODEC_ID_AV1
 
     /**
      * Connects to a managed `scrcpy-server` directly via ADB's `localabstract:scrcpy` stream
@@ -1599,33 +1625,22 @@ class ScrcpySessionClient(
             _telemetry.update {
                 it.copy(
                     isStreaming = true,
-                    transportLabel = "scrcpy (ADB Tunnel)",
+                    transportLabel = if (handshake.isV5Protocol) "scrcpy 5.2 (ADB Tunnel)" else "scrcpy (ADB Tunnel)",
                     videoWidth = w,
                     videoHeight = h,
                     codecName = decoderName,
                     statusDetail = "Zero-copy ${w}x${h}$deviceLabel"
                 )
             }
-            onLog("scrcpy tunnel OK: ${handshake.deviceName.ifBlank { "target" }} (${w}x${h}, ${resolvedCodec.label})")
+            onLog("scrcpy ${if (handshake.isV5Protocol) "5.2" else "v2+"} tunnel OK: ${handshake.deviceName.ifBlank { "target" }} (${w}x${h}, ${resolvedCodec.label})")
 
-            val hdr = ByteArray(12)
-            while (streamJob?.isActive == true && !primary.isClosed) {
-                readFullyInto(input, hdr, 0, 12)
-                val headerBb = ByteBuffer.wrap(hdr).order(ByteOrder.BIG_ENDIAN)
-                val ptsAndFlags = headerBb.long
-                val packetSize = headerBb.int
-                if (packetSize <= 0 || packetSize > 8 * 1024 * 1024) break
-                val frameBytes = readFully(input, packetSize)
-                val isConfig = (ptsAndFlags and SC_PACKET_FLAG_CONFIG) != 0L
-                val isKeyFrame = (ptsAndFlags and SC_PACKET_FLAG_KEY_FRAME) != 0L
-                val ptsUs = (ptsAndFlags and SC_PACKET_PTS_MASK).takeIf { !isConfig && it > 0L }
-                decoder.queueAccessUnit(
-                    data = frameBytes,
-                    isConfig = isConfig,
-                    isKeyFrame = isKeyFrame,
-                    ptsUs = ptsUs
-                )
-            }
+            runScrcpyVideoDecodeLoop(
+                input = input,
+                handshake = handshake,
+                deviceLabel = deviceLabel,
+                onLog = onLog,
+                isOpen = { !primary.isClosed }
+            )
             return true
         } catch (e: Exception) {
             onLog("scrcpy ADB tunnel ended: ${e.message ?: e::class.simpleName}")
@@ -1728,7 +1743,7 @@ class ScrcpySessionClient(
             _telemetry.update {
                 it.copy(
                     isStreaming = true,
-                    transportLabel = "scrcpy v2 TCP",
+                    transportLabel = if (handshake.isV5Protocol) "scrcpy 5.2 TCP" else "scrcpy v2/v3 TCP",
                     videoWidth = w,
                     videoHeight = h,
                     codecName = decoderName,
@@ -1736,28 +1751,16 @@ class ScrcpySessionClient(
                 )
             }
             if (handshake.deviceName.isNotBlank()) {
-                onLog("scrcpy v2+ handshake OK: ${handshake.deviceName} (${w}x${h}, ${resolvedCodec.label})")
+                onLog("scrcpy ${if (handshake.isV5Protocol) "5.2" else "v2+"} handshake OK: ${handshake.deviceName} (${w}x${h}, ${resolvedCodec.label})")
             }
 
-            // Read 12-byte scrcpy v2+ frame header (8-byte PTS/flags + 4-byte packet size) + payload
-            val hdr = ByteArray(12)
-            while (streamJob?.isActive == true) {
-                readFullyInto(input, hdr, 0, 12)
-                val headerBb = ByteBuffer.wrap(hdr).order(ByteOrder.BIG_ENDIAN)
-                val ptsAndFlags = headerBb.long
-                val packetSize = headerBb.int
-                if (packetSize <= 0 || packetSize > 8 * 1024 * 1024) break
-                val frameBytes = readFully(input, packetSize)
-                val isConfig = (ptsAndFlags and SC_PACKET_FLAG_CONFIG) != 0L
-                val isKeyFrame = (ptsAndFlags and SC_PACKET_FLAG_KEY_FRAME) != 0L
-                val ptsUs = (ptsAndFlags and SC_PACKET_PTS_MASK).takeIf { !isConfig && it > 0L }
-                decoder.queueAccessUnit(
-                    data = frameBytes,
-                    isConfig = isConfig,
-                    isKeyFrame = isKeyFrame,
-                    ptsUs = ptsUs
-                )
-            }
+            runScrcpyVideoDecodeLoop(
+                input = input,
+                handshake = handshake,
+                deviceLabel = deviceLabel,
+                onLog = onLog,
+                isOpen = { !sock.isClosed }
+            )
             return true
         } catch (e: Exception) {
             if (videoSocket === sock) {
@@ -2044,7 +2047,7 @@ class ScrcpySessionClient(
                 _telemetry.update {
                     it.copy(
                         isStreaming = true,
-                        transportLabel = if (framedScrcpyRaw) "scrcpy v2 Raw PCM" else "Low-Latency Mic PCM",
+                        transportLabel = if (framedScrcpyRaw) "scrcpy 5.2 Raw PCM" else "Low-Latency Mic PCM",
                         codecName = "AudioTrack 48kHz (${delayMs}ms buf)",
                         statusDetail = "Receiving remote audio (${activeConfig.audioSource.label} · ${delayMs}ms)"
                     )
@@ -2061,7 +2064,7 @@ class ScrcpySessionClient(
                     val packetSize = bb.int
                     if (packetSize <= 0 || packetSize > 1024 * 1024) break
                     val payload = readFully(input, packetSize)
-                    val isConfig = (ptsAndFlags and SC_PACKET_FLAG_CONFIG) != 0L
+                    val isConfig = (ptsAndFlags and (SC_PACKET_FLAG_CONFIG or SC_V5_PACKET_FLAG_CONFIG)) != 0L
                     if (!isConfig) {
                         track.write(payload, 0, payload.size)
                         val db = computePcmDb(payload, payload.size)
@@ -2211,9 +2214,9 @@ class ScrcpySessionClient(
     }
 
     companion object {
-        const val SCRCPY_SERVER_VERSION = "3.3.4"
-        const val BUNDLED_SCRCPY_SERVER_ASSET = "scrcpy-server-v3.3.4.jar"
-        const val TEMP_REMOTE_SCRCPY_SERVER_PATH = "/data/local/tmp/docklink-scrcpy-server-3.3.4.jar"
+        const val SCRCPY_SERVER_VERSION = "5.2"
+        const val BUNDLED_SCRCPY_SERVER_ASSET = "scrcpy-server-v5.2.jar"
+        const val TEMP_REMOTE_SCRCPY_SERVER_PATH = "/data/local/tmp/docklink-scrcpy-server-5.2.jar"
         const val BUNDLED_SNDCPY_ASSET = "sndcpy.apk"
         const val TEMP_REMOTE_SNDCPY_PATH = "/data/local/tmp/docklink-sndcpy.apk"
         const val SNDCPY_PACKAGE = "com.rom1v.sndcpy"
@@ -2224,193 +2227,57 @@ class ScrcpySessionClient(
             "com.dock.control"
         )
 
-        /**
-         * Builds the CLI argument vector for `com.genymobile.scrcpy.Server` targeting scrcpy 3.x (3.3.4).
-         * Supports scrcpy 3.0+ virtual display (`new_display=WxH/DPI`, `vd_destroy_content=true`,
-         * `display_ime_policy=local`), camera sensor capture, UHID control-only, and raw audio streaming.
-         */
+        fun readScrcpyVideoHandshake(
+            input: InputStream,
+            fallbackWidth: Int,
+            fallbackHeight: Int
+        ): ScrcpyVideoHandshake = ScrcpyProtocolCodec.readScrcpyVideoHandshake(input, fallbackWidth, fallbackHeight)
+
+        fun isServerVersionAtLeast(version: String, minMajor: Int, minMinor: Int): Boolean =
+            ScrcpyProtocolCodec.isServerVersionAtLeast(version, minMajor, minMinor)
+
         fun buildManagedServerArgs(
             config: StreamConfig,
             controlOnly: Boolean,
             serverVersion: String = SCRCPY_SERVER_VERSION,
             enableAudio: Boolean = (!controlOnly && config.mode == RemoteMode.MIC_AUDIO)
-        ): List<String> {
-            val maxSize = maxOf(config.width, config.height).coerceIn(480, 3840)
-            val effectiveMbps = if (config.bitrateMbps <= 0f) 8f else config.bitrateMbps.coerceIn(1f, 60f)
-            val bitRateBps = (effectiveMbps * 1_000_000f).toInt()
-            val codecArg = when (config.videoCodec) {
-                VideoCodecType.HEVC -> "h265"
-                VideoCodecType.AV1 -> "av1"
-                else -> "h264"
-            }
-            val isAudioOnly = !controlOnly && config.mode == RemoteMode.MIC_AUDIO
-            val enableVideo = !controlOnly && !isAudioOnly
-            return buildList {
-                add(serverVersion.trim().ifBlank { SCRCPY_SERVER_VERSION })
-                add("log_level=info")
-                add("tunnel_forward=true")
-                add("send_dummy_byte=${!controlOnly}")
-                add("send_device_meta=${!controlOnly}")
-                add("send_codec_meta=${!controlOnly}")
-                add("send_frame_meta=${!controlOnly}")
-                add("control=${!isAudioOnly}")
-                add("video=$enableVideo")
-                add("audio=$enableAudio")
-                if (enableVideo) {
-                    add("max_size=$maxSize")
-                    if (config.maxFps > 0) {
-                        add("max_fps=${config.maxFps.coerceIn(15, 144)}")
-                    }
-                    add("video_bit_rate=$bitRateBps")
-                    add("video_codec=$codecArg")
-                    when (config.mode) {
-                        RemoteMode.REMOTE_CAM -> {
-                            add("video_source=camera")
-                            add("camera_facing=${config.cameraFacing.id}")
-                            add("camera_size=${config.width}x${config.height}")
-                            add("camera_fps=${config.maxFps.coerceIn(15, 60)}")
-                        }
-                        RemoteMode.VIRTUAL_DISPLAY -> {
-                            val dpi = config.dpi.coerceIn(120, 480)
-                            add("new_display=${config.width}x${config.height}/$dpi")
-                            add("vd_destroy_content=true")
-                            add("display_ime_policy=local")
-                        }
-                        RemoteMode.GAME_MODE -> {
-                            add("stay_awake=true")
-                            add("power_off_on_close=false")
-                        }
-                        else -> Unit
-                    }
-                }
-                if (enableAudio) {
-                    add("audio_codec=raw")
-                    add("audio_source=${config.audioSource.scrcpyArg}")
-                    add(
-                        "audio_buffer=${
-                            config.audioBufferMs.coerceIn(
-                                StreamConfig.MIN_AUDIO_BUFFER_MS,
-                                StreamConfig.MAX_AUDIO_BUFFER_MS
-                            )
-                        }"
-                    )
-                }
-                add("cleanup=true")
-            }
-        }
+        ): List<String> = ScrcpyProtocolCodec.buildManagedServerArgs(config, controlOnly, serverVersion, enableAudio)
 
-        data class ScreenRecordCandidate(
-            val width: Int,
-            val height: Int,
-            val bitrateBps: Int,
-            val label: String,
-            val command: String
-        )
+        fun parseScreenSizePx(wmSizeOutput: String): Pair<Int, Int>? =
+            ScrcpyProtocolCodec.parseScreenSizePx(wmSizeOutput)
 
-        /** Parses `Override size: WxH` or `Physical size: WxH` from `adb shell wm size`. */
-        fun parseScreenSizePx(wmSizeOutput: String): Pair<Int, Int>? {
-            val match = Regex("(?:Override|Physical) size:\\s*(\\d{3,4})x(\\d{3,4})")
-                .findAll(wmSizeOutput)
-                .lastOrNull() ?: return null
-            val w = match.groupValues[1].toIntOrNull() ?: return null
-            val h = match.groupValues[2].toIntOrNull() ?: return null
-            return if (w in 240..7680 && h in 240..7680) w to h else null
-        }
+        fun findAnnexBStartCode(bytes: ByteArray, fromIndex: Int): Int =
+            ScrcpyProtocolCodec.findAnnexBStartCode(bytes, fromIndex)
 
-        /** Finds the next Annex-B 3-byte (`00 00 01`) or 4-byte (`00 00 00 01`) start code offset. */
-        fun findAnnexBStartCode(bytes: ByteArray, fromIndex: Int): Int {
-            var i = fromIndex.coerceAtLeast(0)
-            val limit = bytes.size - 3
-            while (i <= limit) {
-                if (bytes[i] == 0.toByte() && bytes[i + 1] == 0.toByte()) {
-                    if (bytes[i + 2] == 1.toByte()) return i
-                    if (i + 3 < bytes.size && bytes[i + 2] == 0.toByte() && bytes[i + 3] == 1.toByte()) return i
-                }
-                i++
-            }
-            return -1
-        }
-
-        /**
-         * Builds a TV-safe `screenrecord` fallback ladder:
-         * 1. Requested size aligned to multiples of 16 (matching physical landscape/portrait orientation).
-         * 2. 1280x720 (or 720x1280) @ 4 Mbps (widely supported on Android TV Amlogic/MediaTek SoCs).
-         * 3. 848x480 (or 480x848) @ 2.5 Mbps.
-         * 4. Bare `screenrecord --output-format=h264 -` letting the TV pick its native encoder defaults.
-         */
         fun buildAdbScreenRecordCandidates(
             requestedWidth: Int,
             requestedHeight: Int,
             requestedBitrateMbps: Float,
             physicalSize: Pair<Int, Int>?,
             displayId: Int? = null
-        ): List<ScreenRecordCandidate> {
-            val isTargetLandscape = physicalSize?.let { it.first >= it.second }
-                ?: (requestedWidth >= requestedHeight)
-            fun align16(v: Int): Int = ((v.coerceIn(480, 1920)) / 16) * 16
-            var reqW = align16(requestedWidth)
-            var reqH = align16(requestedHeight)
-            if (isTargetLandscape && reqW < reqH) {
-                val tmp = reqW; reqW = reqH; reqH = tmp
-            } else if (!isTargetLandscape && reqW > reqH) {
-                val tmp = reqW; reqW = reqH; reqH = tmp
-            }
-            val effectiveMbps = if (requestedBitrateMbps <= 0f) {
-                if (maxOf(reqW, reqH) <= 1280) 4f else 6f
-            } else {
-                requestedBitrateMbps.coerceIn(1f, 32f)
-            }
-            val reqBps = (effectiveMbps * 1_000_000f).toInt()
-            val dispFlag = displayId?.let { "--display-id=$it " }.orEmpty()
+        ): List<ScreenRecordCandidate> = ScrcpyProtocolCodec.buildAdbScreenRecordCandidates(
+            requestedWidth,
+            requestedHeight,
+            requestedBitrateMbps,
+            physicalSize,
+            displayId
+        )
 
-            val out = mutableListOf<ScreenRecordCandidate>()
-            out += ScreenRecordCandidate(
-                width = reqW,
-                height = reqH,
-                bitrateBps = reqBps,
-                label = "${reqW}x${reqH} · ${(reqBps / 1_000_000f)} Mbps",
-                command = "screenrecord ${dispFlag}--output-format=h264 --bit-rate=$reqBps --size=${reqW}x${reqH} -"
-            )
-            val hdW = if (isTargetLandscape) 1280 else 720
-            val hdH = if (isTargetLandscape) 720 else 1280
-            if (hdW != reqW || hdH != reqH) {
-                out += ScreenRecordCandidate(
-                    width = hdW,
-                    height = hdH,
-                    bitrateBps = 4_000_000,
-                    label = "${hdW}x${hdH} · 4 Mbps",
-                    command = "screenrecord --output-format=h264 --bit-rate=4000000 --size=${hdW}x${hdH} -"
-                )
-            }
-            val sdW = if (isTargetLandscape) 848 else 480
-            val sdH = if (isTargetLandscape) 480 else 848
-            out += ScreenRecordCandidate(
-                width = sdW,
-                height = sdH,
-                bitrateBps = 2_500_000,
-                label = "${sdW}x${sdH} · 2.5 Mbps",
-                command = "screenrecord --output-format=h264 --bit-rate=2500000 --size=${sdW}x${sdH} -"
-            )
-            val natW = physicalSize?.first?.let { align16(it) } ?: hdW
-            val natH = physicalSize?.second?.let { align16(it) } ?: hdH
-            out += ScreenRecordCandidate(
-                width = natW,
-                height = natH,
-                bitrateBps = 3_000_000,
-                label = "Native default",
-                command = "screenrecord --output-format=h264 -"
-            )
-            return out
-        }
-
-        private const val CODEC_ID_H264 = 0x68323634 // "h264"
-        private const val CODEC_ID_H265 = 0x68323635 // "h265"
-        private const val CODEC_ID_AV1 = 0x00617631  // "\0av1"
+        private const val CODEC_ID_H264 = ScrcpyProtocolCodec.CODEC_ID_H264
+        private const val CODEC_ID_H265 = ScrcpyProtocolCodec.CODEC_ID_H265
+        private const val CODEC_ID_AV1 = ScrcpyProtocolCodec.CODEC_ID_AV1
+        private const val CODEC_ID_VP8 = ScrcpyProtocolCodec.CODEC_ID_VP8
+        private const val CODEC_ID_VP9 = ScrcpyProtocolCodec.CODEC_ID_VP9
         private const val AUDIO_CODEC_ID_RAW = 0x00726177 // "\0raw"
 
         private const val SC_PACKET_FLAG_CONFIG = 1L shl 63
         private const val SC_PACKET_FLAG_KEY_FRAME = 1L shl 62
         private const val SC_PACKET_PTS_MASK = 0x3FFF_FFFF_FFFF_FFFFL
+
+        private const val SC_V5_PACKET_FLAG_SESSION = 1L shl 63
+        private const val SC_V5_PACKET_FLAG_CONFIG = 1L shl 62
+        private const val SC_V5_PACKET_FLAG_KEY_FRAME = 1L shl 61
+        private const val SC_V5_PACKET_PTS_MASK = 0x1FFF_FFFF_FFFF_FFFFL
 
         private const val SC_CONTROL_MSG_TYPE_INJECT_KEYCODE: Byte = 0
         private const val SC_CONTROL_MSG_TYPE_INJECT_TEXT: Byte = 1
@@ -2427,13 +2294,9 @@ class ScrcpySessionClient(
         private const val SC_DEVICE_MSG_TYPE_ACK_CLIPBOARD = 1
         private const val SC_DEVICE_MSG_TYPE_UHID_OUTPUT = 2
 
-        const val POINTER_ID_MOUSE: Long = -1L
-        const val POINTER_ID_GENERIC_FINGER: Long = -2L
+        const val POINTER_ID_MOUSE: Long = ScrcpyProtocolCodec.POINTER_ID_MOUSE
+        const val POINTER_ID_GENERIC_FINGER: Long = ScrcpyProtocolCodec.POINTER_ID_GENERIC_FINGER
 
-        /**
-         * Encodes a 32-byte scrcpy v2/v3 `SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT` packet.
-         * Uses zero pressure on ACTION_UP (1) and ACTION_HOVER_MOVE (7), and full pressure on press/move.
-         */
         fun buildScrcpyTouchPacket(
             action: Int,
             x: Int,
@@ -2443,20 +2306,8 @@ class ScrcpySessionClient(
             pointerId: Long = POINTER_ID_GENERIC_FINGER,
             actionButton: Int = 0,
             buttons: Int = 0
-        ): ByteArray {
-            val bb = ByteBuffer.allocate(32).order(ByteOrder.BIG_ENDIAN)
-            bb.put(SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT)
-            bb.put(action.toByte())
-            bb.putLong(pointerId)
-            bb.putInt(x.coerceAtLeast(0))
-            bb.putInt(y.coerceAtLeast(0))
-            bb.putShort(w.coerceIn(1, 0xFFFF).toShort())
-            bb.putShort(h.coerceIn(1, 0xFFFF).toShort())
-            val pressure = if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_HOVER_MOVE) 0 else 0xFFFF
-            bb.putShort(pressure.toShort())
-            bb.putInt(actionButton)
-            bb.putInt(buttons)
-            return bb.array()
-        }
+        ): ByteArray = ScrcpyProtocolCodec.buildScrcpyTouchPacket(
+            action, x, y, w, h, pointerId, actionButton, buttons
+        )
     }
 }

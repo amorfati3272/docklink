@@ -394,7 +394,7 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
     }
 
     /**
-     * Pushes [bytes] directly to [remotePath] (e.g. `/data/local/tmp/docklink-scrcpy-server-3.3.4.jar`)
+     * Pushes [bytes] directly to [remotePath] (e.g. `/data/local/tmp/docklink-scrcpy-server-5.2.jar`)
      * over the authenticated ADB `sync:` channel without requiring an external `adb` binary.
      */
     suspend fun pushFileBytes(

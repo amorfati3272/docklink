@@ -105,6 +105,9 @@ fun LinkPowerSystemSection(
     onLaunchSelfOnTarget: () -> Unit = {},
     onPickCustomApkForTarget: () -> Unit = {},
     onRunShellCommand: (String) -> Unit = {},
+    onRunRemoteAdbShell: suspend (String) -> Result<String> = {
+        Result.failure(IllegalStateException("Remote ADB is not connected"))
+    },
     connectedEndpoint: String? = null,
     termuxInstalled: Boolean = false,
     onOpenTermux: () -> Unit = {},
@@ -495,6 +498,32 @@ fun LinkPowerSystemSection(
             onLaunchSelfOnTarget = onLaunchSelfOnTarget,
             onPickCustomApkForTarget = onPickCustomApkForTarget
         )
+
+        // 7. Remote ADB 20-Tool Experimental Toolbox (same Shizuku-Next feature set over Remote ADB)
+        MachinedCard(
+            borderColor = if (adbState == AdbConnectionState.CONNECTED) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ) {
+            com.example.ui.components.hub.LocalAdbExperimentalToolboxSection(
+                isReady = adbState == AdbConnectionState.CONNECTED,
+                isInstallingApk = isInstallingSelf,
+                installStatus = wearInstallStatus,
+                onPickApkToInstallViaShizuku = onPickCustomApkForTarget,
+                onRunLocalAdbShell = onRunRemoteAdbShell,
+                titleOverride = stringResource(R.string.remote_adb_experimental_title),
+                subtitleOverride = connectedEndpoint?.takeIf { it.isNotBlank() && adbState == AdbConnectionState.CONNECTED }
+                    ?.let { "${stringResource(R.string.remote_adb_experimental_subtitle)} • $it" }
+                    ?: stringResource(R.string.remote_adb_experimental_subtitle),
+                targetBadgeOverride = connectedEndpoint?.takeIf { it.isNotBlank() && adbState == AdbConnectionState.CONNECTED }
+                    ?.let { "Remote $it" }
+                    ?: stringResource(R.string.remote_adb_badge),
+                notReadyHintOverride = stringResource(R.string.remote_adb_connect_first_hint),
+                testTagPrefix = "link_remote_adb"
+            )
+        }
     }
 }
 

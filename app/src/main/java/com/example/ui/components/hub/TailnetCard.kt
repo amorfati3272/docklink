@@ -284,31 +284,25 @@ fun EmbeddedTailnetCard(
                     Text(stringResource(R.string.tailnet_open_app), fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 if (!moduleState.isReady) {
-                    OutlinedButton(
+                    DockCompactOutlinedButton(
                         onClick = onInstallModule,
                         enabled = !moduleState.isInstalling,
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("tailnet_install_module_btn")
+                        modifier = Modifier.testTag("tailnet_install_module_btn")
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.action_install_module), maxLines = 1)
                     }
                 } else {
-                    FilledTonalButton(
+                    DockCompactTonalButton(
                         onClick = onToggleEmbeddedConnect,
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("tailnet_connect_embedded_btn")
+                        modifier = Modifier.testTag("tailnet_connect_embedded_btn")
                     ) {
                         Text(stringResource(R.string.tailnet_use_embedded), maxLines = 1)
                     }
                 }
             } else if (!moduleState.isReady) {
-                Button(
+                DockCompactPrimaryButton(
                     onClick = onInstallModule,
                     enabled = !moduleState.isInstalling,
                     colors = ButtonDefaults.buttonColors(
@@ -317,7 +311,6 @@ fun EmbeddedTailnetCard(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("tailnet_install_module_btn")
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -325,18 +318,15 @@ fun EmbeddedTailnetCard(
                     Text(stringResource(R.string.tailnet_install_module), fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 if (!tailscaleAppInstalled) {
-                    OutlinedButton(
+                    DockCompactOutlinedButton(
                         onClick = onOpenTailscaleApp,
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("tailnet_get_app_btn")
+                        modifier = Modifier.testTag("tailnet_get_app_btn")
                     ) {
                         Text(stringResource(R.string.action_get_app), maxLines = 1)
                     }
                 }
             } else {
-                Button(
+                DockCompactPrimaryButton(
                     onClick = onToggleEmbeddedConnect,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (hasVerifiedTailnet || tailnetState.localProxyAvailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
@@ -344,7 +334,6 @@ fun EmbeddedTailnetCard(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("tailnet_toggle_embedded_btn")
                 ) {
                     Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -359,12 +348,9 @@ fun EmbeddedTailnetCard(
             }
 
             if (moduleState.isReady) {
-                OutlinedButton(
+                DockCompactOutlinedButton(
                     onClick = { onSetModuleEnabled(false) },
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("tailnet_remove_module_btn")
+                    modifier = Modifier.testTag("tailnet_remove_module_btn")
                 ) {
                     Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.width(4.dp))

@@ -403,7 +403,7 @@ class EmbeddedTailnetManager(
                 onLog("Embedded Tailnet connected: $modeSummary (MTU $clampedMtu)")
 
                 if (vpnActive) {
-                    startStatsLoop(gen, modeSummary)
+                    startStatsLoop(gen, modeSummary, peerCount)
                 }
 
                 if (boundSocket != null) {
@@ -430,23 +430,34 @@ class EmbeddedTailnetManager(
         }
     }
 
-    private fun startStatsLoop(gen: Long, baseStatus: String) {
+    private fun startStatsLoop(gen: Long, baseStatus: String, peerCount: Int) {
         statsJob?.cancel()
         statsJob = scope.launch {
+            var zeroHandshakePolls = 0
             while (isActive && gen == sessionGen.get()) {
                 delay(2_000L)
                 if (!isActive || gen != sessionGen.get()) break
                 val stats = DockVpnBackendHost.readStatistics(TUNNEL_OWNER) ?: continue
                 val handshakeOk = stats.latestHandshakeEpochMs > 0L
+                if (handshakeOk) {
+                    zeroHandshakePolls = 0
+                } else {
+                    zeroHandshakePolls++
+                }
                 val rxKb = stats.rxBytes / 1024L
                 val txKb = stats.txBytes / 1024L
+                val natHint = if (!handshakeOk && peerCount > 0 && zeroHandshakePolls >= 5) {
+                    " · Direct WG waiting for NAT traversal (use upstream SOCKS5 or Tailscale app behind symmetric NAT)"
+                } else {
+                    ""
+                }
                 _state.update {
                     if (!it.isConnected) it
                     else it.copy(
                         handshakeEstablished = handshakeOk,
                         rxBytes = stats.rxBytes,
                         txBytes = stats.txBytes,
-                        statusDetail = "$baseStatus · ↓${rxKb}KB ↑${txKb}KB"
+                        statusDetail = "$baseStatus · ↓${rxKb}KB ↑${txKb}KB$natHint"
                     )
                 }
             }

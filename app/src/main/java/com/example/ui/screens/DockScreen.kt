@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -714,7 +715,8 @@ fun DockScreen(
 
     val isAnyDockConnected = linkTransportState.isDirectPeerConnected || adbState == AdbConnectionState.CONNECTED
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWideDock = maxWidth >= 760.dp
         DockTabAmbientBackground(
             isConnected = isAnyDockConnected,
             heroBannerStyle = heroBannerStyle,
@@ -1006,137 +1008,202 @@ fun DockScreen(
         }
 
         if (deckLayoutStyle == DockDeckLayoutStyle.CLASSIC_BANNERS) {
-            visibleDecks.forEach { deckId ->
-                item(key = "dock_deck_${deckId.id}") {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        when (deckId) {
-                            DockDeckId.LINK -> LinkDeckBanner(
-                                linkTransportState = linkTransportState,
-                                adbState = adbState,
-                                connectedEndpoint = connectedEndpoint,
-                                activeDeviceName = activeLinkDevice?.name.orEmpty(),
-                                activeDeviceRole = activeLinkDevice?.role ?: DeviceRole.OTHER,
-                                activeDeviceSubtitle = activeLinkDevice?.subtitle.orEmpty(),
-                                deviceCount = linkDevices.size,
-                                heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = heroBannerPathForDeck(0),
-                                isTv = isTv,
-                                onCycleTransport = {
-                                    if (linkDevices.size > 1) {
-                                        val curIdx = linkDevices.indexOfFirst { it.id == activeLinkDevice?.id }.coerceAtLeast(0)
-                                        val next = linkDevices[(curIdx + 1) % linkDevices.size]
-                                        activateLinkDevice(next)
-                                    } else {
-                                        onCycleLinkTransport()
-                                    }
-                                },
-                                onOpenLink = onOpenLink,
-                                onExpandDeck = { openDeckConfig(DockDeckId.LINK) },
-                                onLongClick = null
-                            )
+            val renderClassicDeck: @Composable (DockDeckId) -> Unit = { deckId ->
+                when (deckId) {
+                    DockDeckId.LINK -> LinkDeckBanner(
+                        linkTransportState = linkTransportState,
+                        adbState = adbState,
+                        connectedEndpoint = connectedEndpoint,
+                        activeDeviceName = activeLinkDevice?.name.orEmpty(),
+                        activeDeviceRole = activeLinkDevice?.role ?: DeviceRole.OTHER,
+                        activeDeviceSubtitle = activeLinkDevice?.subtitle.orEmpty(),
+                        deviceCount = linkDevices.size,
+                        heroBannerStyle = heroBannerStyle,
+                        customHeroBannerPath = heroBannerPathForDeck(0),
+                        isTv = isTv,
+                        onCycleTransport = {
+                            if (linkDevices.size > 1) {
+                                val curIdx = linkDevices.indexOfFirst { it.id == activeLinkDevice?.id }.coerceAtLeast(0)
+                                val next = linkDevices[(curIdx + 1) % linkDevices.size]
+                                activateLinkDevice(next)
+                            } else {
+                                onCycleLinkTransport()
+                            }
+                        },
+                        onOpenLink = onOpenLink,
+                        onExpandDeck = { openDeckConfig(DockDeckId.LINK) },
+                        onLongClick = null
+                    )
 
-                            DockDeckId.CONTROL -> ControlDeckBanner(
-                                activeInputModeId = activeControlInputMode,
-                                controlDeckTransportScope = controlDeckTransportScope,
-                                onCycleInputMode = onSelectControlInputMode,
-                                onOpenControl = onOpenControlMode,
-                                heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = heroBannerPathForDeck(1),
-                                isTv = isTv,
-                                onExpandDeck = { openDeckConfig(DockDeckId.CONTROL) },
-                                onLongClick = null
-                            )
+                    DockDeckId.CONTROL -> ControlDeckBanner(
+                        activeInputModeId = activeControlInputMode,
+                        controlDeckTransportScope = controlDeckTransportScope,
+                        onCycleInputMode = onSelectControlInputMode,
+                        onOpenControl = onOpenControlMode,
+                        heroBannerStyle = heroBannerStyle,
+                        customHeroBannerPath = heroBannerPathForDeck(1),
+                        isTv = isTv,
+                        onExpandDeck = { openDeckConfig(DockDeckId.CONTROL) },
+                        onLongClick = null
+                    )
 
-                            DockDeckId.STREAM -> DockHeroBanner(
-                                uiState = uiState,
-                                adbState = adbState,
-                                connectedEndpoint = connectedEndpoint,
-                                isTv = isTv,
-                                streamTelemetry = streamTelemetry,
-                                pinnedCustomModes = pinnedDeckModes,
-                                allCustomModes = scopedCustomModes,
-                                streamDeckModeScope = streamDeckModeScope,
-                                heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = heroBannerPathForDeck(2),
-                                onCycleMode = {
-                                    val mIdx = visibleStreamModes.indexOf(uiState.streamConfig.mode)
-                                    val next = visibleStreamModes[(if (mIdx < 0) 0 else mIdx + 1) % visibleStreamModes.size]
-                                    onSelectMode(next)
-                                },
-                                onSelectCustomMode = onApplyCustomDockMode,
-                                onEditCustomMode = { mode ->
-                                    editingDeckCustomMode = mode
-                                    showDeckCustomModeDialog = true
-                                },
-                                onLaunchStream = {
-                                    if (uiState.activeCustomModeId == null && uiState.streamConfig.mode !in visibleStreamModes) {
-                                        onSelectMode(visibleStreamModes.first())
-                                    }
-                                    onOpenAndStartStream()
-                                },
-                                onOpenSettings = onOpenSettings,
-                                onExpandDeck = { openDeckConfig(DockDeckId.STREAM) },
-                                onLongClick = null
-                            )
+                    DockDeckId.STREAM -> DockHeroBanner(
+                        uiState = uiState,
+                        adbState = adbState,
+                        connectedEndpoint = connectedEndpoint,
+                        isTv = isTv,
+                        streamTelemetry = streamTelemetry,
+                        pinnedCustomModes = pinnedDeckModes,
+                        allCustomModes = scopedCustomModes,
+                        streamDeckModeScope = streamDeckModeScope,
+                        heroBannerStyle = heroBannerStyle,
+                        customHeroBannerPath = heroBannerPathForDeck(2),
+                        onCycleMode = {
+                            val mIdx = visibleStreamModes.indexOf(uiState.streamConfig.mode)
+                            val next = visibleStreamModes[(if (mIdx < 0) 0 else mIdx + 1) % visibleStreamModes.size]
+                            onSelectMode(next)
+                        },
+                        onSelectCustomMode = onApplyCustomDockMode,
+                        onEditCustomMode = { mode ->
+                            editingDeckCustomMode = mode
+                            showDeckCustomModeDialog = true
+                        },
+                        onLaunchStream = {
+                            if (uiState.activeCustomModeId == null && uiState.streamConfig.mode !in visibleStreamModes) {
+                                onSelectMode(visibleStreamModes.first())
+                            }
+                            onOpenAndStartStream()
+                        },
+                        onOpenSettings = onOpenSettings,
+                        onExpandDeck = { openDeckConfig(DockDeckId.STREAM) },
+                        onLongClick = null
+                    )
 
-                            DockDeckId.TERMINAL -> TerminalDeckBanner(
-                                adbState = adbState,
-                                connectedEndpoint = connectedEndpoint,
-                                lastTerminalLine = uiState.adbShellOutput.lastOrNull(),
-                                termuxInstalled = uiState.installedStatus.termuxInstalled,
-                                termuxApps = uiState.installedStatus.termuxApps,
-                                selectedTerminalModeId = selectedTerminalModeId,
-                                termuxDeckModeScope = termuxDeckModeScope,
-                                onSelectTerminalMode = onSelectTerminalMode,
-                                onExpandTerminal = { openDeckConfig(DockDeckId.TERMINAL) },
-                                onLaunchEmbeddedTerminal = {
-                                    activeTerminalContextName = DockTerminalContext.DOCK.name
-                                    expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
-                                },
-                                onOpenTermux = onOpenTermux,
-                                onOpenTermuxPackage = onOpenTermuxPackage,
-                                heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = heroBannerPathForDeck(3),
-                                isTv = isTv,
-                                onLongClick = null
-                            )
+                    DockDeckId.TERMINAL -> TerminalDeckBanner(
+                        adbState = adbState,
+                        connectedEndpoint = connectedEndpoint,
+                        lastTerminalLine = uiState.adbShellOutput.lastOrNull(),
+                        termuxInstalled = uiState.installedStatus.termuxInstalled,
+                        termuxApps = uiState.installedStatus.termuxApps,
+                        selectedTerminalModeId = selectedTerminalModeId,
+                        termuxDeckModeScope = termuxDeckModeScope,
+                        onSelectTerminalMode = onSelectTerminalMode,
+                        onExpandTerminal = { openDeckConfig(DockDeckId.TERMINAL) },
+                        onLaunchEmbeddedTerminal = {
+                            activeTerminalContextName = DockTerminalContext.DOCK.name
+                            expandedDeckName = ExpandedDockDeck.TERMINAL_CONSOLE.name
+                        },
+                        onOpenTermux = onOpenTermux,
+                        onOpenTermuxPackage = onOpenTermuxPackage,
+                        heroBannerStyle = heroBannerStyle,
+                        customHeroBannerPath = heroBannerPathForDeck(3),
+                        isTv = isTv,
+                        onLongClick = null
+                    )
 
-                            DockDeckId.APPS -> AppsDeckBanner(
-                                pinnedApps = pinnedRemoteApps,
-                                connectedEndpoint = connectedEndpoint,
-                                heroBannerStyle = heroBannerStyle,
-                                customHeroBannerPath = heroBannerPathForDeck(4),
-                                isTv = isTv,
-                                onLaunchApp = onLaunchPinnedApp,
-                                onExpandDeck = { openDeckConfig(DockDeckId.APPS) },
-                                onLongClick = null
-                            )
+                    DockDeckId.APPS -> AppsDeckBanner(
+                        pinnedApps = pinnedRemoteApps,
+                        connectedEndpoint = connectedEndpoint,
+                        heroBannerStyle = heroBannerStyle,
+                        customHeroBannerPath = heroBannerPathForDeck(4),
+                        isTv = isTv,
+                        onLaunchApp = onLaunchPinnedApp,
+                        onExpandDeck = { openDeckConfig(DockDeckId.APPS) },
+                        onLongClick = null
+                    )
+                }
+            }
+
+            if (isWideDock) {
+                visibleDecks.chunked(2).forEach { pair ->
+                    item(key = "dock_deck_row_${pair.joinToString("_") { it.id }}") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            pair.forEach { deckId ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    renderClassicDeck(deckId)
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            } else {
+                visibleDecks.forEach { deckId ->
+                    item(key = "dock_deck_${deckId.id}") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            renderClassicDeck(deckId)
                         }
                     }
                 }
             }
 
-            visibleFreeformDecks.forEachIndexed { ffIndex, ffDeck ->
-                item(key = "dock_freeform_banner_${ffDeck.id}") {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        FreeformDeckBanner(
-                            deck = ffDeck,
-                            linkDeviceState = linkDeviceState,
-                            adbTelemetry = uiState.deviceTelemetry,
-                            localTelemetry = uiState.localDeviceTelemetry,
-                            streamTelemetry = streamTelemetry,
-                            adbState = adbState,
-                            heroBannerStyle = heroBannerStyle,
-                            customHeroBannerPath = heroBannerPathForDeck(ffIndex % 5),
-                            isTv = isTv,
-                            onExecuteAction = { executeFreeformAction(ffDeck) },
-                            onCycleOption = { onCycleFreeformDeckOption(ffDeck.id) },
-                            onEditDeck = {
-                                editingFreeformDeck = ffDeck
-                                showFreeformEditorDialog = true
-                            },
-                            onLongClick = null
-                        )
+            if (isWideDock) {
+                visibleFreeformDecks.withIndex().toList().chunked(2).forEach { pair ->
+                    item(key = "dock_freeform_row_${pair.joinToString("_") { it.value.id }}") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            pair.forEach { (ffIndex, ffDeck) ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    FreeformDeckBanner(
+                                        deck = ffDeck,
+                                        linkDeviceState = linkDeviceState,
+                                        adbTelemetry = uiState.deviceTelemetry,
+                                        localTelemetry = uiState.localDeviceTelemetry,
+                                        streamTelemetry = streamTelemetry,
+                                        adbState = adbState,
+                                        heroBannerStyle = heroBannerStyle,
+                                        customHeroBannerPath = heroBannerPathForDeck(ffIndex % 5),
+                                        isTv = isTv,
+                                        onExecuteAction = { executeFreeformAction(ffDeck) },
+                                        onCycleOption = { onCycleFreeformDeckOption(ffDeck.id) },
+                                        onEditDeck = {
+                                            editingFreeformDeck = ffDeck
+                                            showFreeformEditorDialog = true
+                                        },
+                                        onLongClick = null
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            } else {
+                visibleFreeformDecks.forEachIndexed { ffIndex, ffDeck ->
+                    item(key = "dock_freeform_banner_${ffDeck.id}") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            FreeformDeckBanner(
+                                deck = ffDeck,
+                                linkDeviceState = linkDeviceState,
+                                adbTelemetry = uiState.deviceTelemetry,
+                                localTelemetry = uiState.localDeviceTelemetry,
+                                streamTelemetry = streamTelemetry,
+                                adbState = adbState,
+                                heroBannerStyle = heroBannerStyle,
+                                customHeroBannerPath = heroBannerPathForDeck(ffIndex % 5),
+                                isTv = isTv,
+                                onExecuteAction = { executeFreeformAction(ffDeck) },
+                                onCycleOption = { onCycleFreeformDeckOption(ffDeck.id) },
+                                onEditDeck = {
+                                    editingFreeformDeck = ffDeck
+                                    showFreeformEditorDialog = true
+                                },
+                                onLongClick = null
+                            )
+                        }
                     }
                 }
             }

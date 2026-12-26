@@ -44,8 +44,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.ui.icons.DucklingLaunchSplash
-import com.example.ui.icons.DucklingMascotVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,13 +80,7 @@ class DockStreamActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = DockStreamColors) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    DockStreamScreen()
-                    DucklingLaunchSplash(
-                        variant = DucklingMascotVariant.DOCK_STREAM,
-                        appLabel = stringResource(R.string.app_name)
-                    )
-                }
+                DockStreamScreen()
             }
         }
     }

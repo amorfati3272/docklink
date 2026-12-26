@@ -55,9 +55,8 @@ import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.theme.ObsidianBg
 
 /**
- * Top notification card styled to match Dock Deck banners with 6 detailed steps:
+ * Top notification card styled to match Dock Deck banners with 5 detailed walkthrough steps:
  * Steps 1–5: Walkthroughs of Dock, Link, Control, Stream, and Hub & Settings.
- * Step 6: Interactive device & service personalization (auto-disables desktop apps when no PC is selected).
  */
 @Composable
 fun StartupGuideDeckBanner(

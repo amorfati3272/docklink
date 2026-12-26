@@ -143,12 +143,23 @@ internal fun LazyListScope.wearStandalonePhoneLinkItems(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.PhoneAndroid,
-                        contentDescription = null,
-                        tint = if (isLinked) WearConsolePalette.MeshEmerald else WearConsolePalette.TelemetryAmber,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(
+                                (if (isLinked) WearConsolePalette.MeshEmerald else WearConsolePalette.TelemetryAmber)
+                                    .copy(alpha = 0.16f)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhoneAndroid,
+                            contentDescription = null,
+                            tint = if (isLinked) WearConsolePalette.MeshEmerald else WearConsolePalette.TelemetryAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = peer?.name ?: "Link Phone",
@@ -172,10 +183,47 @@ internal fun LazyListScope.wearStandalonePhoneLinkItems(
                                 deviceLinkState.isPartialSync -> WearConsolePalette.TelemetryAmber
                                 deviceLinkState.lastError != null && isLinked -> WearConsolePalette.AlertCoral
                                 isLinked -> WearConsolePalette.MeshEmerald
-                                else -> Color(0xFF9BA8B8)
+                                else -> WearConsolePalette.SubText
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (isLinked) {
+                    val battPct = pwr.batteryPercent.takeIf { it in 0..100 }
+                    val battText = battPct?.let { "${if (pwr.isCharging) "⚡" else ""}$it%" } ?: "--%"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(WearConsolePalette.CardElevated.copy(alpha = 0.7f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = battText,
+                            style = WearConsolePalette.MonoStyle,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if ((battPct ?: 100) <= 20) WearConsolePalette.AlertCoral else WearConsolePalette.MeshEmerald,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (sm.dndMode != DndMode.OFF) "DND" else sm.ringerMode.label,
+                            style = WearConsolePalette.MonoStyle,
+                            fontSize = 9.sp,
+                            color = if (sm.dndMode != DndMode.OFF) WearConsolePalette.AlertCoral else WearConsolePalette.SignalCyan,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${if (qt.wifiEnabled) "WiFi" else "NoWiFi"}·${if (qt.bluetoothEnabled) "BT" else "--"}",
+                            style = WearConsolePalette.MonoStyle,
+                            fontSize = 9.sp,
+                            color = WearConsolePalette.SubText,
+                            maxLines = 1
                         )
                     }
                 }

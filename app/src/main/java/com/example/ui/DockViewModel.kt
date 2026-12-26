@@ -119,6 +119,31 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val powerBudgetState: StateFlow<PowerBudgetState> = powerBudgetManager.state
     val moonlightHostState: StateFlow<com.example.core.moonlight.MoonlightHostState> = moonlightHostServer.state
     val wifiAudioState: StateFlow<com.example.core.link.WifiAudioState> = wifiAudioBridge.state
+    val castReceiverDelegate = CastReceiverDelegate(
+        context = app,
+        scope = viewModelScope,
+        onBanner = ::showBanner,
+        onLog = ::logEvent
+    )
+    val castReceiverState: StateFlow<com.example.core.cast.CastReceiverState> = castReceiverDelegate.state
+    val showCastStageOverlay: StateFlow<Boolean> = castReceiverDelegate.showStageOverlay
+
+    fun castUrlToLinkedAdbDevice(url: String, mimeType: String = "video/*") {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        val safeUrl = clean.replace("'", "'\\''")
+        val safeMime = mimeType.ifBlank { "video/*" }.replace("'", "")
+        viewModelScope.launch {
+            val res = runRemoteAdbShell(
+                "am start -a android.intent.action.VIEW -d '$safeUrl' -t '$safeMime' || am start -a android.intent.action.VIEW -d '$safeUrl'"
+            )
+            if (res.isSuccess) {
+                showBanner("Sent video stream to linked ADB device")
+            } else {
+                showBanner(res.exceptionOrNull()?.message ?: "No linked ADB device connected")
+            }
+        }
+    }
 
     private val _uiState = MutableStateFlow(DockUiState())
     val uiState: StateFlow<DockUiState> = _uiState.asStateFlow()
@@ -245,7 +270,8 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         onTargetAppsLoaded = { apps -> _uiState.update { it.copy(targetApps = apps) } },
         logEvent = ::logEvent,
         appendShellOutput = ::appendShellOutput,
-        showBanner = ::showBanner
+        showBanner = ::showBanner,
+        onAutoHideSndcpyChanged = { enabled -> scrcpyClient.autoHideSndcpyOnTarget = enabled }
     )
 
     val deviceLink: DeviceLinkDelegate = DeviceLinkDelegate(
@@ -926,6 +952,21 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         showBanner("Local ADB disconnected")
     }
 
+    suspend fun runLocalAdbShell(command: String): Result<String> {
+        val res = shizukuBridge.runShell(command)
+        if (res.isSuccess) logEvent("LOCAL_ADB", "shell: ${command.take(90)}")
+        return res
+    }
+
+    suspend fun runRemoteAdbShell(command: String): Result<String> {
+        if (!adbClient.isConnected()) {
+            return Result.failure(IllegalStateException("Remote ADB is not connected"))
+        }
+        val res = adbClient.shell(command)
+        if (res.isSuccess) logEvent("REMOTE_ADB", "shell: ${command.take(90)}")
+        return res
+    }
+
     fun updateMoonlightHostConfig(transform: (com.example.core.moonlight.MoonlightHostConfig) -> com.example.core.moonlight.MoonlightHostConfig) {
         moonlightHostServer.updateConfig(transform)
     }
@@ -1545,6 +1586,14 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun installCustomApkUriOnTarget(uri: Uri) = remoteInstall.installCustomApkUriOnTarget(uri)
     fun installLocalApkUriViaShizuku(uri: Uri) = remoteInstall.installLocalApkUriViaShizuku(uri)
     fun launchSelfOnConnectedTarget() = remoteInstall.launchSelfOnConnectedTarget()
+
+    val sndcpyRemoteStatus: StateFlow<SndcpyRemoteStatus> = remoteInstall.sndcpyStatus
+    fun refreshRemoteSndcpyStatus() = remoteInstall.refreshRemoteSndcpyStatus()
+    fun downloadAndInstallSndcpyOnTarget() = remoteInstall.downloadAndInstallSndcpyOnTarget()
+    fun setSndcpyHiddenOnTarget(hide: Boolean) = remoteInstall.setSndcpyHiddenOnTarget(hide)
+    fun setSndcpyAutoHideWhenIdle(enabled: Boolean) = remoteInstall.setSndcpyAutoHideWhenIdle(enabled)
+    fun uninstallSndcpyFromTarget() = remoteInstall.uninstallSndcpyFromTarget()
+    fun openSndcpyGitHubReleases() = remoteInstall.openSndcpyGitHubReleases()
 
     // --- Display Recovery ---
 
@@ -3788,6 +3837,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         automationRunner.cancel()
         extraRemoteClient.release()
         steamLinkClient.stopSession()
+        castReceiverDelegate.release()
         webHubBridge.shutdown()
         DockHubForegroundService.stop(app)
     }

@@ -56,7 +56,9 @@ data class UseCaseReadiness(
     val webHubRunning: Boolean = false,
     val webHubPort: Int = 8088,
     val tailnetOrVpnReady: Boolean = false,
-    val rdpHost: String = ""
+    val rdpHost: String = "",
+    val castReceiverRunning: Boolean = false,
+    val castReceiverEndpoint: String? = null
 )
 
 enum class UseCaseStepAction {
@@ -120,6 +122,12 @@ fun isUseCasePresetReady(
         readiness.adbConnected
     DockUseCasePreset.AIR_CINEMA_SUITE ->
         readiness.bluetoothHostConnected || readiness.adbConnected
+    DockUseCasePreset.CAST_RECEIVER_TV,
+    DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER,
+    DockUseCasePreset.WIRELESS_PRESENTATION_HUB ->
+        readiness.castReceiverRunning
+    DockUseCasePreset.WEB_VIDEO_CASTER ->
+        true
 }
 
 fun buildUseCaseChecklist(
@@ -487,6 +495,40 @@ fun buildUseCaseChecklist(
             isRequired = false
         )
     )
+
+    DockUseCasePreset.CAST_RECEIVER_TV,
+    DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER,
+    DockUseCasePreset.WIRELESS_PRESENTATION_HUB -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_cast_receiver_title,
+            detailRes = R.string.use_case_setup_cast_receiver_desc,
+            isReady = readiness.castReceiverRunning,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_cast_wifi_title,
+            detailRes = R.string.use_case_setup_cast_wifi_desc,
+            isReady = true,
+            isRequired = false
+        )
+    )
+
+    DockUseCasePreset.WEB_VIDEO_CASTER -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_web_video_caster_title,
+            detailRes = R.string.use_case_setup_web_video_caster_desc,
+            isReady = true,
+            isRequired = false
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_cast_wifi_title,
+            detailRes = R.string.use_case_setup_cast_wifi_desc,
+            isReady = true,
+            isRequired = false
+        )
+    )
 }
 
 @Composable
@@ -542,6 +584,13 @@ fun UseCaseSetupDialog(
             if (readiness.webHubRunning) "Web Hub :${readiness.webHubPort}" else null
         DockUseCasePreset.AIR_CINEMA_SUITE ->
             readiness.bluetoothHostName?.takeIf { it.isNotBlank() }
+                ?: readiness.adbEndpoint?.takeIf { readiness.adbConnected && it.isNotBlank() }
+        DockUseCasePreset.CAST_RECEIVER_TV,
+        DockUseCasePreset.AIRPLAY_MEDIA_SPEAKER,
+        DockUseCasePreset.WIRELESS_PRESENTATION_HUB ->
+            readiness.castReceiverEndpoint?.takeIf { readiness.castReceiverRunning && it.isNotBlank() }
+        DockUseCasePreset.WEB_VIDEO_CASTER ->
+            readiness.castReceiverEndpoint?.takeIf { readiness.castReceiverRunning && it.isNotBlank() }
                 ?: readiness.adbEndpoint?.takeIf { readiness.adbConnected && it.isNotBlank() }
     }
 

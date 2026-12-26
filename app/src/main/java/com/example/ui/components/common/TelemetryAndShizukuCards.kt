@@ -250,6 +250,13 @@ fun ShizukuStatusCard(
     installStatus: String? = null,
     isInstallingApk: Boolean = false,
     onPickApkToInstallViaShizuku: () -> Unit = {},
+    onRunLocalAdbShell: suspend (String) -> Result<String> = {
+        Result.failure(IllegalStateException("Local ADB bridge unavailable"))
+    },
+    isRemoteAdbReady: Boolean = false,
+    remoteEndpointLabel: String? = null,
+    onRunRemoteAdbShell: (suspend (String) -> Result<String>)? = null,
+    onPickApkForRemoteAdb: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var connectPortText by androidx.compose.runtime.saveable.rememberSaveable {
@@ -321,11 +328,10 @@ fun ShizukuStatusCard(
         Spacer(Modifier.height(10.dp))
 
         if (status.embeddedAdbConnected) {
-            androidx.compose.material3.OutlinedButton(
+            DockCompactOutlinedButton(
                 onClick = onDisconnectEmbeddedLocalAdb,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag("embedded_shizuku_disconnect_button")
             ) {
                 Text("Disconnect Local ADB (${status.embeddedAdbEndpoint})", fontWeight = FontWeight.Bold)
@@ -345,15 +351,13 @@ fun ShizukuStatusCard(
                         .weight(1f)
                         .testTag("embedded_shizuku_port_input")
                 )
-                Button(
+                DockCompactPrimaryButton(
                     onClick = {
                         val port = connectPortText.toIntOrNull() ?: 5555
                         onConnectEmbeddedLocalAdb(port)
                     },
                     enabled = !status.embeddedAdbBusy,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("embedded_shizuku_connect_button")
+                    modifier = Modifier.testTag("embedded_shizuku_connect_button")
                 ) {
                     Text(if (status.embeddedAdbBusy) "Connecting…" else "Connect", fontWeight = FontWeight.Bold)
                 }
@@ -394,7 +398,7 @@ fun ShizukuStatusCard(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                androidx.compose.material3.OutlinedButton(
+                DockCompactOutlinedButton(
                     onClick = {
                         val pPort = pairingPortText.toIntOrNull() ?: 0
                         onPairEmbeddedLocalAdb(pPort, pairingCodeText)
@@ -402,7 +406,6 @@ fun ShizukuStatusCard(
                     enabled = !status.embeddedAdbBusy && pairingPortText.isNotBlank() && pairingCodeText.length == 6,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("embedded_shizuku_pair_submit_button")
                 ) {
                     Text("Pair 127.0.0.1 Wireless Debugging", fontWeight = FontWeight.Bold)
@@ -412,7 +415,7 @@ fun ShizukuStatusCard(
 
         if (status.isBinderAlive && !status.isPermissionGranted) {
             Spacer(Modifier.height(10.dp))
-            Button(
+            DockCompactPrimaryButton(
                 onClick = onRequestPermission,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.tertiary,
@@ -420,25 +423,23 @@ fun ShizukuStatusCard(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag("shizuku_grant_permission_button")
             ) {
-                Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Grant External Shizuku Permission", fontWeight = FontWeight.Bold)
             }
         }
 
         Spacer(Modifier.height(10.dp))
-        androidx.compose.material3.OutlinedButton(
+        DockCompactOutlinedButton(
             onClick = onPickApkToInstallViaShizuku,
             enabled = status.isReady && !isInstallingApk,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
                 .testTag("shizuku_install_apk_play_tag_button")
         ) {
-            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text(
                 text = stringResource(
@@ -478,5 +479,19 @@ fun ShizukuStatusCard(
                 )
             }
         }
+
+        Spacer(Modifier.height(12.dp))
+        com.example.ui.components.hub.LocalAdbExperimentalToolboxSection(
+            isReady = status.isReady,
+            isInstallingApk = isInstallingApk,
+            installStatus = installStatus,
+            onPickApkToInstallViaShizuku = onPickApkToInstallViaShizuku,
+            onRunLocalAdbShell = onRunLocalAdbShell,
+            isRemoteAdbReady = isRemoteAdbReady,
+            remoteEndpointLabel = remoteEndpointLabel,
+            onRunRemoteAdbShell = onRunRemoteAdbShell,
+            onPickApkForRemoteAdb = onPickApkForRemoteAdb,
+            testTagPrefix = "hub_local_adb"
+        )
     }
 }

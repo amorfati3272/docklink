@@ -3,6 +3,11 @@ package com.example.wear
 import android.annotation.SuppressLint
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +45,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -99,7 +105,12 @@ internal fun WearDockInputPanes(
     onDispatchMouseClick: (buttonBit: Int, sourceLabel: String) -> Unit,
     onRecenterAirMouse: () -> Unit
 ) {
-    when (surface) {
+    AnimatedContent(
+        targetState = surface,
+        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+        label = "wear_dock_surface"
+    ) { activeSurface ->
+    when (activeSurface) {
         WearDockSurface.PICKER -> {
             Column(
                 modifier = Modifier.widthIn(max = bodyMaxWidth),
@@ -667,6 +678,7 @@ internal fun WearDockInputPanes(
             }
         }
     }
+    }
 }
 
 @SuppressLint("ClickableViewAccessibility")
@@ -682,31 +694,44 @@ internal fun WearStandaloneTouchpad(
     val latestTap by rememberUpdatedState(onTapClick)
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF141519),
-        border = BorderStroke(1.dp, WearConsolePalette.SignalCyan.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(24.dp),
+        color = WearConsolePalette.CardBg,
+        border = BorderStroke(1.dp, WearConsolePalette.SignalCyan.copy(alpha = 0.45f)),
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(24.dp))
             .testTag("wear_touchpad_surface")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            WearConsolePalette.SignalCyan.copy(alpha = 0.08f),
+                            WearConsolePalette.CardBg
+                        )
+                    )
+                )
+        ) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(end = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(end = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.TouchApp,
                     contentDescription = null,
-                    tint = WearConsolePalette.SignalCyan.copy(alpha = 0.55f),
+                    tint = WearConsolePalette.SignalCyan.copy(alpha = 0.65f),
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "TOUCHPAD",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.sp,
-                    color = Color(0xFF9BA8B8)
+                    text = "TRACKPAD",
+                    style = WearConsolePalette.MonoStyle,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WearConsolePalette.SubText
                 )
             }
             Column(
@@ -714,21 +739,21 @@ internal fun WearStandaloneTouchpad(
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .width(24.dp)
-                    .background(WearConsolePalette.SignalCyan.copy(alpha = 0.08f))
-                    .padding(vertical = 4.dp),
+                    .background(WearConsolePalette.SignalCyan.copy(alpha = 0.10f))
+                    .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Icon(
                     imageVector = Icons.Filled.KeyboardArrowUp,
                     contentDescription = "Scroll zone up",
-                    tint = WearConsolePalette.SignalCyan.copy(alpha = 0.65f),
+                    tint = WearConsolePalette.SignalCyan.copy(alpha = 0.75f),
                     modifier = Modifier.size(14.dp)
                 )
                 Icon(
                     imageVector = Icons.Filled.KeyboardArrowDown,
                     contentDescription = "Scroll zone down",
-                    tint = WearConsolePalette.SignalCyan.copy(alpha = 0.65f),
+                    tint = WearConsolePalette.SignalCyan.copy(alpha = 0.75f),
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -816,29 +841,57 @@ internal fun WearDockModeTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = WearConsolePalette.CardBg,
-        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.65f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
         modifier = modifier
             .heightIn(min = 48.dp)
             .testTag(testTag)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            accent.copy(alpha = 0.16f),
+                            WearConsolePalette.CardBg
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(imageVector = icon, contentDescription = title, tint = accent, modifier = Modifier.size(20.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

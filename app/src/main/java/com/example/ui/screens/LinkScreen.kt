@@ -5,10 +5,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.example.ui.icons.filled.DeveloperBoard
 import com.example.ui.icons.filled.DisplaySettings
@@ -36,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,12 +83,14 @@ import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.SavedDeviceProfile
 import com.example.data.local.TargetDeviceEntity
 import com.example.ui.components.DockMotion
+import com.example.ui.components.LocalIsAndroidTv
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.link.LinkDisplaySection
 import com.example.ui.components.link.LinkPowerSystemSection
 import com.example.ui.components.link.LinkQuickToolsSection
 import com.example.ui.components.link.LinkSoundMediaSection
 import com.example.ui.components.link.LinkTransportHeaderCard
+import com.example.ui.SndcpyRemoteStatus
 import com.example.ui.components.link.WifiAudioCard
 import androidx.compose.material3.CircularProgressIndicator
 
@@ -149,6 +156,13 @@ fun LinkScreen(
     onSetWifiAudioGain: (Int) -> Unit = {},
     onSetWifiAudioDelay: (Int) -> Unit = {},
     onRefreshWifiAudioIp: () -> Unit = {},
+    sndcpyRemoteStatus: SndcpyRemoteStatus = SndcpyRemoteStatus(),
+    onRefreshSndcpyStatus: () -> Unit = {},
+    onDownloadAndInstallSndcpy: () -> Unit = {},
+    onOpenSndcpyGitHub: () -> Unit = {},
+    onToggleSndcpyHiddenOnTv: (Boolean) -> Unit = {},
+    onToggleSndcpyAutoHide: (Boolean) -> Unit = {},
+    onUninstallSndcpyFromTv: () -> Unit = {},
     // Display
     onSetBrightness: (Int) -> Unit,
     onSetAutoBrightness: (Boolean) -> Unit,
@@ -185,6 +199,9 @@ fun LinkScreen(
     onLaunchSelfOnTarget: () -> Unit = {},
     onPickCustomApkForTarget: () -> Unit = {},
     onRunShellCommand: (String) -> Unit = {},
+    onRunRemoteAdbShell: suspend (String) -> Result<String> = {
+        Result.failure(IllegalStateException("Remote ADB is not connected"))
+    },
     termuxInstalled: Boolean = false,
     onOpenTermux: () -> Unit = {},
     // Quick Toggles & Clipboard / Quick Actions
@@ -252,22 +269,31 @@ fun LinkScreen(
         }
     }
 
-    Box(
+    val isTv = LocalIsAndroidTv.current
+
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isWide = maxWidth >= 760.dp
+        val isPhoneLandscape = !isTv && maxWidth > maxHeight && maxHeight < 520.dp
+        val linkMaxWidth = if (isWide) 1080.dp else 680.dp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp)
+                .widthIn(max = linkMaxWidth)
         ) {
             // 1. PINNED TOP BAR (Control-matched chrome: Connection Pill + Transport Toggle + Category Tiles)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.Transparent)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(
+                        horizontal = if (isWide) 16.dp else 12.dp,
+                        vertical = if (isPhoneLandscape) 4.dp else 8.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (isPhoneLandscape) 4.dp else 8.dp)
             ) {
                 LinkTransportHeaderCard(
                     transportState = transportState,
@@ -289,7 +315,7 @@ fun LinkScreen(
                     onToggleHostServer = onToggleLinkHostServer,
                     onRequestLinkPermissions = onRequestLinkPermissions,
                     onConnectManualTailscale = onConnectManualTailscale,
-                    onOpenWearPreview = onOpenWearPreview,
+                    onOpenWearPreview = if (isTv) ({}) else onOpenWearPreview,
                     allowDestructiveLinkOps = allowDestructiveLinkOps,
                     onSetAllowDestructiveLinkOps = onSetAllowDestructiveLinkOps,
                     onClearTrustedLinkPeers = onClearTrustedLinkPeers,
@@ -348,7 +374,7 @@ fun LinkScreen(
                     }
                 }
 
-                if (isConnected) {
+                if (isConnected && !isWide) {
                     LinkCategorySelector(
                         selected = selectedCategory,
                         onSelect = {
@@ -361,48 +387,124 @@ fun LinkScreen(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // 2. SCROLLABLE STAGE (keeps Control's pinned top chrome while remaining freely scrollable)
-            LazyColumn(
+            // 2. SCROLLABLE STAGE (List-Detail rail on tablets/TV/wide landscape when connected)
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxWidth()
             ) {
-                if (!isConnected) {
-                    val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
-                    item {
-                        AutoConnectingLinkCard(
-                            isScanning = isScanning,
-                            peers = transportState.discoveredPeers,
-                            savedDevices = savedDevices,
-                            savedDeviceProfiles = savedDeviceProfiles,
-                            onScanPeers = onScanPeers,
-                            onStopScan = onStopScan,
-                            onConnectPeer = onConnectPeer,
-                            onConnectDevice = onConnectDevice,
-                            onSelectLocalDevice = onSelectLocalDevice,
-                            onOpenSettings = {
-                                connectionExpanded = true
-                                showLinkSettings = true
+                if (isConnected && isWide) {
+                    LinkCategoryVerticalRail(
+                        selected = selectedCategory,
+                        onSelect = {
+                            selectedCategoryId = it.id
+                            connectionExpanded = false
+                        }
+                    )
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentPadding = PaddingValues(horizontal = if (isWide) 16.dp else 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (!isConnected) {
+                        val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
+                        if (isWide) {
+                            item {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        AutoConnectingLinkCard(
+                                            isScanning = isScanning,
+                                            peers = transportState.discoveredPeers,
+                                            savedDevices = savedDevices,
+                                            savedDeviceProfiles = savedDeviceProfiles,
+                                            onScanPeers = onScanPeers,
+                                            onStopScan = onStopScan,
+                                            onConnectPeer = onConnectPeer,
+                                            onConnectDevice = onConnectDevice,
+                                            onSelectLocalDevice = onSelectLocalDevice,
+                                            onOpenSettings = {
+                                                connectionExpanded = true
+                                                showLinkSettings = true
+                                            }
+                                        )
+                                    }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        WifiAudioCard(
+                                            state = wifiAudioState,
+                                            suggestedPeerIp = suggestedWifiAudioPeerIp,
+                                            initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
+                                            onStartReceiver = onStartWifiAudioReceiver,
+                                            onStartSender = onStartWifiAudioSender,
+                                            onStop = onStopWifiAudio,
+                                            onSetMuted = onSetWifiAudioMuted,
+                                            onSetGainPct = onSetWifiAudioGain,
+                                            onSetDelayMs = onSetWifiAudioDelay,
+                                            onRefreshIp = onRefreshWifiAudioIp,
+                                            isAdbConnected = adbState == AdbConnectionState.CONNECTED,
+                                            sndcpyRemoteStatus = sndcpyRemoteStatus,
+                                            onRefreshSndcpyStatus = onRefreshSndcpyStatus,
+                                            onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
+                                            onOpenSndcpyGitHub = onOpenSndcpyGitHub,
+                                            onPickSndcpyApk = onPickCustomApkForTarget,
+                                            onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
+                                            onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
+                                            onUninstallSndcpyFromTv = onUninstallSndcpyFromTv
+                                        )
+                                    }
+                                }
                             }
-                        )
-                    }
-                    item {
-                        WifiAudioCard(
-                            state = wifiAudioState,
-                            suggestedPeerIp = suggestedWifiAudioPeerIp,
-                            initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
-                            onStartReceiver = onStartWifiAudioReceiver,
-                            onStartSender = onStartWifiAudioSender,
-                            onStop = onStopWifiAudio,
-                            onSetMuted = onSetWifiAudioMuted,
-                            onSetGainPct = onSetWifiAudioGain,
-                            onSetDelayMs = onSetWifiAudioDelay,
-                            onRefreshIp = onRefreshWifiAudioIp
-                        )
-                    }
-                } else {
+                        } else {
+                            item {
+                                AutoConnectingLinkCard(
+                                    isScanning = isScanning,
+                                    peers = transportState.discoveredPeers,
+                                    savedDevices = savedDevices,
+                                    savedDeviceProfiles = savedDeviceProfiles,
+                                    onScanPeers = onScanPeers,
+                                    onStopScan = onStopScan,
+                                    onConnectPeer = onConnectPeer,
+                                    onConnectDevice = onConnectDevice,
+                                    onSelectLocalDevice = onSelectLocalDevice,
+                                    onOpenSettings = {
+                                        connectionExpanded = true
+                                        showLinkSettings = true
+                                    }
+                                )
+                            }
+                            item {
+                                WifiAudioCard(
+                                    state = wifiAudioState,
+                                    suggestedPeerIp = suggestedWifiAudioPeerIp,
+                                    initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
+                                    onStartReceiver = onStartWifiAudioReceiver,
+                                    onStartSender = onStartWifiAudioSender,
+                                    onStop = onStopWifiAudio,
+                                    onSetMuted = onSetWifiAudioMuted,
+                                    onSetGainPct = onSetWifiAudioGain,
+                                    onSetDelayMs = onSetWifiAudioDelay,
+                                    onRefreshIp = onRefreshWifiAudioIp,
+                                    isAdbConnected = adbState == AdbConnectionState.CONNECTED,
+                                    sndcpyRemoteStatus = sndcpyRemoteStatus,
+                                    onRefreshSndcpyStatus = onRefreshSndcpyStatus,
+                                    onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
+                                    onOpenSndcpyGitHub = onOpenSndcpyGitHub,
+                                    onPickSndcpyApk = onPickCustomApkForTarget,
+                                    onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
+                                    onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
+                                    onUninstallSndcpyFromTv = onUninstallSndcpyFromTv
+                                )
+                            }
+                        }
+                    } else {
                     item {
                         AnimatedContent(
                             targetState = selectedCategory,
@@ -438,7 +540,16 @@ fun LinkScreen(
                                     onSetWifiAudioMuted = onSetWifiAudioMuted,
                                     onSetWifiAudioGain = onSetWifiAudioGain,
                                     onSetWifiAudioDelay = onSetWifiAudioDelay,
-                                    onRefreshWifiAudioIp = onRefreshWifiAudioIp
+                                    onRefreshWifiAudioIp = onRefreshWifiAudioIp,
+                                    isAdbConnected = adbState == AdbConnectionState.CONNECTED,
+                                    sndcpyRemoteStatus = sndcpyRemoteStatus,
+                                    onRefreshSndcpyStatus = onRefreshSndcpyStatus,
+                                    onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
+                                    onOpenSndcpyGitHub = onOpenSndcpyGitHub,
+                                    onPickSndcpyApk = onPickCustomApkForTarget,
+                                    onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
+                                    onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
+                                    onUninstallSndcpyFromTv = onUninstallSndcpyFromTv
                                 )
 
                                 LinkCategory.DISPLAY -> LinkDisplaySection(
@@ -484,6 +595,7 @@ fun LinkScreen(
                                     onLaunchSelfOnTarget = onLaunchSelfOnTarget,
                                     onPickCustomApkForTarget = onPickCustomApkForTarget,
                                     onRunShellCommand = onRunShellCommand,
+                                    onRunRemoteAdbShell = onRunRemoteAdbShell,
                                     connectedEndpoint = connectedEndpoint,
                                     termuxInstalled = termuxInstalled,
                                     onOpenTermux = onOpenTermux,
@@ -521,6 +633,78 @@ fun LinkScreen(
                 }
 
                 item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkCategoryVerticalRail(
+    selected: LinkCategory,
+    onSelect: (LinkCategory) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(196.dp)
+            .fillMaxHeight()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        LinkCategory.entries.forEach { cat ->
+            val isSelected = selected == cat
+            val icon: ImageVector = when (cat) {
+                LinkCategory.QUICK_TOOLS -> Icons.Filled.ToggleOn
+                LinkCategory.SOUND_MEDIA -> Icons.Filled.GraphicEq
+                LinkCategory.DISPLAY -> Icons.Filled.DisplaySettings
+                LinkCategory.POWER_SYSTEM -> Icons.Filled.DeveloperBoard
+            }
+            val label = when (cat) {
+                LinkCategory.QUICK_TOOLS -> stringResource(R.string.link_cat_quick)
+                LinkCategory.SOUND_MEDIA -> stringResource(R.string.link_cat_sound)
+                LinkCategory.DISPLAY -> stringResource(R.string.link_cat_display)
+                LinkCategory.POWER_SYSTEM -> stringResource(R.string.link_cat_power)
+            }
+            Surface(
+                onClick = { onSelect(cat) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("link_rail_category_${cat.id}")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

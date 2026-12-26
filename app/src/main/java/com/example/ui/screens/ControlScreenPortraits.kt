@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -77,6 +78,7 @@ import com.example.data.TrackpadAccelCurve
 import com.example.data.VolumeKeyClickMode
 import com.example.ui.components.DockKeyboardMode
 import com.example.ui.components.DockTerminalOverlay
+import com.example.ui.components.LocalIsAndroidTv
 import com.example.ui.components.GamepadQuickSlot
 import com.example.ui.components.GamepadQuickSlotsDialog
 import com.example.ui.components.KeyboardLayoutVariant
@@ -812,21 +814,43 @@ internal fun ControlMainDeckShell(
         }
     }
 
-    Box(
+    val isTv = LocalIsAndroidTv.current
+    val effectivePanes = remember(panes, isTv) {
+        if (isTv) {
+            panes.filter { it == ControlPane.MEDIA || it == ControlPane.KEYBOARD }
+                .ifEmpty { listOf(ControlPane.MEDIA, ControlPane.KEYBOARD) }
+        } else {
+            panes
+        }
+    }
+    LaunchedEffect(isTv, activePane) {
+        if (isTv && (activePane == ControlPane.TRACKPAD || activePane == ControlPane.GAMEPAD)) {
+            onSelectPane(ControlPane.MEDIA)
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isPhoneLandscape = !isTv && maxWidth > maxHeight && maxHeight < 520.dp
+        val isWide = isTv || maxWidth >= 760.dp
+        val contentMaxWidth = if (isWide || isPhoneLandscape) 1040.dp else 680.dp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp)
+                .widthIn(max = contentMaxWidth)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.Transparent)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(
+                        horizontal = if (isWide) 16.dp else 12.dp,
+                        vertical = if (isPhoneLandscape) 4.dp else 8.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (isPhoneLandscape) 4.dp else 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1048,7 +1072,7 @@ internal fun ControlMainDeckShell(
                 )
 
                 ControlModeTabBar(
-                    panes = panes,
+                    panes = effectivePanes,
                     activePane = activePane,
                     airMouseMode = airMouseMode,
                     keyboardMechanicalMode = keyboardMechanicalMode,

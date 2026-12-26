@@ -23,7 +23,7 @@ class AdbSyncProtocolTest {
         val status = AdbSyncProtocol.pushBytes(
             input = ByteArrayInputStream(okayResponse),
             output = out,
-            remotePath = "/data/local/tmp/docklink-scrcpy-server-3.3.4.jar",
+            remotePath = "/data/local/tmp/docklink-scrcpy-server-5.2.jar",
             bytes = payload,
             mtimeSeconds = 1700000000
         )
@@ -34,7 +34,7 @@ class AdbSyncProtocolTest {
         assertEquals("SEND", String(wire, 0, 4, Charsets.US_ASCII))
         val specLen = ByteBuffer.wrap(wire, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
         val spec = String(wire, 8, specLen, Charsets.UTF_8)
-        assertTrue(spec.startsWith("/data/local/tmp/docklink-scrcpy-server-3.3.4.jar,"))
+        assertTrue(spec.startsWith("/data/local/tmp/docklink-scrcpy-server-5.2.jar,"))
 
         var pos = 8 + specLen
         val reconstructed = ByteArrayOutputStream()

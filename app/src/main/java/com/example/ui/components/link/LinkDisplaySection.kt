@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.link.DarkModeState
+import com.example.ui.components.DockCompactLabelButton
 import com.example.core.link.DisplayControlState
 import com.example.core.link.ForcedOrientation
 import com.example.ui.components.MachinedCard
@@ -483,12 +484,10 @@ fun LinkDisplaySection(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(
-                    onClick = { showCustomResDialog = true },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text(stringResource(R.string.custom_res_chip), maxLines = 1, softWrap = false)
-                }
+                DockCompactLabelButton(
+                    label = stringResource(R.string.custom_res_chip),
+                    onClick = { showCustomResDialog = true }
+                )
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -538,12 +537,10 @@ fun LinkDisplaySection(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(
-                    onClick = { showCustomDensityDialog = true },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text(stringResource(R.string.custom_res_chip), maxLines = 1, softWrap = false)
-                }
+                DockCompactLabelButton(
+                    label = stringResource(R.string.custom_res_chip),
+                    onClick = { showCustomDensityDialog = true }
+                )
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

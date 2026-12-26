@@ -37,16 +37,28 @@ internal enum class WearSettingsSection(val id: String, val label: String) {
 }
 
 internal object WearConsolePalette {
-    val SignalCyan = Color(0xFF00E5FF)
-    val MeshEmerald = Color(0xFF39FF14)
+    val SignalCyan = Color(0xFF38E8FF)
+    val MeshEmerald = Color(0xFF4ADE80)
     val TelemetryAmber = Color(0xFFFBBF24)
-    val AlertCoral = Color(0xFFF87171)
-    val SlidesPink = Color(0xFFF8A8BC)
-    val ObsidianBg = Color(0xFF0B0D12)
-    val CardBg = Color(0xFF17181C)
-    val CardElevated = Color(0xFF22242C)
-    val CardBorder = Color(0xFF343844)
+    val AlertCoral = Color(0xFFFB7185)
+    val SlidesPink = Color(0xFFF472B6)
+    val ObsidianBg = Color(0xFF090B10)
+    val CardBg = Color(0xFF14171F)
+    val CardElevated = Color(0xFF1E222D)
+    val CardBorder = Color(0xFF2D3342)
+    val SubText = Color(0xFFA2B0C4)
     val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace)
+
+    fun accentFor(tab: WearPaneTab, surface: WearDockSurface): Color = when (tab) {
+        WearPaneTab.LINK -> MeshEmerald
+        WearPaneTab.SETTINGS -> TelemetryAmber
+        WearPaneTab.DOCK -> when (surface) {
+            WearDockSurface.AIR_MOUSE -> MeshEmerald
+            WearDockSurface.MEDIA -> TelemetryAmber
+            WearDockSurface.SLIDES -> SlidesPink
+            WearDockSurface.TOUCHPAD, WearDockSurface.PICKER -> SignalCyan
+        }
+    }
 }
 
 internal fun resolveInitialWearTab(surfaceExtra: String?): WearPaneTab {

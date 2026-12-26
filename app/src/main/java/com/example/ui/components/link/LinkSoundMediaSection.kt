@@ -107,6 +107,7 @@ import com.example.core.link.VolumeStreamType
 import com.example.core.link.WifiAudioConfig
 import com.example.core.link.WifiAudioState
 import com.example.core.network.DockHttpClients
+import com.example.ui.SndcpyRemoteStatus
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.MonoTextStyle
@@ -170,6 +171,15 @@ fun LinkSoundMediaSection(
     onSetWifiAudioGain: (Int) -> Unit = {},
     onSetWifiAudioDelay: (Int) -> Unit = {},
     onRefreshWifiAudioIp: () -> Unit = {},
+    isAdbConnected: Boolean = false,
+    sndcpyRemoteStatus: SndcpyRemoteStatus = SndcpyRemoteStatus(),
+    onRefreshSndcpyStatus: () -> Unit = {},
+    onDownloadAndInstallSndcpy: () -> Unit = {},
+    onOpenSndcpyGitHub: () -> Unit = {},
+    onPickSndcpyApk: () -> Unit = {},
+    onToggleSndcpyHiddenOnTv: (Boolean) -> Unit = {},
+    onToggleSndcpyAutoHide: (Boolean) -> Unit = {},
+    onUninstallSndcpyFromTv: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -373,7 +383,16 @@ fun LinkSoundMediaSection(
             onSetMuted = onSetWifiAudioMuted,
             onSetGainPct = onSetWifiAudioGain,
             onSetDelayMs = onSetWifiAudioDelay,
-            onRefreshIp = onRefreshWifiAudioIp
+            onRefreshIp = onRefreshWifiAudioIp,
+            isAdbConnected = isAdbConnected,
+            sndcpyRemoteStatus = sndcpyRemoteStatus,
+            onRefreshSndcpyStatus = onRefreshSndcpyStatus,
+            onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
+            onOpenSndcpyGitHub = onOpenSndcpyGitHub,
+            onPickSndcpyApk = onPickSndcpyApk,
+            onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
+            onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
+            onUninstallSndcpyFromTv = onUninstallSndcpyFromTv
         )
 
         // 5. Find Device (Audible Ringing)

@@ -58,8 +58,6 @@ import com.example.core.link.WifiAudioBridge
 import com.example.core.link.WifiAudioConfig
 import com.example.core.link.WifiAudioPacketCodec
 import com.example.core.link.WifiAudioRole
-import com.example.ui.icons.DucklingLaunchSplash
-import com.example.ui.icons.DucklingMascotVariant
 import kotlinx.coroutines.launch
 
 private val DockControlColors = darkColorScheme(
@@ -88,13 +86,7 @@ class DockControlActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = DockControlColors) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    DockControlScreen(adbClient = adbClient, wifiAudioBridge = wifiAudioBridge)
-                    DucklingLaunchSplash(
-                        variant = DucklingMascotVariant.DOCK_CONTROL,
-                        appLabel = stringResource(R.string.app_name)
-                    )
-                }
+                DockControlScreen(adbClient = adbClient, wifiAudioBridge = wifiAudioBridge)
             }
         }
     }
