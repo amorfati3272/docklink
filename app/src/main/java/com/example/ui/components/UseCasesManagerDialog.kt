@@ -100,12 +100,15 @@ fun UseCasesManagerDialog(
     onMoveUp: (DockUseCasePreset) -> Unit,
     onMoveDown: (DockUseCasePreset) -> Unit,
     onReset: () -> Unit,
+    onSelectAll: () -> Unit,
+    onUnselectAll: () -> Unit,
     onOpenSetup: (DockUseCasePreset) -> Unit,
     onApplyPreset: (DockUseCasePreset) -> Unit,
     onDismiss: () -> Unit
 ) {
     val enabledCount = state.enabledOrderedPresets.size
     val totalCount = state.orderedPresets.size
+    val allSelected = totalCount > 0 && enabledCount == totalCount
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -173,12 +176,42 @@ fun UseCasesManagerDialog(
                     }
                 }
 
-                Text(
-                    text = stringResource(R.string.use_cases_manager_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.use_cases_manager_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = allSelected,
+                        onClick = {
+                            if (allSelected) onUnselectAll() else onSelectAll()
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(
+                                    if (allSelected) {
+                                        R.string.use_cases_unselect_all
+                                    } else {
+                                        R.string.use_cases_select_all
+                                    }
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("use_cases_manager_toggle_all_chip")
+                    )
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 

@@ -1451,12 +1451,12 @@ fun DockScreen(
                     .animateContentSize(animationSpec = DockMotion.sizeSpring)
             ) {
                 val (adbLabel, adbDot) = when {
-                    adbState == AdbConnectionState.CONNECTED -> "ADB ONLINE" to MaterialTheme.colorScheme.secondary
-                    adbState == AdbConnectionState.CONNECTING -> "TLS / HANDSHAKE" to MaterialTheme.colorScheme.tertiary
-                    adbState == AdbConnectionState.AWAITING_AUTHORIZATION -> "APPROVE" to MaterialTheme.colorScheme.tertiary
-                    adbState == AdbConnectionState.ERROR -> "ERROR" to MaterialTheme.colorScheme.error
-                    isSearchingAny -> "SCANNING" to MaterialTheme.colorScheme.primary
-                    else -> "OFFLINE" to MaterialTheme.colorScheme.outline
+                    adbState == AdbConnectionState.CONNECTED -> stringResource(R.string.conn_status_adb_online) to MaterialTheme.colorScheme.secondary
+                    adbState == AdbConnectionState.CONNECTING -> stringResource(R.string.conn_status_handshake) to MaterialTheme.colorScheme.tertiary
+                    adbState == AdbConnectionState.AWAITING_AUTHORIZATION -> stringResource(R.string.conn_status_approve) to MaterialTheme.colorScheme.tertiary
+                    adbState == AdbConnectionState.ERROR -> stringResource(R.string.conn_status_error) to MaterialTheme.colorScheme.error
+                    isSearchingAny -> stringResource(R.string.conn_status_scanning) to MaterialTheme.colorScheme.primary
+                    else -> stringResource(R.string.conn_status_offline) to MaterialTheme.colorScheme.outline
                 }
                 SectionHeader(
                     title = stringResource(R.string.section_wireless_devices),
@@ -1655,14 +1655,14 @@ fun DockScreen(
                             when (devicesPanelMode) {
                             "add_ip" -> {
                                 Text(
-                                    text = "Save a known LAN or Tailscale IP (already trusted/5555) for ADB, stream & Link.",
+                                    text = stringResource(R.string.conn_add_ip_hint),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 OutlinedTextField(
                                     value = inlineAddName,
                                     onValueChange = { inlineAddName = it },
-                                    label = { Text("Device Label") },
+                                    label = { Text(stringResource(R.string.conn_device_label)) },
                                     placeholder = { Text("Pixel 9 Pro / Tab S9") },
                                     singleLine = true,
                                     modifier = Modifier
@@ -1672,8 +1672,8 @@ fun DockScreen(
                                 OutlinedTextField(
                                     value = inlineAddHost,
                                     onValueChange = { inlineAddHost = it },
-                                    label = { Text("Host IP (LAN or Tailscale)") },
-                                    placeholder = { Text("192.168.1.42 or 100.84.12.9") },
+                                    label = { Text(stringResource(R.string.conn_host_ip_label)) },
+                                    placeholder = { Text("192.168.1.42 · 100.84.12.9") },
                                     singleLine = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1683,7 +1683,7 @@ fun DockScreen(
                                     OutlinedTextField(
                                         value = inlineAddAdbPort,
                                         onValueChange = { inlineAddAdbPort = it.filter(Char::isDigit).take(5) },
-                                        label = { Text("ADB Port") },
+                                        label = { Text(stringResource(R.string.conn_adb_port_label)) },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         modifier = Modifier
@@ -1693,7 +1693,7 @@ fun DockScreen(
                                     OutlinedTextField(
                                         value = inlineAddScrcpyPort,
                                         onValueChange = { inlineAddScrcpyPort = it.filter(Char::isDigit).take(5) },
-                                        label = { Text("scrcpy Port") },
+                                        label = { Text(stringResource(R.string.conn_scrcpy_port_label)) },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         modifier = Modifier
@@ -1711,7 +1711,7 @@ fun DockScreen(
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
                                     ) {
-                                        Text("Cancel")
+                                        Text(stringResource(R.string.action_cancel))
                                     }
                                     Button(
                                         onClick = {
@@ -1733,7 +1733,7 @@ fun DockScreen(
                                     ) {
                                         Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Save Target", maxLines = 1, softWrap = false)
+                                        Text(stringResource(R.string.conn_save_target_btn), maxLines = 1, softWrap = false)
                                     }
                                 }
                             }
@@ -1754,7 +1754,7 @@ fun DockScreen(
                             }
                             else -> {
                                 Text(
-                                    text = "First-time Wireless Debugging trust: open Developer options -> Wireless debugging -> Pair device with pairing code.",
+                                    text = stringResource(R.string.conn_pair_hint),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1770,7 +1770,7 @@ fun DockScreen(
                                             inlinePairHost = raw
                                         }
                                     },
-                                    label = { Text("Target IP Address") },
+                                    label = { Text(stringResource(R.string.conn_target_ip_label)) },
                                     placeholder = { Text("192.168.1.42") },
                                     singleLine = true,
                                     enabled = !uiState.isPairing,
@@ -1782,7 +1782,7 @@ fun DockScreen(
                                     OutlinedTextField(
                                         value = inlinePairPort,
                                         onValueChange = { inlinePairPort = it.filter(Char::isDigit).take(5) },
-                                        label = { Text("Pairing Port") },
+                                        label = { Text(stringResource(R.string.conn_pairing_port_label)) },
                                         placeholder = { Text("37421") },
                                         singleLine = true,
                                         enabled = !uiState.isPairing,
@@ -1794,7 +1794,7 @@ fun DockScreen(
                                     OutlinedTextField(
                                         value = inlinePairCode,
                                         onValueChange = { inlinePairCode = it.filter(Char::isDigit).take(6) },
-                                        label = { Text("6-Digit Code") },
+                                        label = { Text(stringResource(R.string.conn_pairing_code_label)) },
                                         placeholder = { Text("482910") },
                                         singleLine = true,
                                         enabled = !uiState.isPairing,
@@ -1834,7 +1834,11 @@ fun DockScreen(
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
                                     ) {
-                                        Text(if (uiState.pairingSucceeded) "Done" else "Close")
+                                        Text(
+                                            stringResource(
+                                                if (uiState.pairingSucceeded) R.string.conn_done_btn else R.string.conn_close_btn
+                                            )
+                                        )
                                     }
                                     Button(
                                         onClick = {
@@ -1860,7 +1864,9 @@ fun DockScreen(
                                         Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text(
-                                            text = if (uiState.isPairing) "Pairing..." else "Pair Device",
+                                            text = stringResource(
+                                                if (uiState.isPairing) R.string.conn_pairing_progress else R.string.conn_pair_device_btn
+                                            ),
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1956,7 +1962,7 @@ fun DockScreen(
                             ) {
                                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Push APK", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text(stringResource(R.string.conn_push_apk_btn), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = onDisconnectAdb,
@@ -2172,7 +2178,7 @@ fun DockScreen(
                                                     .heightIn(min = 48.dp)
                                                     .testTag("import_mdns_${svc.port}")
                                             ) {
-                                                Text("Save", maxLines = 1, softWrap = false)
+                                                Text(stringResource(R.string.action_save), maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
@@ -2194,7 +2200,6 @@ fun DockScreen(
                     com.example.ui.components.ConnectionRemoteHostsPanel(
                         discoveredRemoteHosts = discoveredRemoteHosts,
                         scanningRemoteServices = scanningRemoteServices,
-                        onScanAllRemoteHosts = onScanAllRemoteHosts,
                         onSelectHost = onSelectDiscoveredRemoteHost,
                         showEmptyHint = connectionFilter == com.example.ui.components.ConnectionTypeFilter.RD,
                         modifier = Modifier.padding(top = 12.dp)
@@ -2605,8 +2610,8 @@ private fun FriendlyDeviceNameDialog(
                 OutlinedTextField(
                     value = nameInput,
                     onValueChange = { nameInput = it },
-                    label = { Text("Friendly name") },
-                    placeholder = { Text("e.g. Living Room TV, Galaxy Watch") },
+                    label = { Text(stringResource(R.string.conn_friendly_name_label)) },
+                    placeholder = { Text(stringResource(R.string.conn_friendly_name_hint)) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2624,7 +2629,7 @@ private fun FriendlyDeviceNameDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )

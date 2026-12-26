@@ -52,7 +52,11 @@ data class UseCaseReadiness(
     val bluetoothHostName: String? = null,
     val wifiAudioRunning: Boolean = false,
     val sunshineHost: String = "",
-    val moonlightConnected: Boolean = false
+    val moonlightConnected: Boolean = false,
+    val webHubRunning: Boolean = false,
+    val webHubPort: Int = 8088,
+    val tailnetOrVpnReady: Boolean = false,
+    val rdpHost: String = ""
 )
 
 enum class UseCaseStepAction {
@@ -106,6 +110,16 @@ fun isUseCasePresetReady(
         readiness.sunshineHost.isNotBlank() || readiness.adbConnected
     DockUseCasePreset.PC_GAME_HUB ->
         readiness.moonlightConnected || readiness.sunshineHost.isNotBlank()
+    DockUseCasePreset.MOBILE_DEV_WORKSTATION ->
+        readiness.adbConnected
+    DockUseCasePreset.REMOTE_PC_COMMAND ->
+        readiness.tailnetOrVpnReady && (readiness.rdpHost.isNotBlank() || readiness.sunshineHost.isNotBlank())
+    DockUseCasePreset.WEB_BRIDGE_STUDIO ->
+        readiness.webHubRunning
+    DockUseCasePreset.PRO_STREAM_STUDIO ->
+        readiness.adbConnected
+    DockUseCasePreset.AIR_CINEMA_SUITE ->
+        readiness.bluetoothHostConnected || readiness.adbConnected
 }
 
 fun buildUseCaseChecklist(
@@ -348,6 +362,131 @@ fun buildUseCaseChecklist(
             isRequired = false
         )
     )
+
+    DockUseCasePreset.MOBILE_DEV_WORKSTATION -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_tablet_adb_title,
+            detailRes = R.string.use_case_setup_tablet_adb_desc,
+            isReady = readiness.adbConnected,
+            isRequired = true,
+            actionLabelRes = R.string.use_case_setup_open_link,
+            actionTarget = UseCaseStepAction.OPEN_LINK
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_dev_uhid_title,
+            detailRes = R.string.use_case_setup_dev_uhid_desc,
+            isReady = readiness.adbConnected,
+            isRequired = false
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_bt_or_adb_title,
+            detailRes = R.string.use_case_setup_bt_or_adb_desc,
+            isReady = readiness.bluetoothHostConnected || readiness.adbConnected,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_control,
+            actionTarget = UseCaseStepAction.OPEN_CONTROL
+        )
+    )
+
+    DockUseCasePreset.REMOTE_PC_COMMAND -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_vpn_mesh_title,
+            detailRes = R.string.use_case_setup_vpn_mesh_desc,
+            isReady = readiness.tailnetOrVpnReady,
+            isRequired = true,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_desktop_title,
+            detailRes = R.string.use_case_setup_desktop_desc,
+            isReady = readiness.rdpHost.isNotBlank() || readiness.sunshineHost.isNotBlank(),
+            isRequired = true,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_wol_ready_title,
+            detailRes = R.string.use_case_setup_wol_ready_desc,
+            isReady = true,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        )
+    )
+
+    DockUseCasePreset.WEB_BRIDGE_STUDIO -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_webhub_server_title,
+            detailRes = R.string.use_case_setup_webhub_server_desc,
+            isReady = readiness.webHubRunning,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_hub,
+            actionTarget = UseCaseStepAction.OPEN_HUB
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_network_title,
+            detailRes = R.string.use_case_setup_network_desc,
+            isReady = true,
+            isRequired = false
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_quick_share_title,
+            detailRes = R.string.use_case_setup_quick_share_desc,
+            isReady = true,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_link,
+            actionTarget = UseCaseStepAction.OPEN_LINK
+        )
+    )
+
+    DockUseCasePreset.PRO_STREAM_STUDIO -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_webcam_adb_title,
+            detailRes = R.string.use_case_setup_webcam_adb_desc,
+            isReady = readiness.adbConnected,
+            isRequired = true,
+            actionLabelRes = R.string.use_case_setup_open_link,
+            actionTarget = UseCaseStepAction.OPEN_LINK
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_studio_mic_title,
+            detailRes = R.string.use_case_setup_studio_mic_desc,
+            isReady = readiness.wifiAudioRunning,
+            isRequired = false,
+            actionLabelRes = R.string.use_case_setup_open_link,
+            actionTarget = UseCaseStepAction.OPEN_LINK
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_scrcpy_ready_title,
+            detailRes = R.string.use_case_setup_scrcpy_ready_desc,
+            isReady = readiness.adbConnected,
+            isRequired = false
+        )
+    )
+
+    DockUseCasePreset.AIR_CINEMA_SUITE -> listOf(
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_air_mouse_title,
+            detailRes = R.string.use_case_setup_air_mouse_desc,
+            isReady = readiness.bluetoothHostConnected || readiness.adbConnected,
+            isRequired = true,
+            actionLabelRes = R.string.use_case_setup_open_control,
+            actionTarget = UseCaseStepAction.OPEN_CONTROL
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_wifi_audio_title,
+            detailRes = R.string.use_case_setup_wifi_audio_desc,
+            isReady = readiness.wifiAudioRunning,
+            isRequired = false
+        ),
+        UseCaseChecklistStep(
+            titleRes = R.string.use_case_setup_headphones_title,
+            detailRes = R.string.use_case_setup_headphones_desc,
+            isReady = true,
+            isRequired = false
+        )
+    )
 }
 
 @Composable
@@ -393,6 +532,17 @@ fun UseCaseSetupDialog(
             readiness.adbEndpoint?.takeIf { readiness.adbConnected && it.isNotBlank() }
         DockUseCasePreset.QUICK_SHARE ->
             readiness.adbEndpoint?.takeIf { readiness.adbConnected && it.isNotBlank() }
+        DockUseCasePreset.MOBILE_DEV_WORKSTATION,
+        DockUseCasePreset.PRO_STREAM_STUDIO ->
+            readiness.adbEndpoint?.takeIf { readiness.adbConnected && it.isNotBlank() }
+        DockUseCasePreset.REMOTE_PC_COMMAND ->
+            readiness.rdpHost.takeIf { it.isNotBlank() }
+                ?: readiness.sunshineHost.takeIf { it.isNotBlank() }
+        DockUseCasePreset.WEB_BRIDGE_STUDIO ->
+            if (readiness.webHubRunning) "Web Hub :${readiness.webHubPort}" else null
+        DockUseCasePreset.AIR_CINEMA_SUITE ->
+            readiness.bluetoothHostName?.takeIf { it.isNotBlank() }
+                ?: readiness.adbEndpoint?.takeIf { readiness.adbConnected && it.isNotBlank() }
     }
 
     Dialog(

@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -106,6 +107,8 @@ import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.icons.filled.Slideshow
 import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Tune
+import com.example.ui.icons.DucklingLaunchSplash
+import com.example.ui.icons.DucklingMascotVariant
 import com.example.ui.icons.filled.ViewCarousel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -140,7 +143,14 @@ class WearMainActivity : ComponentActivity() {
                 )
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
-                    WearStandaloneConsole(wearApp = wearApp, surfaceExtra = requestedSurface)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        WearStandaloneConsole(wearApp = wearApp, surfaceExtra = requestedSurface)
+                        DucklingLaunchSplash(
+                            variant = DucklingMascotVariant.DOCK_WEAR,
+                            appLabel = stringResource(R.string.app_name),
+                            compact = true
+                        )
+                    }
                 }
             }
         }

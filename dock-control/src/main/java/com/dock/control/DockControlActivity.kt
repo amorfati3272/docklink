@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -57,6 +58,8 @@ import com.example.core.link.WifiAudioBridge
 import com.example.core.link.WifiAudioConfig
 import com.example.core.link.WifiAudioPacketCodec
 import com.example.core.link.WifiAudioRole
+import com.example.ui.icons.DucklingLaunchSplash
+import com.example.ui.icons.DucklingMascotVariant
 import kotlinx.coroutines.launch
 
 private val DockControlColors = darkColorScheme(
@@ -85,7 +88,13 @@ class DockControlActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = DockControlColors) {
-                DockControlScreen(adbClient = adbClient, wifiAudioBridge = wifiAudioBridge)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    DockControlScreen(adbClient = adbClient, wifiAudioBridge = wifiAudioBridge)
+                    DucklingLaunchSplash(
+                        variant = DucklingMascotVariant.DOCK_CONTROL,
+                        appLabel = stringResource(R.string.app_name)
+                    )
+                }
             }
         }
     }

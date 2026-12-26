@@ -102,7 +102,7 @@ enum class GamepadQuickSlot(
 
     companion object {
         const val MIN_SLOTS = 2
-        const val MAX_SLOTS = 4
+        const val MAX_SLOTS = 5
 
         val DEFAULT_SLOTS: List<GamepadQuickSlot> = listOf(XBOX, SWITCH, DUALSENSE)
 

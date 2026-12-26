@@ -83,6 +83,8 @@ import com.example.ui.DockViewModel
 import com.example.ui.components.StartupGuideDeckBanner
 import com.example.ui.components.rememberIsAndroidTv
 import com.example.ui.components.rememberIsWearOs
+import com.example.ui.icons.DucklingLaunchSplash
+import com.example.ui.icons.DucklingMascotVariant
 import com.example.ui.theme.DockLinkTheme
 import com.example.ui.theme.LightBg
 import com.example.ui.theme.ObsidianBg
@@ -668,23 +670,30 @@ private fun DockLinkApp(
         )
 
         if (isWearOs) {
-            WearRemoteHost(
-                viewModel = viewModel,
-                uiState = uiState,
-                settings = settings,
-                adbState = adbState,
-                streamTelemetry = streamTelemetry,
-                hidState = hidState,
-                deviceLinkState = deviceLinkState,
-                linkTransportState = linkTransportState,
-                homeServerState = homeServerState,
-                savedDevices = savedDevices,
-                powerBudgetState = powerBudgetState,
-                isPreviewMode = false,
-                initialMouseSurface = initialWearSurface,
-                onEnableHid = ::requestEnableBluetoothHid,
-                onMakeDiscoverable = ::requestBluetoothDiscoverable
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                WearRemoteHost(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    settings = settings,
+                    adbState = adbState,
+                    streamTelemetry = streamTelemetry,
+                    hidState = hidState,
+                    deviceLinkState = deviceLinkState,
+                    linkTransportState = linkTransportState,
+                    homeServerState = homeServerState,
+                    savedDevices = savedDevices,
+                    powerBudgetState = powerBudgetState,
+                    isPreviewMode = false,
+                    initialMouseSurface = initialWearSurface,
+                    onEnableHid = ::requestEnableBluetoothHid,
+                    onMakeDiscoverable = ::requestBluetoothDiscoverable
+                )
+                DucklingLaunchSplash(
+                    variant = DucklingMascotVariant.DOCK_WEAR,
+                    appLabel = stringResource(R.string.app_name),
+                    compact = true
+                )
+            }
             return@DockLinkTheme
         }
 
@@ -1035,6 +1044,11 @@ private fun DockLinkApp(
                 embeddedWireGuardState = embeddedWireGuardState,
                 resolveHomeServerHost = viewModel::resolveHomeServerHost,
                 onClose = viewModel::closeBuiltInBrowser
+            )
+
+            DucklingLaunchSplash(
+                variant = DucklingMascotVariant.DOCK_LINK,
+                appLabel = stringResource(R.string.app_name)
             )
         }
     }

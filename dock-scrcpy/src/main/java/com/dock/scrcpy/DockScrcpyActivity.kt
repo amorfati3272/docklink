@@ -62,6 +62,8 @@ import com.example.core.model.AudioSourceType
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamConfig
 import com.example.core.scrcpy.ScrcpySessionClient
+import com.example.ui.icons.DucklingLaunchSplash
+import com.example.ui.icons.DucklingMascotVariant
 import kotlinx.coroutines.launch
 
 private val DockScrcpyColors = darkColorScheme(
@@ -90,7 +92,13 @@ class DockScrcpyActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = DockScrcpyColors) {
-                DockScrcpyScreen(adbClient = adbClient, scrcpyClient = scrcpyClient)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    DockScrcpyScreen(adbClient = adbClient, scrcpyClient = scrcpyClient)
+                    DucklingLaunchSplash(
+                        variant = DucklingMascotVariant.DOCK_SCRCPY,
+                        appLabel = stringResource(R.string.app_name)
+                    )
+                }
             }
         }
     }

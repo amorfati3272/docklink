@@ -118,7 +118,7 @@ enum class KeyboardLayoutVariant(
 
     companion object {
         const val MIN_SLOTS = 2
-        const val MAX_SLOTS = 4
+        const val MAX_SLOTS = 5
         val DEFAULT_SLOTS: List<KeyboardLayoutVariant> = listOf(LIVE, MECHANICAL, T9)
 
         fun fromId(id: String?): KeyboardLayoutVariant =
@@ -153,7 +153,7 @@ enum class MediaLayoutVariant(
 
     companion object {
         const val MIN_SLOTS = 2
-        const val MAX_SLOTS = 4
+        const val MAX_SLOTS = 5
         val DEFAULT_SLOTS: List<MediaLayoutVariant> = listOf(REMOTE, MULTIMEDIA, SLIDES)
 
         fun fromId(id: String?): MediaLayoutVariant =

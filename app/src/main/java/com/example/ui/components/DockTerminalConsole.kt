@@ -636,34 +636,3 @@ fun CompactTerminalIconPill(
         }
     }
 }
-
-/**
- * Compact Termux external app icon button with 48dp minimum touch target.
- */
-@Composable
-fun TermuxShortcutIconButton(
-    termuxInstalled: Boolean,
-    onOpenTermux: () -> Unit,
-    modifier: Modifier = Modifier,
-    testTag: String = "termux_shortcut_icon_button"
-) {
-    IconButton(
-        onClick = onOpenTermux,
-        modifier = modifier.testTag(testTag)
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Terminal,
-            contentDescription = if (termuxInstalled) {
-                stringResource(R.string.action_open_termux)
-            } else {
-                stringResource(R.string.action_get_termux)
-            },
-            tint = if (termuxInstalled) {
-                MaterialTheme.colorScheme.secondary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.size(18.dp)
-        )
-    }
-}

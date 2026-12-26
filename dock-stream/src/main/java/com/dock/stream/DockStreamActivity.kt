@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -43,6 +44,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.icons.DucklingLaunchSplash
+import com.example.ui.icons.DucklingMascotVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,7 +82,13 @@ class DockStreamActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = DockStreamColors) {
-                DockStreamScreen()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    DockStreamScreen()
+                    DucklingLaunchSplash(
+                        variant = DucklingMascotVariant.DOCK_STREAM,
+                        appLabel = stringResource(R.string.app_name)
+                    )
+                }
             }
         }
     }

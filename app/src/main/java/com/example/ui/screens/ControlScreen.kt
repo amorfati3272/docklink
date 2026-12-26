@@ -1999,7 +1999,7 @@ internal fun ControlModeTabBar(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = 1.dp)
                     ) {
-                        repeat(slotCount.coerceIn(1, 4)) { dotIdx ->
+                        repeat(slotCount.coerceIn(1, 5)) { dotIdx ->
                             val isActiveDot = selected && dotIdx == activeSlotIndex
                             Box(
                                 modifier = Modifier

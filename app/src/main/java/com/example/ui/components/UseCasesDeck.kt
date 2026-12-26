@@ -46,17 +46,22 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.icons.filled.AutoAwesome
 import com.example.ui.icons.filled.DesktopWindows
+import com.example.ui.icons.filled.DeveloperBoard
 import com.example.ui.icons.filled.GraphicEq
 import com.example.ui.icons.filled.Headphones
 import com.example.ui.icons.filled.Keyboard
+import com.example.ui.icons.filled.Mic
 import com.example.ui.icons.filled.Mouse
 import com.example.ui.icons.filled.PlayCircle
+import com.example.ui.icons.filled.Public
+import com.example.ui.icons.filled.Sensors
 import com.example.ui.icons.filled.Slideshow
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.Tv
 import com.example.ui.icons.filled.Videocam
 import com.example.ui.icons.filled.VolumeOff
+import com.example.ui.icons.filled.VpnLock
 
 enum class DockUseCasePreset(
     val id: String,
@@ -193,6 +198,48 @@ enum class DockUseCasePreset(
         subtitleRes = R.string.use_case_desktop_desc,
         badgeRes = R.string.use_case_desktop_badge,
         icon = Icons.Filled.DesktopWindows
+    ),
+
+    // Multi-engine power workflows combining streaming, networking, audio & input
+    MOBILE_DEV_WORKSTATION(
+        id = "mobile_dev_workstation",
+        titleRes = R.string.use_case_dev_workstation_title,
+        subtitleRes = R.string.use_case_dev_workstation_desc,
+        badgeRes = R.string.use_case_dev_workstation_badge,
+        icon = Icons.Filled.DeveloperBoard,
+        secondaryIcon = Icons.Filled.Keyboard
+    ),
+    REMOTE_PC_COMMAND(
+        id = "remote_pc_command",
+        titleRes = R.string.use_case_remote_pc_title,
+        subtitleRes = R.string.use_case_remote_pc_desc,
+        badgeRes = R.string.use_case_remote_pc_badge,
+        icon = Icons.Filled.VpnLock,
+        secondaryIcon = Icons.Filled.DesktopWindows
+    ),
+    WEB_BRIDGE_STUDIO(
+        id = "web_bridge_studio",
+        titleRes = R.string.use_case_web_bridge_title,
+        subtitleRes = R.string.use_case_web_bridge_desc,
+        badgeRes = R.string.use_case_web_bridge_badge,
+        icon = Icons.Filled.Public,
+        secondaryIcon = Icons.Filled.Share
+    ),
+    PRO_STREAM_STUDIO(
+        id = "pro_stream_studio",
+        titleRes = R.string.use_case_stream_studio_title,
+        subtitleRes = R.string.use_case_stream_studio_desc,
+        badgeRes = R.string.use_case_stream_studio_badge,
+        icon = Icons.Filled.Videocam,
+        secondaryIcon = Icons.Filled.Mic
+    ),
+    AIR_CINEMA_SUITE(
+        id = "air_cinema_suite",
+        titleRes = R.string.use_case_air_cinema_title,
+        subtitleRes = R.string.use_case_air_cinema_desc,
+        badgeRes = R.string.use_case_air_cinema_badge,
+        icon = Icons.Filled.Sensors,
+        secondaryIcon = Icons.Filled.Headphones
     );
 
     companion object {
@@ -231,6 +278,11 @@ internal fun useCaseAccentColor(preset: DockUseCasePreset) = when (preset) {
     DockUseCasePreset.PRESENTER_CLICKER -> MaterialTheme.colorScheme.tertiary
     DockUseCasePreset.WIRELESS_MIC -> MaterialTheme.colorScheme.primary
     DockUseCasePreset.DESKTOP_HUB -> MaterialTheme.colorScheme.tertiary
+    DockUseCasePreset.MOBILE_DEV_WORKSTATION -> MaterialTheme.colorScheme.secondary
+    DockUseCasePreset.REMOTE_PC_COMMAND -> MaterialTheme.colorScheme.primary
+    DockUseCasePreset.WEB_BRIDGE_STUDIO -> MaterialTheme.colorScheme.tertiary
+    DockUseCasePreset.PRO_STREAM_STUDIO -> MaterialTheme.colorScheme.secondary
+    DockUseCasePreset.AIR_CINEMA_SUITE -> MaterialTheme.colorScheme.primary
 }
 
 @Composable
@@ -287,6 +339,12 @@ fun UseCasesDeck(
             onReset = {
                 updatePrefs(UseCasesPreferencesState())
             },
+            onSelectAll = {
+                updatePrefs(prefsState.copy(disabledIds = emptySet()))
+            },
+            onUnselectAll = {
+                updatePrefs(prefsState.copy(disabledIds = prefsState.orderedPresets.map { it.id }.toSet()))
+            },
             onOpenSetup = { preset -> setupDialogPreset = preset },
             onApplyPreset = onApplyPreset,
             onDismiss = { showManagerDialog = false }
@@ -336,14 +394,6 @@ fun UseCasesDeck(
             FilterChip(
                 selected = false,
                 onClick = { showManagerDialog = true },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Tune,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                },
                 label = {
                     Text(
                         text = stringResource(R.string.use_cases_deck_hint),
@@ -352,13 +402,6 @@ fun UseCasesDeck(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
-                    )
-                },
-                trailingIcon = {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
                     )
                 },
                 modifier = Modifier.testTag("use_cases_manage_btn")

@@ -491,7 +491,18 @@ internal fun DockLinkNavHost(
                     bluetoothHostName = hidState.connectedHostName,
                     wifiAudioRunning = wifiAudioState.isActive,
                     sunshineHost = settings.sunshineHost,
-                    moonlightConnected = moonlightSessionState.enetConnected
+                    moonlightConnected = moonlightSessionState.enetConnected,
+                    webHubRunning = isWebHubRunning,
+                    webHubPort = webHubActivePort,
+                    tailnetOrVpnReady = embeddedTailnetState.isConnected ||
+                        embeddedWireGuardState.isConnected ||
+                        settings.moonlightVPlusConfig.tailnetHost.isNotBlank() ||
+                        settings.wireguardConfig.peerIp.isNotBlank(),
+                    rdpHost = settings.freeRdpConfig.resolveEndpoint(
+                        fallbackLan = settings.sunshineHost,
+                        fallbackTailnet = settings.moonlightVPlusConfig.tailnetHost,
+                        fallbackWg = settings.wireguardConfig.peerIp
+                    ).trim()
                 ),
                 onUseCaseStepAction = { action ->
                     when (action) {
@@ -660,6 +671,61 @@ internal fun DockLinkNavHost(
                                 )
                             )
                             onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.MOBILE_DEV_WORKSTATION -> {
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.VIRTUAL_DISPLAY,
+                                    width = 1920,
+                                    height = 1080,
+                                    maxFps = 60,
+                                    enableAudioWithVideo = true,
+                                    inputSubset = com.example.core.model.InputSubset.ALL,
+                                    cursorMode = com.example.core.model.CursorMode.ANDROID_UHID
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.REMOTE_PC_COMMAND -> {
+                            viewModel.selectRemoteMode(RemoteMode.RDP)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.WEB_BRIDGE_STUDIO -> {
+                            if (!isWebHubRunning) {
+                                viewModel.toggleWebHub()
+                            }
+                            onNavigateTo(DockDestination.WEB_HUB.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.PRO_STREAM_STUDIO -> {
+                            viewModel.startWifiAudioMicSender(
+                                com.example.core.link.WifiAudioConfig(
+                                    role = com.example.core.link.WifiAudioRole.SEND,
+                                    source = com.example.core.link.WifiAudioSource.MICROPHONE,
+                                    delayMs = 20,
+                                    lowLatency = true
+                                )
+                            )
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.REMOTE_CAM,
+                                    enableAudioWithVideo = true
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.AIR_CINEMA_SUITE -> {
+                            viewModel.startWifiAudioReceiver(
+                                com.example.core.link.WifiAudioConfig(
+                                    role = com.example.core.link.WifiAudioRole.RECEIVE,
+                                    delayMs = 35,
+                                    lowLatency = true
+                                )
+                            )
+                            viewModel.setLastControlInputMode("air_mouse")
+                            onSetPendingControlMode("air_mouse")
+                            onNavigateTo(DockDestination.CONTROL.route)
                         }
                     }
                 },

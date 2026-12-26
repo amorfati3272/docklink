@@ -391,7 +391,6 @@ fun ConnectionBtHidPanel(
 fun ConnectionRemoteHostsPanel(
     discoveredRemoteHosts: Map<String, List<DiscoveredRemoteHost>>,
     scanningRemoteServices: Set<String>,
-    onScanAllRemoteHosts: () -> Unit,
     onSelectHost: (RemoteDiscoveryService, DiscoveredRemoteHost) -> Unit,
     showEmptyHint: Boolean,
     modifier: Modifier = Modifier

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.hid.HidKeyMap
 import com.example.ui.theme.MonoTextStyle
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 @Composable
@@ -364,7 +365,7 @@ internal fun MechT9Keypad(
                         spec.digit != "1" &&
                         predictiveDigits.endsWith(spec.digit)
                     val lettersText = when (shiftState) {
-                        T9ShiftState.OFF -> spec.letters.lowercase(language.locale())
+                        T9ShiftState.OFF -> spec.letters.lowercase(Locale.ROOT)
                         T9ShiftState.SHIFT, T9ShiftState.CAPS_LOCK -> spec.letters
                     }
                     T9DialKey(

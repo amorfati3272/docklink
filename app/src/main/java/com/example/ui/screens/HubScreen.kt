@@ -776,27 +776,6 @@ fun HubScreen(
                                 )
                             }
                         }
-
-                        Spacer(Modifier.height(10.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Spacer(Modifier.height(10.dp))
-
-                        EmbeddedTailnetCard(
-                            tailscaleAppInstalled = uiState.installedStatus.tailscaleInstalled,
-                            systemTailscaleIp = uiState.networkSnapshot.tailscaleIp,
-                            routingPreference = settings.tailnetRoutingPreference,
-                            moduleState = featureModulesState.tailnet,
-                            tailnetConfig = settings.embeddedTailnetConfig,
-                            tailnetState = embeddedTailnetState,
-                            onSetRoutingPreference = onSetTailnetRoutingPreference,
-                            onInstallModule = { onInstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
-                            onSetModuleEnabled = { enabled -> onSetFeatureModuleEnabled(DynamicModuleIds.FEATURE_TAILNET, enabled) },
-                            onToggleEmbeddedConnect = onToggleEmbeddedTailnet,
-                            onOpenTailscaleApp = onLaunchInstalledTailscaleApp,
-                            onUpdateConfig = onUpdateEmbeddedTailnetConfig,
-                            onOpenBuiltInBrowser = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") },
-                            onOpenAuthUrl = { authUrl -> onOpenBuiltInBrowser(authUrl, "Tailnet Login") }
-                        )
                     }
 
                     if (settings.homeServerFavorites.isNotEmpty()) {
@@ -1172,7 +1151,7 @@ fun HubScreen(
             }
         }
 
-        // 3. NETWORKING: WireGuard & Wake-on-LAN
+        // 3. NETWORKING: Tailscale, WireGuard & Wake-on-LAN
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.NETWORKING) {
             item(key = "hub_section_networking") {
                 HubCollapsibleSection(
@@ -1184,6 +1163,22 @@ fun HubScreen(
                     onToggle = { networkingExpanded = !networkingExpanded },
                     testTag = "hub_section_toggle_networking"
                 ) {
+                    EmbeddedTailnetCard(
+                        tailscaleAppInstalled = uiState.installedStatus.tailscaleInstalled,
+                        systemTailscaleIp = uiState.networkSnapshot.tailscaleIp,
+                        routingPreference = settings.tailnetRoutingPreference,
+                        moduleState = featureModulesState.tailnet,
+                        tailnetConfig = settings.embeddedTailnetConfig,
+                        tailnetState = embeddedTailnetState,
+                        onSetRoutingPreference = onSetTailnetRoutingPreference,
+                        onInstallModule = { onInstallFeatureModule(DynamicModuleIds.FEATURE_TAILNET) },
+                        onSetModuleEnabled = { enabled -> onSetFeatureModuleEnabled(DynamicModuleIds.FEATURE_TAILNET, enabled) },
+                        onToggleEmbeddedConnect = onToggleEmbeddedTailnet,
+                        onOpenTailscaleApp = onLaunchInstalledTailscaleApp,
+                        onUpdateConfig = onUpdateEmbeddedTailnetConfig,
+                        onOpenBuiltInBrowser = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") },
+                        onOpenAuthUrl = { authUrl -> onOpenBuiltInBrowser(authUrl, "Tailnet Login") }
+                    )
 
                     EmbeddedWireGuardCard(
                         wireguardAppInstalled = uiState.installedStatus.wireguardInstalled,
