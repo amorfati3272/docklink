@@ -1,8 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_launcher_art"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cute duckling body + head -->
+    <path
+        android:fillColor="#FFD84D"
+        android:pathData="M48,29 C57.5,29 64.5,35.5 64.5,44.5 C64.5,48.5 63,51.5 60.5,54 C66,57.5 69.5,63 69.5,69.5 C69.5,78.5 60,84 48,84 C36,84 26.5,78.5 26.5,69.5 C26.5,63 30,57.5 35.5,54 C33,51.5 31.5,48.5 31.5,44.5 C31.5,35.5 38.5,29 48,29 Z" />
+    <!-- Tuft -->
+    <path android:fillColor="#FFD84D" android:pathData="M45,30 Q47,22 50,28 Q54,24 52,30 Z" />
+    <!-- Left wing -->
+    <path android:fillColor="#F4BC2C" android:pathData="M28,62 C22,63 21,71 27,73 C30,74 33,71 32,67 Z" />
+    <!-- Eyes & cheeks & beak -->
+    <path android:fillColor="#231D0A" android:pathData="M41.5,42.5 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" />
+    <path android:fillColor="#231D0A" android:pathData="M54.5,42.5 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M40.7,41.6 m-0.9,0 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M53.7,41.6 m-0.9,0 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0" />
+    <path android:fillColor="#66FF8FA3" android:pathData="M36.5,47 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
+    <path android:fillColor="#66FF8FA3" android:pathData="M59.5,47 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
+    <path android:fillColor="#FF8F2B" android:pathData="M43,48 C43,45.8 53,45.8 53,48 C53,51.2 50.5,52.4 48,52.4 C45.5,52.4 43,51.2 43,48 Z" />
+    <!-- Smartphone held on right -->
+    <path
+        android:fillColor="#1F2A33"
+        android:pathData="M65,48 L79,48 C81.2,48 83,49.8 83,52 L83,75 C83,77.2 81.2,79 79,79 L65,79 C62.8,79 61,77.2 61,75 L61,52 C61,49.8 62.8,48 65,48 Z" />
+    <path
+        android:fillColor="#39D2B4"
+        android:pathData="M65,51.5 L79,51.5 C79.8,51.5 80.5,52.2 80.5,53 L80.5,73 C80.5,73.8 79.8,74.5 79,74.5 L65,74.5 C64.2,74.5 63.5,73.8 63.5,73 L63.5,53 C63.5,52.2 64.2,51.5 65,51.5 Z" />
+    <!-- Cast waves above phone -->
+    <path
+        android:strokeColor="#39D2B4"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M69,43 C73,41 78,42.5 80.5,46" />
+    <path
+        android:strokeColor="#39D2B4"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M67,37.5 C74,34.5 82,37 86,43" />
+</vector>
