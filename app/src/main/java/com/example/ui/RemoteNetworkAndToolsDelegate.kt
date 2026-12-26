@@ -462,7 +462,7 @@ internal class RemoteNetworkAndToolsDelegate(
                 if (cmd.isBlank()) Result.failure(IllegalArgumentException("Empty shell command"))
                 else if (adbClient.isConnected()) adbClient.shell(cmd, 8_000L)
                 else if (shizukuBridge.refreshStatus().isReady) shizukuBridge.runShell(cmd)
-                else Result.failure(IllegalStateException("Connect Wireless ADB or activate Shizuku / Embedded Local ADB"))
+                else Result.failure(IllegalStateException("Connect Wireless ADB or activate Local ADB"))
             }
             AutomationStepType.LAUNCH_APP -> {
                 val pkg = step.arg1.trim()

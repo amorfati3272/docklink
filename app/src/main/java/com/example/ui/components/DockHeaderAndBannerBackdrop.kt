@@ -14,12 +14,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -356,16 +357,16 @@ fun DockAmbientHeader(
                                         shape = RoundedCornerShape(14.dp),
                                         color = colorScheme.primary,
                                         modifier = Modifier
-                                            .widthIn(min = 84.dp)
-                                            .heightIn(min = 48.dp)
+                                            .width(122.dp)
+                                            .height(48.dp)
                                             .testTag("dock_deck_edit_done_btn")
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                                             modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .padding(horizontal = 14.dp)
+                                                .fillMaxSize()
+                                                .padding(horizontal = 8.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Check,
@@ -391,16 +392,16 @@ fun DockAmbientHeader(
                                         color = colorScheme.surfaceContainer,
                                         border = BorderStroke(1.dp, colorScheme.outlineVariant),
                                         modifier = Modifier
-                                            .widthIn(min = 48.dp)
-                                            .heightIn(min = 48.dp)
+                                            .width(122.dp)
+                                            .height(48.dp)
                                             .testTag("open_settings_button")
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                                             modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .padding(horizontal = 12.dp)
+                                                .fillMaxSize()
+                                                .padding(horizontal = 8.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Settings,

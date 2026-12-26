@@ -36,7 +36,7 @@ class DeviceLinkController(
         if (bridge != null && bridge.refreshStatus().isReady) {
             return bridge.runShell(cmd)
         }
-        return Result.failure(IllegalStateException("No device connected (connect Peer/ADB or activate Shizuku / Embedded Local ADB)"))
+        return Result.failure(IllegalStateException("No device connected (connect Peer/ADB or activate Local ADB)"))
     }
 
     private suspend fun sendRpcOk(op: String, args: JSONObject = JSONObject()): Result<String> {
@@ -160,7 +160,7 @@ class DeviceLinkController(
             }
         }
         if (!hasShellBackend()) {
-            return Result.failure(IllegalStateException("Per-app audio control requires Shizuku or Wireless ADB"))
+            return Result.failure(IllegalStateException("Per-app audio control requires Local ADB or Wireless ADB"))
         }
         if (!muted && safeVol in 1..99) {
             val fineRes = runShell("cmd audio set-app-volume $packageName $safeVol 2>&1", 3_500L)
@@ -562,6 +562,7 @@ class DeviceLinkController(
         if (!hasShellBackend()) return Result.failure(IllegalStateException("No device connected"))
 
         val script = buildString {
+            append("echo '===TV==='; getprop ro.build.characteristics 2>/dev/null; pm list features 2>/dev/null | grep -E 'leanback|television|type\\.watch' | tr '\\n' ' '; echo; getprop ro.product.model 2>/dev/null; ")
             append("echo '===BATT==='; dumpsys battery 2>/dev/null; ")
             append("echo '===SAVER==='; settings get global low_power 2>/dev/null; ")
             append("echo '===EST==='; dumpsys batterystats 2>/dev/null | grep -m3 -E 'Estimated battery|Charge time remaining|Battery time remaining'; ")
@@ -575,16 +576,31 @@ class DeviceLinkController(
         val raw = runShell(script, timeoutMs = 8_000L).getOrElse { return Result.failure(it) }
         val s = splitSections(raw)
 
+        val tvProbe = s["TV"].orEmpty().lowercase()
+        val isWatchTarget = tvProbe.contains("android.hardware.type.watch") || tvProbe.contains("watch")
+        val isTvTarget = !isWatchTarget && (
+            tvProbe.contains("android.software.leanback") ||
+                tvProbe.contains("android.hardware.type.television") ||
+                Regex("\\btv\\b").containsMatchIn(tvProbe) ||
+                tvProbe.contains("mibox") || tvProbe.contains("mi box") ||
+                tvProbe.contains("bravia") || tvProbe.contains("shield") ||
+                tvProbe.contains("chromecast") || tvProbe.contains("android tv") ||
+                tvProbe.contains("google tv") || tvProbe.contains("fire tv") ||
+                Regex("\\baft[a-z0-9]{2,4}\\b").containsMatchIn(tvProbe)
+            )
+
         val batt = s["BATT"].orEmpty()
+        val batteryAbsent = isTvTarget || batt.contains("present: false", ignoreCase = true)
         val level = Regex("level:\\s*(\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: previous.batteryPercent
         val scale = Regex("scale:\\s*(\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 100
-        val pct = if (level >= 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else previous.batteryPercent
+        val pct = if (batteryAbsent) -1 else if (level >= 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else previous.batteryPercent
         val statusNum = Regex("status:\\s*(\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
         val ac = batt.contains("AC powered: true", ignoreCase = true)
         val usb = batt.contains("USB powered: true", ignoreCase = true)
         val wireless = batt.contains("Wireless powered: true", ignoreCase = true)
-        val isCharging = ac || usb || wireless || statusNum == 2
+        val isCharging = !batteryAbsent && (ac || usb || wireless || statusNum == 2)
         val chargingSource = when {
+            batteryAbsent -> "AC Power"
             statusNum == 5 -> "Full"
             ac -> "AC Charging"
             wireless -> "Wireless Charging"
@@ -592,13 +608,13 @@ class DeviceLinkController(
             statusNum == 2 -> "Charging"
             else -> "Discharging"
         }
-        val tempRaw = Regex("temperature:\\s*(-?\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val tempRaw = if (batteryAbsent) null else Regex("temperature:\\s*(-?\\d+)").find(batt)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val battTempC = tempRaw?.let { it / 10f }
 
         val estRaw = s["EST"].orEmpty().trim()
-        val estDuration = parseBatteryDuration(estRaw, pct, isCharging)
+        val estDuration = if (batteryAbsent) "AC Power" else parseBatteryDuration(estRaw, pct, isCharging)
 
-        val saver = s["SAVER"]?.trim()?.toIntOrNull() == 1
+        val saver = if (batteryAbsent) false else s["SAVER"]?.trim()?.toIntOrNull() == 1
 
         // Storage (`df -k /data`: Filesystem 1K-blocks Used Available Use% Mounted)
         val dfParts = s["DF"].orEmpty().trim().split(Regex("\\s+"))

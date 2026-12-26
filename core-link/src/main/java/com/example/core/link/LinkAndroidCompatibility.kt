@@ -6,7 +6,7 @@ enum class LinkSupportTier(val badgeLabel: String) {
     DIRECT_API("Direct API"),
     PERMISSION_API("App Access"),
     SYSTEM_PANEL("System Panel"),
-    PRIVILEGED_BRIDGE("Shizuku / ADB"),
+    PRIVILEGED_BRIDGE("Local ADB"),
     LIMITED("Limited")
 }
 
@@ -55,11 +55,11 @@ object LinkAndroidCompatibilityResolver {
                     else -> LinkSupportTier.SYSTEM_PANEL
                 },
                 currentBehavior = when {
-                    privilegedShellActive -> "Toggles silently via Shizuku/ADB (`svc wifi`)"
+                    privilegedShellActive -> "Toggles silently via Local ADB (`svc wifi`)"
                     sdkInt < Build.VERSION_CODES.Q -> "Toggles directly via WifiManager (Android < 10)"
                     else -> "Opens Android Wi-Fi quick panel automatically (Android 10+)"
                 },
-                versionMatrix = "Android 7–9: Direct toggle · Android 10+: Quick Panel or Shizuku/ADB"
+                versionMatrix = "Android 7–9: Direct toggle · Android 10+: Quick Panel or Local ADB"
             ),
             LinkFeatureCompatibility(
                 id = "bt",
@@ -73,13 +73,13 @@ object LinkAndroidCompatibilityResolver {
                     else -> LinkSupportTier.SYSTEM_PANEL
                 },
                 currentBehavior = when {
-                    privilegedShellActive -> "Toggles silently via Shizuku/ADB (`svc bluetooth`)"
+                    privilegedShellActive -> "Toggles silently via Local ADB (`svc bluetooth`)"
                     sdkInt < Build.VERSION_CODES.S -> "Toggles directly via BluetoothAdapter (Android 7–11)"
                     sdkInt < Build.VERSION_CODES.TIRAMISU && hasBluetoothConnect -> "Toggles directly with Nearby Devices permission (Android 12)"
                     sdkInt < Build.VERSION_CODES.TIRAMISU -> "Needs Nearby Devices permission, else opens Bluetooth Settings"
-                    else -> "Opens Bluetooth Settings on Android 13+ (or Shizuku/ADB)"
+                    else -> "Opens Bluetooth Settings on Android 13+ (or Local ADB)"
                 },
-                versionMatrix = "7–11: Direct · 12: Direct (with Nearby perm) · 13+: Settings or Shizuku/ADB"
+                versionMatrix = "7–11: Direct · 12: Direct (with Nearby perm) · 13+: Settings or Local ADB"
             ),
             LinkFeatureCompatibility(
                 id = "mobile_data",
@@ -91,11 +91,11 @@ object LinkAndroidCompatibilityResolver {
                     else -> LinkSupportTier.SYSTEM_PANEL
                 },
                 currentBehavior = when {
-                    privilegedShellActive -> "Toggles silently via Shizuku/ADB (`svc data`)"
+                    privilegedShellActive -> "Toggles silently via Local ADB (`svc data`)"
                     sdkInt >= Build.VERSION_CODES.Q -> "Opens Internet Connectivity quick panel (Android 10+)"
                     else -> "Opens Mobile Network Settings (Android 7–9)"
                 },
-                versionMatrix = "7–9: Network Settings · 10+: Connectivity Panel · All: Shizuku/ADB"
+                versionMatrix = "7–9: Network Settings · 10+: Connectivity Panel · All: Local ADB"
             ),
             LinkFeatureCompatibility(
                 id = "flashlight",
@@ -115,10 +115,10 @@ object LinkAndroidCompatibilityResolver {
                 },
                 currentBehavior = when {
                     privilegedShellActive && sdkInt >= Build.VERSION_CODES.R ->
-                        "Starts SoftAP via Shizuku/ADB on Android 11+ (falls back to Tether Settings if OEM blocks)"
+                        "Starts SoftAP via Local ADB on Android 11+ (falls back to Tether Settings if OEM blocks)"
                     else -> "Opens Hotspot / Tethering Settings automatically"
                 },
-                versionMatrix = "7–10: Tether Settings · 11+: Shizuku/ADB `start-softap` or Settings"
+                versionMatrix = "7–10: Tether Settings · 11+: Local ADB `start-softap` or Settings"
             ),
             LinkFeatureCompatibility(
                 id = "volume_media",
@@ -155,10 +155,10 @@ object LinkAndroidCompatibilityResolver {
                 },
                 currentBehavior = when {
                     hasDndPolicyAccess -> "Normal/Vibrate/Silent & DND Filter active via Notification Policy access"
-                    privilegedShellActive -> "Normal/Vibrate direct; Silent & DND active via Shizuku/ADB"
+                    privilegedShellActive -> "Normal/Vibrate direct; Silent & DND active via Local ADB"
                     else -> "Normal & Vibrate direct; grant DND Access for Silent & DND modes"
                 },
-                versionMatrix = "Android 7–16+ (API 24+): Grant DND Policy Access or Shizuku/ADB"
+                versionMatrix = "Android 7–16+ (API 24+): Grant DND Policy Access or Local ADB"
             ),
             LinkFeatureCompatibility(
                 id = "brightness_display",
@@ -171,10 +171,10 @@ object LinkAndroidCompatibilityResolver {
                 },
                 currentBehavior = when {
                     canWriteSettings -> "Writes brightness, auto-brightness, timeout & rotation directly"
-                    privilegedShellActive -> "Writes display settings via Shizuku/ADB (`settings put system`)"
-                    else -> "Needs 'Modify system settings' permission or Shizuku/ADB"
+                    privilegedShellActive -> "Writes display settings via Local ADB (`settings put system`)"
+                    else -> "Needs 'Modify system settings' permission or Local ADB"
                 },
-                versionMatrix = "Android 7–16+ (API 24+): Direct with Write Settings access or Shizuku/ADB"
+                versionMatrix = "Android 7–16+ (API 24+): Direct with Write Settings access or Local ADB"
             ),
             LinkFeatureCompatibility(
                 id = "dark_extra_dim",
@@ -187,14 +187,14 @@ object LinkAndroidCompatibilityResolver {
                 },
                 currentBehavior = when {
                     privilegedShellActive && sdkInt >= Build.VERSION_CODES.S ->
-                        "Dark Mode, Night Light & Extra Dim active via Shizuku/ADB"
+                        "Dark Mode, Night Light & Extra Dim active via Local ADB"
                     privilegedShellActive ->
-                        "Dark Mode & Night Light active via Shizuku/ADB (Extra Dim needs Android 12+)"
+                        "Dark Mode & Night Light active via Local ADB (Extra Dim needs Android 12+)"
                     sdkInt >= Build.VERSION_CODES.Q ->
-                        "Reads Dark Mode natively; toggling requires Shizuku or Wireless ADB"
+                        "Reads Dark Mode natively; toggling requires Local ADB or Wireless ADB"
                     else -> "Dark Mode scheduling & Extra Dim require Android 10+ / 12+"
                 },
-                versionMatrix = "10+: Dark Mode (Shizuku/ADB) · 12+: Extra Dim (Shizuku/ADB)"
+                versionMatrix = "10+: Dark Mode (Local ADB) · 12+: Extra Dim (Local ADB)"
             ),
             LinkFeatureCompatibility(
                 id = "display_overrides",
@@ -202,11 +202,11 @@ object LinkAndroidCompatibilityResolver {
                 category = "Display",
                 tier = if (privilegedShellActive) LinkSupportTier.PRIVILEGED_BRIDGE else LinkSupportTier.PRIVILEGED_BRIDGE,
                 currentBehavior = if (privilegedShellActive) {
-                    "Applies `wm size` / `wm density` & peak refresh rate via Shizuku/ADB"
+                    "Applies `wm size` / `wm density` & peak refresh rate via Local ADB"
                 } else {
-                    "Reads active display metrics locally; overrides require Shizuku/ADB"
+                    "Reads active display metrics locally; overrides require Local ADB"
                 },
-                versionMatrix = "Android 7–16+ (API 24+): Read metrics direct · Override via Shizuku/ADB"
+                versionMatrix = "Android 7–16+ (API 24+): Read metrics direct · Override via Local ADB"
             ),
             LinkFeatureCompatibility(
                 id = "clipboard",
@@ -218,10 +218,10 @@ object LinkAndroidCompatibilityResolver {
                 },
                 currentBehavior = when {
                     sdkInt < Build.VERSION_CODES.Q -> "Full foreground & background clipboard read/write (Android < 10)"
-                    privilegedShellActive -> "Full sync active while open + Shizuku/ADB `cmd clipboard` support"
-                    else -> "Android 10+ syncs clipboard while DockLink is open (background needs Shizuku)"
+                    privilegedShellActive -> "Full sync active while open + Local ADB `cmd clipboard` support"
+                    else -> "Android 10+ syncs clipboard while DockLink is open (background needs Local ADB)"
                 },
-                versionMatrix = "7–9: Always allowed · 10+: Foreground or Shizuku/ADB"
+                versionMatrix = "7–9: Always allowed · 10+: Foreground or Local ADB"
             ),
             LinkFeatureCompatibility(
                 id = "screen_tools",
@@ -229,11 +229,11 @@ object LinkAndroidCompatibilityResolver {
                 category = "Power & System",
                 tier = LinkSupportTier.PRIVILEGED_BRIDGE,
                 currentBehavior = if (privilegedShellActive) {
-                    "Screenshot, Screen Lock, Force-Stop & Battery Saver active via Shizuku/ADB"
+                    "Screenshot, Screen Lock, Force-Stop & Battery Saver active via Local ADB"
                 } else {
-                    "Connect Shizuku or Wireless ADB to enable Screenshot, Lock & App Control"
+                    "Connect Local ADB or Wireless ADB to enable Screenshot, Lock & App Control"
                 },
-                versionMatrix = "Android 7–16+ (API 24+): Requires Shizuku or Wireless ADB"
+                versionMatrix = "Android 7–16+ (API 24+): Requires Local ADB or Wireless ADB"
             )
         )
 

@@ -1,5 +1,6 @@
 package com.example.core.scrcpy
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -7,6 +8,7 @@ import android.os.Build
 import android.view.MotionEvent
 import android.view.Surface
 import com.example.core.adb.AdbTcpClient
+import com.example.core.model.AudioSourceType
 import com.example.core.model.CursorMode
 import com.example.core.model.InputSubset
 import com.example.core.model.RemoteMode
@@ -53,7 +55,10 @@ import kotlin.math.sqrt
  *   to zero-install ADB H.264 `screenrecord`.
  * - Safe socket, AudioTrack, MediaCodec, and coroutine resource cleanup via [stopSession] & [close].
  */
-class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
+class ScrcpySessionClient(
+    private val adbClient: AdbTcpClient,
+    private val appContext: Context? = null
+) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val decoder = LowLatencyVideoDecoder()
@@ -76,6 +81,9 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     @Volatile private var audioTrack: AudioTrack? = null
     @Volatile private var managedRemoteServerPid: String? = null
     @Volatile private var managedRemoteServerStarted: Boolean = false
+    @Volatile private var pushedTempScrcpyServerPath: String? = null
+    @Volatile private var sndcpyStarted: Boolean = false
+    @Volatile private var activeEmbeddedSndcpyPackage: String? = null
     @Volatile private var lastManagedServerError: String? = null
 
     @Volatile private var attachedSurface: Surface? = null
@@ -89,6 +97,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     @Volatile private var virtualCursorX: Float = 0.5f
     @Volatile private var virtualCursorY: Float = 0.5f
     @Volatile private var virtualLeftDown: Boolean = false
+    @Volatile private var virtualMouseButtonsMask: Int = 0
     @Volatile private var activeUhidSubset: InputSubset? = null
     @Volatile private var activeUhidCursorMode: CursorMode = CursorMode.ANDROID_UHID
     @Volatile private var createdUhidIds: Set<Int> = emptySet()
@@ -436,16 +445,11 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         scope.launch {
             val cleanHost = host.trim()
             if (cleanHost.isNotBlank()) {
-                val connected = runCatching {
-                    val ctrl = Socket()
-                    ctrl.tcpNoDelay = true
-                    ctrl.connect(InetSocketAddress(cleanHost, port), 1_600)
-                    controlSocket = ctrl
-                    controlOut = BufferedOutputStream(ctrl.getOutputStream(), 4096)
-                    startControlSocketReader(ctrl)
-                    true
-                }.getOrDefault(false)
+                val connected = tryConnectControlOnlySocket(cleanHost, port)
                 if (connected) {
+                    if (activeConfig.cursorMode == CursorMode.ANDROID_UHID) {
+                        registerUhidDevicesForSubset(InputSubset.MOUSE)
+                    }
                     _telemetry.update {
                         it.copy(
                             transportLabel = "scrcpy Control TCP",
@@ -457,6 +461,35 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 }
             }
             if (adbClient.isConnected()) {
+                val launched = tryStartManagedRemoteScrcpyServer(
+                    config = activeConfig.copy(mode = RemoteMode.MIRROR),
+                    controlOnly = true,
+                    onLog = onLog
+                )
+                if (launched) {
+                    var ctrlStream: AdbTcpClient.AdbBidirectionalStream? = null
+                    repeat(6) { attempt ->
+                        if (!isActive || ctrlStream != null) return@repeat
+                        delay(if (attempt == 0) 300L else 250L)
+                        ctrlStream = adbClient.openBidirectionalStream("localabstract:scrcpy", timeoutMs = 1_500L).getOrNull()
+                    }
+                    if (ctrlStream != null) {
+                        adbControlStream = ctrlStream
+                        controlOut = BufferedOutputStream(ctrlStream.outputStream, 4096)
+                        startControlStreamReader(ctrlStream.inputStream) { !ctrlStream.isClosed }
+                        if (activeConfig.cursorMode == CursorMode.ANDROID_UHID) {
+                            registerUhidDevicesForSubset(InputSubset.MOUSE)
+                        }
+                        _telemetry.update {
+                            it.copy(
+                                transportLabel = "scrcpy Control (ADB)",
+                                statusDetail = "scrcpy control socket active over ADB"
+                            )
+                        }
+                        onLog("scrcpy control socket active over ADB (localabstract:scrcpy)")
+                        return@launch
+                    }
+                }
                 _telemetry.update {
                     it.copy(
                         transportLabel = "scrcpy / ADB Input",
@@ -471,52 +504,167 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     }
 
     /**
-     * Translates relative trackpad/air-mouse deltas into normalized touch/drag/scroll events
-     * on the active scrcpy control socket (or ADB tap/swipe fallback).
+     * Translates relative trackpad/air-mouse deltas into real scrcpy mouse events:
+     * 1) Kernel UHID relative mouse reports when UHID mouse is registered (true OS cursor),
+     * 2) scrcpy INJECT_TOUCH_EVENT with POINTER_ID_MOUSE (-1L), ACTION_HOVER_MOVE (7) / ACTION_MOVE (2),
+     *    and proper button masks when a control socket is open,
+     * 3) Tracked normalized cursor coordinates for ADB fallback taps.
      */
     fun sendRelativeMouseDelta(dx: Int, dy: Int, wheel: Int = 0) {
         if (closed) return
-        val nx = (virtualCursorX + dx * 0.0022f).coerceIn(0.02f, 0.98f)
-        val ny = (virtualCursorY + dy * 0.0022f).coerceIn(0.02f, 0.98f)
+        val nx = (virtualCursorX + dx * 0.0022f).coerceIn(0.01f, 0.99f)
+        val ny = (virtualCursorY + dy * 0.0022f).coerceIn(0.01f, 0.99f)
         virtualCursorX = nx
         virtualCursorY = ny
+        val out = controlOut
+        val socketOpen = out != null && (controlSocket?.isClosed == false || adbControlStream?.isClosed == false)
+        if (socketOpen && out != null && ScrcpyUhidCodec.UHID_ID_MOUSE in createdUhidIds) {
+            var rx = dx
+            var ry = dy
+            var rw = wheel
+            scope.launch {
+                do {
+                    val stepX = rx.coerceIn(-127, 127)
+                    val stepY = ry.coerceIn(-127, 127)
+                    val stepW = rw.coerceIn(-127, 127)
+                    val report = ScrcpyUhidCodec.buildMouseReport(virtualMouseButtonsMask, stepX, stepY, stepW)
+                    sendRawControlPacket(out, ScrcpyUhidCodec.buildUhidInputPacket(ScrcpyUhidCodec.UHID_ID_MOUSE, report))
+                    rx -= stepX
+                    ry -= stepY
+                    rw -= stepW
+                } while (rx != 0 || ry != 0 || rw != 0)
+            }
+            return
+        }
         if (wheel != 0) {
             sendScrollNormalized(nx, ny, 0f, (wheel * 0.16f).coerceIn(-1f, 1f))
         }
-        if (virtualLeftDown && (dx != 0 || dy != 0)) {
-            sendTouchNormalized(MotionEvent.ACTION_MOVE, nx, ny)
+        if (socketOpen && out != null && (dx != 0 || dy != 0)) {
+            val px = (nx * videoWidth).toInt()
+            val py = (ny * videoHeight).toInt()
+            val isDragging = virtualLeftDown || (virtualMouseButtonsMask and 0x01) != 0
+            val action = if (isDragging) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_HOVER_MOVE
+            val buttons = androidButtonsFromMask(virtualMouseButtonsMask)
+            scope.launch {
+                sendScrcpyTouchPacket(
+                    out = out,
+                    action = action,
+                    x = px,
+                    y = py,
+                    w = videoWidth,
+                    h = videoHeight,
+                    pointerId = POINTER_ID_MOUSE,
+                    actionButton = 0,
+                    buttons = buttons
+                )
+            }
         }
     }
 
     fun setVirtualMouseButton(buttonBit: Int, pressed: Boolean) {
         if (closed) return
-        when (buttonBit) {
-            0x01 -> {
-                virtualLeftDown = pressed
-                sendTouchNormalized(
-                    if (pressed) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP,
-                    virtualCursorX,
-                    virtualCursorY
+        val newMask = if (pressed) {
+            virtualMouseButtonsMask or buttonBit
+        } else {
+            virtualMouseButtonsMask and buttonBit.inv()
+        }
+        virtualMouseButtonsMask = newMask
+        if (buttonBit == 0x01) {
+            virtualLeftDown = pressed
+        }
+        val out = controlOut
+        val socketOpen = out != null && (controlSocket?.isClosed == false || adbControlStream?.isClosed == false)
+        if (socketOpen && out != null && ScrcpyUhidCodec.UHID_ID_MOUSE in createdUhidIds) {
+            val report = ScrcpyUhidCodec.buildMouseReport(newMask, 0, 0, 0)
+            scope.launch {
+                sendRawControlPacket(out, ScrcpyUhidCodec.buildUhidInputPacket(ScrcpyUhidCodec.UHID_ID_MOUSE, report))
+            }
+            return
+        }
+        if (socketOpen && out != null) {
+            val px = (virtualCursorX * videoWidth).toInt()
+            val py = (virtualCursorY * videoHeight).toInt()
+            val action = if (pressed) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP
+            val actionButton = androidButtonsFromMask(buttonBit)
+            val buttons = androidButtonsFromMask(newMask)
+            scope.launch {
+                sendScrcpyTouchPacket(
+                    out = out,
+                    action = action,
+                    x = px,
+                    y = py,
+                    w = videoWidth,
+                    h = videoHeight,
+                    pointerId = POINTER_ID_MOUSE,
+                    actionButton = actionButton,
+                    buttons = buttons
                 )
             }
-            0x02 -> if (pressed) sendKeyEvent(4) // Android KEYCODE_BACK for right-click
-            0x04 -> if (pressed) sendKeyEvent(3) // Android KEYCODE_HOME for middle-click
+            return
+        }
+        when (buttonBit) {
+            0x01 -> sendTouchNormalized(
+                if (pressed) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP,
+                virtualCursorX,
+                virtualCursorY
+            )
+            0x02 -> if (pressed) sendKeyEvent(4) // Android KEYCODE_BACK fallback over raw ADB
+            0x04 -> if (pressed) sendKeyEvent(3) // Android KEYCODE_HOME fallback over raw ADB
         }
     }
 
     fun sendVirtualMouseClick(buttonBit: Int) {
         if (closed) return
         scope.launch {
+            val out = controlOut
+            val socketOpen = out != null && (controlSocket?.isClosed == false || adbControlStream?.isClosed == false)
+            if (socketOpen && out != null && ScrcpyUhidCodec.UHID_ID_MOUSE in createdUhidIds) {
+                val downMask = virtualMouseButtonsMask or buttonBit
+                val upMask = virtualMouseButtonsMask and buttonBit.inv()
+                sendRawControlPacket(
+                    out,
+                    ScrcpyUhidCodec.buildUhidInputPacket(
+                        ScrcpyUhidCodec.UHID_ID_MOUSE,
+                        ScrcpyUhidCodec.buildMouseReport(downMask, 0, 0, 0)
+                    )
+                )
+                delay(28L)
+                sendRawControlPacket(
+                    out,
+                    ScrcpyUhidCodec.buildUhidInputPacket(
+                        ScrcpyUhidCodec.UHID_ID_MOUSE,
+                        ScrcpyUhidCodec.buildMouseReport(upMask, 0, 0, 0)
+                    )
+                )
+                return@launch
+            }
+            if (socketOpen && out != null) {
+                val px = (virtualCursorX * videoWidth).toInt()
+                val py = (virtualCursorY * videoHeight).toInt()
+                val btn = androidButtonsFromMask(buttonBit)
+                sendScrcpyTouchPacket(out, MotionEvent.ACTION_DOWN, px, py, videoWidth, videoHeight, POINTER_ID_MOUSE, btn, btn)
+                delay(32L)
+                sendScrcpyTouchPacket(out, MotionEvent.ACTION_UP, px, py, videoWidth, videoHeight, POINTER_ID_MOUSE, btn, 0)
+                return@launch
+            }
             when (buttonBit) {
                 0x01 -> {
                     sendTouchNormalized(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
                     delay(40L)
                     sendTouchNormalized(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
                 }
-                0x02 -> sendKeyEvent(4) // BACK
-                0x04 -> sendKeyEvent(3) // HOME
+                0x02 -> sendKeyEvent(4) // BACK fallback over raw ADB
+                0x04 -> sendKeyEvent(3) // HOME fallback over raw ADB
             }
         }
+    }
+
+    private fun androidButtonsFromMask(buttonMask: Int): Int {
+        var buttons = 0
+        if ((buttonMask and 0x01) != 0) buttons = buttons or MotionEvent.BUTTON_PRIMARY
+        if ((buttonMask and 0x02) != 0) buttons = buttons or MotionEvent.BUTTON_SECONDARY
+        if ((buttonMask and 0x04) != 0) buttons = buttons or MotionEvent.BUTTON_TERTIARY
+        return buttons
     }
 
     fun startSession(
@@ -563,9 +711,20 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     return@launch
                 }
 
-                // Step 2: If Wireless ADB is connected and a scrcpy-server binary exists on the target,
-                // launch it and connect directly over ADB `localabstract:scrcpy` (zero extra TCP ports needed!).
+                // Step 2: If Wireless ADB is connected, run bundled scrcpy-server 3.3.4 (or sndcpy on
+                // Android 10 for internal output audio) directly over ADB `localabstract:*` tunnels.
                 if (adbClient.isConnected()) {
+                    if (config.mode == RemoteMode.MIC_AUDIO && config.audioSource == AudioSourceType.OUTPUT) {
+                        val remoteSdk = probeRemoteSdkInt()
+                        if (remoteSdk == 29) {
+                            onLog("Detected Android 10 (API 29) target — using bundled sndcpy for internal audio...")
+                            if (tryStartAndStreamSndcpy(config, onLog)) {
+                                endedNaturally = true
+                                return@launch
+                            }
+                        }
+                    }
+
                     val launchedManaged = tryStartManagedRemoteScrcpyServer(config = config, onLog = onLog)
                     if (launchedManaged) {
                         var connected = false
@@ -590,6 +749,18 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                             stopManagedRemoteScrcpyServer()
                         }
                     }
+
+                    // If scrcpy audio failed on Android 10+ (e.g. older TV firmware), try bundled sndcpy
+                    if (config.mode == RemoteMode.MIC_AUDIO && config.audioSource == AudioSourceType.OUTPUT) {
+                        val remoteSdk = probeRemoteSdkInt()
+                        if (remoteSdk >= 29) {
+                            onLog("Trying bundled sndcpy fallback for internal audio (API $remoteSdk)...")
+                            if (tryStartAndStreamSndcpy(config, onLog)) {
+                                endedNaturally = true
+                                return@launch
+                            }
+                        }
+                    }
                 }
 
                 // Step 3: Zero-install fallback to ADB-tunneled raw H.264 stream (for Dock / Mirror / Game / Camera)
@@ -603,7 +774,7 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     } else if (lastManagedServerError != null) {
                         "scrcpy audio error: ${lastManagedServerError}"
                     } else {
-                        "scrcpy-server not found on target — push scrcpy-server or use Link → Wi-Fi Audio Mode"
+                        "Remote audio unavailable — ensure target is Android 10+ or use Link → Wi-Fi Audio Mode"
                     }
                     onLog("Audio Mode (${config.audioSource.label}): $msg")
                     _telemetry.update {
@@ -722,32 +893,212 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     // ADB-MANAGED SCRCPY-SERVER LIFECYCLE
     // ─────────────────────────────────────────────────────────────────────────
 
+    private suspend fun probeRemoteSdkInt(): Int {
+        return adbClient.shell("getprop ro.build.version.sdk", timeoutMs = 2_000L)
+            .getOrNull()?.trim()?.toIntOrNull() ?: 0
+    }
+
+    private fun readBundledAssetBytes(assetName: String): ByteArray? {
+        val ctx = appContext ?: return null
+        return runCatching {
+            ctx.assets.open(assetName).use { it.readBytes() }
+        }.getOrNull()
+    }
+
+    private suspend fun findEmbeddedSndcpyPackageOnTarget(): String? {
+        for (pkg in EMBEDDED_SNDCPY_PACKAGES) {
+            val out = adbClient.shell("pm path $pkg 2>/dev/null || true", timeoutMs = 2_000L)
+                .getOrNull().orEmpty()
+            if (out.contains("package:")) return pkg
+        }
+        return null
+    }
+
+    private suspend fun tryStartAndStreamSndcpy(
+        config: StreamConfig,
+        onLog: (String) -> Unit
+    ): Boolean {
+        val embeddedPkg = findEmbeddedSndcpyPackageOnTarget()
+        val targetPkg: String
+        val launchComponent: String
+        if (embeddedPkg != null) {
+            targetPkg = embeddedPkg
+            launchComponent = "$embeddedPkg/com.example.core.scrcpy.SndcpyCaptureActivity"
+            activeEmbeddedSndcpyPackage = embeddedPkg
+            onLog("Using embedded sndcpy host inside $embeddedPkg on target (no external APK needed)...")
+        } else {
+            activeEmbeddedSndcpyPackage = null
+            targetPkg = SNDCPY_PACKAGE
+            launchComponent = "$SNDCPY_PACKAGE/.MainActivity"
+            val pkgCheck = adbClient.shell("pm path $SNDCPY_PACKAGE 2>/dev/null || true", timeoutMs = 2_500L)
+                .getOrNull().orEmpty()
+            if (!pkgCheck.contains("package:")) {
+                val apkBytes = readBundledAssetBytes(BUNDLED_SNDCPY_ASSET)
+                if (apkBytes == null || apkBytes.isEmpty()) {
+                    onLog("DockLink not found on target and legacy sndcpy.apk asset unavailable.")
+                    return false
+                }
+                onLog("Transferring bundled sndcpy.apk (${apkBytes.size / 1024} KB) to $TEMP_REMOTE_SNDCPY_PATH...")
+                val pushRes = adbClient.pushFileBytes(TEMP_REMOTE_SNDCPY_PATH, apkBytes)
+                if (pushRes.isFailure) {
+                    lastManagedServerError = "sndcpy push failed: ${pushRes.exceptionOrNull()?.message}"
+                    onLog(lastManagedServerError.orEmpty())
+                    return false
+                }
+                onLog("Installing sndcpy helper on Android 10+ target...")
+                val installOut = adbClient.shell(
+                    "pm install -t -r -g $TEMP_REMOTE_SNDCPY_PATH 2>&1; rm -f $TEMP_REMOTE_SNDCPY_PATH",
+                    timeoutMs = 15_000L
+                ).getOrNull().orEmpty()
+                if (!installOut.contains("Success", ignoreCase = true)) {
+                    lastManagedServerError = "sndcpy install failed: ${installOut.lineSequence().firstOrNull()?.take(120).orEmpty()}"
+                    onLog(lastManagedServerError.orEmpty())
+                    return false
+                }
+            }
+        }
+
+        // Pre-grant PROJECT_MEDIA + RECORD_AUDIO so Android 10 can capture immediately where allowed
+        adbClient.shell(
+            "pm grant $targetPkg android.permission.RECORD_AUDIO 2>/dev/null || true; " +
+                "appops set $targetPkg PROJECT_MEDIA allow 2>/dev/null || true; " +
+                "am start -n $launchComponent >/dev/null 2>&1 || true",
+            timeoutMs = 5_000L
+        )
+        sndcpyStarted = true
+        onLog("Waiting for sndcpy audio socket (approve capture prompt on target if shown)...")
+
+        var stream: AdbTcpClient.AdbBidirectionalStream? = null
+        for (attempt in 0 until 15) {
+            if (streamJob?.isActive != true) break
+            delay(if (attempt == 0) 450L else 400L)
+            stream = adbClient.openBidirectionalStream("localabstract:sndcpy", timeoutMs = 1_500L).getOrNull()
+            if (stream != null) break
+        }
+        if (stream == null) {
+            lastManagedServerError = "sndcpy did not open localabstract:sndcpy (approve prompt on target)"
+            onLog(lastManagedServerError.orEmpty())
+            stopManagedRemoteScrcpyServer()
+            return false
+        }
+
+        adbAudioStream = stream
+        return try {
+            val delayMs = config.audioBufferMs.coerceIn(
+                StreamConfig.MIN_AUDIO_BUFFER_MS,
+                StreamConfig.MAX_AUDIO_BUFFER_MS
+            )
+            onLog("Connected to sndcpy audio stream (48 kHz stereo PCM, ${delayMs}ms buffer)")
+            _telemetry.update {
+                it.copy(
+                    isStreaming = true,
+                    transportLabel = "sndcpy (Android 10+)",
+                    codecName = "AudioTrack 48kHz (${delayMs}ms buf)",
+                    statusDetail = "Receiving Android 10 system audio via sndcpy (${delayMs}ms)"
+                )
+            }
+            runRawPcmAudioLoop(BufferedInputStream(stream.inputStream, 32768), delayMs)
+            true
+        } catch (e: Exception) {
+            onLog("sndcpy stream ended: ${e.message ?: e::class.simpleName}")
+            false
+        } finally {
+            runCatching { stream.close() }
+            if (adbAudioStream === stream) adbAudioStream = null
+            stopManagedRemoteScrcpyServer()
+        }
+    }
+
+    private fun runRawPcmAudioLoop(input: BufferedInputStream, delayMs: Int) {
+        val sampleRate = 48_000
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(3840)
+        val targetBuf = (sampleRate.toLong() * 4L * delayMs / 1000L).toInt().coerceAtLeast(minBuf)
+        val builder = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                    .build()
+            )
+            .setBufferSizeInBytes(targetBuf)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && delayMs <= 60) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        val track = builder.build()
+        synchronized(audioLock) { audioTrack = track }
+        try {
+            track.play()
+            val pcmBuf = ByteArray(1920)
+            while (streamJob?.isActive == true) {
+                val read = input.read(pcmBuf)
+                if (read <= 0) break
+                val aligned = read - (read % 2)
+                if (aligned <= 0) continue
+                track.write(pcmBuf, 0, aligned)
+                val db = computePcmDb(pcmBuf, aligned)
+                _telemetry.update { it.copy(audioLevelDb = db) }
+            }
+        } finally {
+            releaseAudioTrack()
+        }
+    }
+
     private suspend fun tryStartManagedRemoteScrcpyServer(
         config: StreamConfig,
         controlOnly: Boolean = false,
         onLog: (String) -> Unit
     ): Boolean {
-        val probe = adbClient.shell(
-            "for p in /data/local/tmp/scrcpy-server.jar /data/local/tmp/scrcpy-server; do [ -f \"\$p\" ] && echo \"\$p\" && break; done",
-            timeoutMs = 2_500L
-        ).getOrNull()?.trim().orEmpty()
-        if (probe.isBlank() || !probe.startsWith("/data/local/tmp/scrcpy-server")) {
-            return false
-        }
-
-        // Clean any stale scrcpy-server we previously spawned before launching a fresh instance
+        // Clean any stale scrcpy-server we previously spawned before probing/pushing
         stopManagedRemoteScrcpyServer()
         lastManagedServerError = null
 
-        val serverVersion = detectScrcpyServerVersion(probe)
+        var probe = adbClient.shell(
+            "for p in /data/local/tmp/scrcpy-server.jar /data/local/tmp/scrcpy-server; do [ -f \"\$p\" ] && echo \"\$p\" && break; done",
+            timeoutMs = 2_500L
+        ).getOrNull()?.trim().orEmpty()
+        var pushedTemporarily = false
+        if (probe.isBlank() || !probe.startsWith("/data/local/tmp/scrcpy-server")) {
+            val bundledBytes = readBundledAssetBytes(BUNDLED_SCRCPY_SERVER_ASSET)
+                ?: return false
+            onLog("Transferring bundled scrcpy-server $SCRCPY_SERVER_VERSION (${bundledBytes.size / 1024} KB) to $TEMP_REMOTE_SCRCPY_SERVER_PATH...")
+            val pushRes = adbClient.pushFileBytes(TEMP_REMOTE_SCRCPY_SERVER_PATH, bundledBytes)
+            if (pushRes.isFailure) {
+                onLog("scrcpy-server transfer failed: ${pushRes.exceptionOrNull()?.message ?: "sync error"}")
+                return false
+            }
+            probe = TEMP_REMOTE_SCRCPY_SERVER_PATH
+            pushedTemporarily = true
+            pushedTempScrcpyServerPath = TEMP_REMOTE_SCRCPY_SERVER_PATH
+        }
+
+        val serverVersion = if (pushedTemporarily) SCRCPY_SERVER_VERSION else detectScrcpyServerVersion(probe)
+        val enableAudio = !controlOnly && (config.mode == RemoteMode.MIC_AUDIO || config.enableAudioWithVideo)
         val args = buildManagedServerArgs(
             config = config,
             controlOnly = controlOnly,
             serverVersion = serverVersion,
-            enableAudio = !controlOnly && config.mode == RemoteMode.MIC_AUDIO
+            enableAudio = enableAudio
         ).joinToString(" ")
 
-        onLog("Found $probe (v$serverVersion) on target — launching managed scrcpy-server (${if (controlOnly) "UHID control-only" else config.mode.title})...")
+        onLog(
+            if (pushedTemporarily) {
+                "Launched bundled scrcpy-server v$serverVersion from temp storage (${if (controlOnly) "UHID control-only" else config.mode.title})..."
+            } else {
+                "Found $probe (v$serverVersion) on target — launching managed scrcpy-server (${if (controlOnly) "UHID control-only" else config.mode.title})..."
+            }
+        )
         managedRemoteServerStarted = true
         remoteServerJob?.cancel()
         remoteServerJob = scope.launch {
@@ -818,16 +1169,37 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
     private suspend fun stopManagedRemoteScrcpyServer() {
         val hadServer = managedRemoteServerStarted
+        val hadSndcpy = sndcpyStarted
+        val embeddedPkg = activeEmbeddedSndcpyPackage
+        val tempJarPath = pushedTempScrcpyServerPath
         val pid = managedRemoteServerPid
         managedRemoteServerStarted = false
+        sndcpyStarted = false
+        activeEmbeddedSndcpyPackage = null
+        pushedTempScrcpyServerPath = null
         managedRemoteServerPid = null
         remoteServerJob?.cancel()
         remoteServerJob = null
-        if (!hadServer || !adbClient.isConnected()) return
-        if (!pid.isNullOrBlank() && pid.all(Char::isDigit)) {
-            adbClient.shell("kill -TERM $pid 2>/dev/null || true", timeoutMs = 2_000L)
-        } else {
-            adbClient.shell("pkill -f com.genymobile.scrcpy.Server 2>/dev/null || true", timeoutMs = 2_000L)
+        if (!adbClient.isConnected()) return
+        if (hadServer) {
+            if (!pid.isNullOrBlank() && pid.all(Char::isDigit)) {
+                adbClient.shell("kill -TERM $pid 2>/dev/null || true", timeoutMs = 2_000L)
+            } else {
+                adbClient.shell("pkill -f com.genymobile.scrcpy.Server 2>/dev/null || true", timeoutMs = 2_000L)
+            }
+        }
+        if (!tempJarPath.isNullOrBlank()) {
+            adbClient.shell("rm -f $tempJarPath 2>/dev/null || true", timeoutMs = 2_000L)
+        }
+        if (hadSndcpy) {
+            if (!embeddedPkg.isNullOrBlank()) {
+                adbClient.shell(
+                    "am startservice -a ${SndcpyHostService.ACTION_STOP} -n $embeddedPkg/com.example.core.scrcpy.SndcpyHostService 2>/dev/null || true",
+                    timeoutMs = 2_000L
+                )
+            } else {
+                adbClient.shell("am force-stop $SNDCPY_PACKAGE 2>/dev/null || true", timeoutMs = 2_000L)
+            }
         }
     }
 
@@ -850,9 +1222,20 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     MotionEvent.ACTION_DOWN -> 0
                     MotionEvent.ACTION_UP -> 1
                     MotionEvent.ACTION_MOVE -> 2
+                    MotionEvent.ACTION_HOVER_MOVE -> 7
                     else -> return@launch
                 }
-                sendScrcpyTouchPacket(out, scrcpyAction, x, y, videoWidth, videoHeight)
+                sendScrcpyTouchPacket(
+                    out = out,
+                    action = scrcpyAction,
+                    x = x,
+                    y = y,
+                    w = videoWidth,
+                    h = videoHeight,
+                    pointerId = POINTER_ID_GENERIC_FINGER,
+                    actionButton = 0,
+                    buttons = 0
+                )
             } else if (adbClient.isConnected()) {
                 when (action) {
                     MotionEvent.ACTION_DOWN -> {
@@ -1155,7 +1538,27 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             val surface = waitForValidSurface()
                 ?: throw IllegalStateException("Video surface not ready yet. Stay on the Stream tab.")
 
-            // Open control socket in tunnel_forward order (after video socket is accepted)
+            // Open secondary sockets in strict scrcpy tunnel_forward order: video -> audio -> control
+            if (config.enableAudioWithVideo) {
+                runCatching {
+                    val audio = adbClient.openBidirectionalStream("localabstract:scrcpy", timeoutMs = 1_500L)
+                        .getOrNull()
+                    if (audio != null) {
+                        adbAudioStream = audio
+                        audioReadJob?.cancel()
+                        audioReadJob = scope.launch {
+                            runScrcpyAudioLoop(
+                                input = BufferedInputStream(audio.inputStream, 32768),
+                                onLog = onLog,
+                                isPrimarySocket = false,
+                                updateTransportLabel = false
+                            )
+                        }
+                        onLog("Simultaneous scrcpy audio stream attached.")
+                    }
+                }
+            }
+
             runCatching {
                 val ctrl = adbClient.openBidirectionalStream("localabstract:scrcpy", timeoutMs = 1_500L)
                     .getOrNull()
@@ -1165,7 +1568,9 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     controlOut = BufferedOutputStream(ctrl.outputStream, 4096)
                     startControlStreamReader(ctrl.inputStream) { !ctrl.isClosed }
                     if (config.mode == RemoteMode.GAME_MODE) {
-                        registerUhidDevicesForSubset(InputSubset.CONTROLLER)
+                        registerUhidDevicesForSubset(InputSubset.ALL)
+                    } else if (config.cursorMode == CursorMode.ANDROID_UHID) {
+                        registerUhidDevicesForSubset(InputSubset.MOUSE)
                     }
                 }
             }
@@ -1252,7 +1657,25 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
             onLog("Connected to scrcpy socket $host:${config.scrcpyPort}")
 
             if (config.mode != RemoteMode.MIC_AUDIO) {
-                // Attempt secondary control socket on same port (standard scrcpy forward tunnel order)
+                // Open secondary sockets in strict scrcpy tunnel_forward order: video -> audio -> control
+                if (config.enableAudioWithVideo) {
+                    runCatching {
+                        val aSock = Socket()
+                        aSock.tcpNoDelay = true
+                        aSock.connect(InetSocketAddress(host, config.scrcpyPort), 900)
+                        audioSocket = aSock
+                        audioReadJob?.cancel()
+                        audioReadJob = scope.launch {
+                            runScrcpyAudioLoop(
+                                input = BufferedInputStream(aSock.getInputStream(), 32768),
+                                onLog = onLog,
+                                isPrimarySocket = false,
+                                updateTransportLabel = false
+                            )
+                        }
+                        onLog("Simultaneous scrcpy TCP audio stream attached.")
+                    }
+                }
                 runCatching {
                     val ctrl = Socket()
                     ctrl.tcpNoDelay = true
@@ -1262,7 +1685,9 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                     controlOut = BufferedOutputStream(ctrl.getOutputStream(), 4096)
                     startControlSocketReader(ctrl)
                     if (config.mode == RemoteMode.GAME_MODE) {
-                        registerUhidDevicesForSubset(InputSubset.CONTROLLER)
+                        registerUhidDevicesForSubset(InputSubset.ALL)
+                    } else if (config.cursorMode == CursorMode.ANDROID_UHID) {
+                        registerUhidDevicesForSubset(InputSubset.MOUSE)
                     }
                 }
             }
@@ -1521,7 +1946,8 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
     private fun runScrcpyAudioLoop(
         input: BufferedInputStream,
         onLog: (String) -> Unit,
-        isPrimarySocket: Boolean = true
+        isPrimarySocket: Boolean = true,
+        updateTransportLabel: Boolean = true
     ) {
         val sampleRate = 48_000
         val delayMs = activeConfig.audioBufferMs.coerceIn(
@@ -1614,13 +2040,15 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 input.reset()
             }
 
-            _telemetry.update {
-                it.copy(
-                    isStreaming = true,
-                    transportLabel = if (framedScrcpyRaw) "scrcpy v2 Raw PCM" else "Low-Latency Mic PCM",
-                    codecName = "AudioTrack 48kHz (${delayMs}ms buf)",
-                    statusDetail = "Receiving remote audio (${activeConfig.audioSource.label} · ${delayMs}ms)"
-                )
+            if (updateTransportLabel) {
+                _telemetry.update {
+                    it.copy(
+                        isStreaming = true,
+                        transportLabel = if (framedScrcpyRaw) "scrcpy v2 Raw PCM" else "Low-Latency Mic PCM",
+                        codecName = "AudioTrack 48kHz (${delayMs}ms buf)",
+                        statusDetail = "Receiving remote audio (${activeConfig.audioSource.label} · ${delayMs}ms)"
+                    )
+                }
             }
             onLog("AudioTrack playback started (48kHz stereo, framed=$framedScrcpyRaw, delay=${delayMs}ms).")
 
@@ -1714,22 +2142,14 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         x: Int,
         y: Int,
         w: Int,
-        h: Int
+        h: Int,
+        pointerId: Long = POINTER_ID_GENERIC_FINGER,
+        actionButton: Int = 0,
+        buttons: Int = 0
     ) {
         controlWriteMutex.withLock {
             runCatching {
-                val bb = ByteBuffer.allocate(32).order(ByteOrder.BIG_ENDIAN)
-                bb.put(SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT)
-                bb.put(action.toByte())
-                bb.putLong(-1L) // pointerId
-                bb.putInt(x)
-                bb.putInt(y)
-                bb.putShort(w.toShort())
-                bb.putShort(h.toShort())
-                bb.putShort(if (action == 1) 0 else 0xFFFF.toShort()) // pressure
-                bb.putInt(0) // actionButton
-                bb.putInt(0) // buttons
-                out.write(bb.array())
+                out.write(buildScrcpyTouchPacket(action, x, y, w, h, pointerId, actionButton, buttons))
                 out.flush()
             }
         }
@@ -1792,6 +2212,17 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
 
     companion object {
         const val SCRCPY_SERVER_VERSION = "3.3.4"
+        const val BUNDLED_SCRCPY_SERVER_ASSET = "scrcpy-server-v3.3.4.jar"
+        const val TEMP_REMOTE_SCRCPY_SERVER_PATH = "/data/local/tmp/docklink-scrcpy-server-3.3.4.jar"
+        const val BUNDLED_SNDCPY_ASSET = "sndcpy.apk"
+        const val TEMP_REMOTE_SNDCPY_PATH = "/data/local/tmp/docklink-sndcpy.apk"
+        const val SNDCPY_PACKAGE = "com.rom1v.sndcpy"
+        val EMBEDDED_SNDCPY_PACKAGES = listOf(
+            "com.aistudio.docklink.v7k2mx",
+            "com.dock.link",
+            "com.dock.scrcpy",
+            "com.dock.control"
+        )
 
         /**
          * Builds the CLI argument vector for `com.genymobile.scrcpy.Server` targeting scrcpy 3.x (3.3.4).
@@ -1818,10 +2249,10 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
                 add(serverVersion.trim().ifBlank { SCRCPY_SERVER_VERSION })
                 add("log_level=info")
                 add("tunnel_forward=true")
-                add("send_dummy_byte=true")
-                add("send_device_meta=true")
-                add("send_codec_meta=true")
-                add("send_frame_meta=true")
+                add("send_dummy_byte=${!controlOnly}")
+                add("send_device_meta=${!controlOnly}")
+                add("send_codec_meta=${!controlOnly}")
+                add("send_frame_meta=${!controlOnly}")
                 add("control=${!isAudioOnly}")
                 add("video=$enableVideo")
                 add("audio=$enableAudio")
@@ -1995,5 +2426,37 @@ class ScrcpySessionClient(private val adbClient: AdbTcpClient) {
         private const val SC_DEVICE_MSG_TYPE_CLIPBOARD = 0
         private const val SC_DEVICE_MSG_TYPE_ACK_CLIPBOARD = 1
         private const val SC_DEVICE_MSG_TYPE_UHID_OUTPUT = 2
+
+        const val POINTER_ID_MOUSE: Long = -1L
+        const val POINTER_ID_GENERIC_FINGER: Long = -2L
+
+        /**
+         * Encodes a 32-byte scrcpy v2/v3 `SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT` packet.
+         * Uses zero pressure on ACTION_UP (1) and ACTION_HOVER_MOVE (7), and full pressure on press/move.
+         */
+        fun buildScrcpyTouchPacket(
+            action: Int,
+            x: Int,
+            y: Int,
+            w: Int,
+            h: Int,
+            pointerId: Long = POINTER_ID_GENERIC_FINGER,
+            actionButton: Int = 0,
+            buttons: Int = 0
+        ): ByteArray {
+            val bb = ByteBuffer.allocate(32).order(ByteOrder.BIG_ENDIAN)
+            bb.put(SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT)
+            bb.put(action.toByte())
+            bb.putLong(pointerId)
+            bb.putInt(x.coerceAtLeast(0))
+            bb.putInt(y.coerceAtLeast(0))
+            bb.putShort(w.coerceIn(1, 0xFFFF).toShort())
+            bb.putShort(h.coerceIn(1, 0xFFFF).toShort())
+            val pressure = if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_HOVER_MOVE) 0 else 0xFFFF
+            bb.putShort(pressure.toShort())
+            bb.putInt(actionButton)
+            bb.putInt(buttons)
+            return bb.array()
+        }
     }
 }

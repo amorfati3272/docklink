@@ -112,7 +112,7 @@ fun QuickCustomDisplayPanel(
         config.mode != RemoteMode.REMOTE_CAM &&
         onApplyTargetDeviceResolution != null
     val supportsVideoTuning = config.mode != RemoteMode.MIC_AUDIO
-    val supportsAudioCodec = config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.MIC_AUDIO
+    val supportsAudioCodec = config.mode == RemoteMode.VIRTUAL_DISPLAY
     val supportsScrcpyPort = !config.mode.isPcRemote
     val supportsCursor = config.mode == RemoteMode.VIRTUAL_DISPLAY ||
         config.mode == RemoteMode.MIRROR ||

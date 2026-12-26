@@ -310,7 +310,13 @@ fun LinkScreen(
                     onOpenSettings = onOpenSettings
                 )
 
-                if (openAdbHosts.isNotEmpty()) {
+                val connectedAdbHost = if (adbState == AdbConnectionState.CONNECTED) {
+                    connectedEndpoint?.substringBefore(':')?.trim()?.lowercase().orEmpty()
+                } else ""
+                val unacknowledgedOpenAdbHosts = if (connectedAdbHost.isNotBlank()) {
+                    openAdbHosts.filterNot { it.equals(connectedAdbHost, ignoreCase = true) }
+                } else openAdbHosts
+                if (unacknowledgedOpenAdbHosts.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),

@@ -42,6 +42,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -113,6 +114,7 @@ fun SavedDeviceProfilesCard(
     onMergeProfiles: (primaryId: String, secondaryId: String) -> Unit,
     peerTelemetryByKey: Map<String, PeerDeviceTelemetry> = emptyMap(),
     localTelemetry: PeerDeviceTelemetry? = null,
+    onSelectLocalDevice: (() -> Unit)? = null,
     linkTransportState: LinkTransportState = LinkTransportState(),
     shareTelemetryEnabled: Boolean = true,
     backgroundTelemetryEnabled: Boolean = true,
@@ -156,18 +158,34 @@ fun SavedDeviceProfilesCard(
     var showMergeDialog by remember { mutableStateOf(false) }
     var dismissedMergePairs by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val suggestedMerges = remember(profiles, activeProfileIds, dismissedMergePairs) {
-        detectSuggestedDeviceMerges(profiles, activeProfileIds)
+    val localCtx = androidx.compose.ui.platform.LocalContext.current
+    val localAndroidId = remember(localCtx) {
+        com.example.ui.LocalDeviceIdentity.resolveLocalAndroidId(localCtx)
+    }
+    val localIps = remember(localTelemetry?.ipAddress) {
+        com.example.ui.LocalDeviceIdentity.resolveLocalIpv4Set(localTelemetry?.ipAddress)
+    }
+    val selfProfiles = remember(profiles, localIps, localAndroidId) {
+        profiles.filter { com.example.ui.LocalDeviceIdentity.isLocalProfile(it, localIps, localAndroidId) }
+    }
+    val remoteProfiles = remember(profiles, localIps, localAndroidId) {
+        profiles.filterNot { com.example.ui.LocalDeviceIdentity.isLocalProfile(it, localIps, localAndroidId) }
+    }
+    val isSelfDeviceConnectedViaAdb = isAdbConnected &&
+        com.example.ui.LocalDeviceIdentity.isLocalHost(connectedEndpoint, localIps)
+
+    val suggestedMerges = remember(remoteProfiles, activeProfileIds, dismissedMergePairs) {
+        detectSuggestedDeviceMerges(remoteProfiles, activeProfileIds)
             .filterNot { it.pairKey in dismissedMergePairs }
     }
 
-    if (showMergeDialog && profiles.size >= 2) {
-        var primaryId by remember(profiles) { mutableStateOf(profiles.first().profileId) }
-        var secondaryId by remember(profiles) {
-            mutableStateOf(profiles.firstOrNull { it.profileId != primaryId }?.profileId ?: "")
+    if (showMergeDialog && remoteProfiles.size >= 2) {
+        var primaryId by remember(remoteProfiles) { mutableStateOf(remoteProfiles.first().profileId) }
+        var secondaryId by remember(remoteProfiles) {
+            mutableStateOf(remoteProfiles.firstOrNull { it.profileId != primaryId }?.profileId ?: "")
         }
-        val primaryProfile = profiles.firstOrNull { it.profileId == primaryId } ?: profiles.first()
-        val secondaryCandidates = profiles.filter { it.profileId != primaryProfile.profileId }
+        val primaryProfile = remoteProfiles.firstOrNull { it.profileId == primaryId } ?: remoteProfiles.first()
+        val secondaryCandidates = remoteProfiles.filter { it.profileId != primaryProfile.profileId }
         val secondaryProfile = secondaryCandidates.firstOrNull { it.profileId == secondaryId }
             ?: secondaryCandidates.firstOrNull()
 
@@ -200,13 +218,13 @@ fun SavedDeviceProfilesCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        profiles.forEach { p ->
+                        remoteProfiles.forEach { p ->
                             FilterChip(
                                 selected = p.profileId == primaryProfile.profileId,
                                 onClick = {
                                     primaryId = p.profileId
                                     if (secondaryId == p.profileId) {
-                                        secondaryId = profiles.firstOrNull { it.profileId != p.profileId }?.profileId ?: ""
+                                        secondaryId = remoteProfiles.firstOrNull { it.profileId != p.profileId }?.profileId ?: ""
                                     }
                                 },
                                 leadingIcon = {
@@ -499,11 +517,12 @@ fun SavedDeviceProfilesCard(
         (listOfNotNull(linkTransportState.connectedPeer) + linkTransportState.discoveredPeers)
             .distinctBy { it.id }
     }
-    val unsavedTelemetryPeers = remember(peerTelemetryByKey, profiles) {
+    val unsavedTelemetryPeers = remember(peerTelemetryByKey, remoteProfiles, localIps) {
         peerTelemetryByKey.values.filter { tele ->
+            if (com.example.ui.LocalDeviceIdentity.isLocalTelemetry(tele, localIps)) return@filter false
             val cleanIp = tele.ipAddress.trim()
             val cleanName = tele.deviceName.trim()
-            profiles.none { p ->
+            remoteProfiles.none { p ->
                 p.profileId == tele.deviceKey ||
                     (cleanIp.isNotBlank() && (
                         p.adbHost.equals(cleanIp, ignoreCase = true) ||
@@ -521,13 +540,14 @@ fun SavedDeviceProfilesCard(
                 .thenByDescending { it.updatedAtMs }
         )
     }
-    val unsavedDiscoveredPeers = remember(allLinkPeers, profiles, unsavedTelemetryPeers, showDiscoveredPeers) {
+    val unsavedDiscoveredPeers = remember(allLinkPeers, remoteProfiles, unsavedTelemetryPeers, showDiscoveredPeers, localIps) {
         if (!showDiscoveredPeers) {
             emptyList()
         } else {
             allLinkPeers.filter { peer ->
+                if (com.example.ui.LocalDeviceIdentity.isLocalPeer(peer, localIps)) return@filter false
                 val matchedSaved = DeviceProfileMatcher.findForLinkPeer(
-                    profiles = profiles,
+                    profiles = remoteProfiles,
                     peerName = peer.name,
                     address = peer.address,
                     transportId = peer.transport.id
@@ -541,9 +561,10 @@ fun SavedDeviceProfilesCard(
             }
         }
     }
-    val totalDeviceCount = profiles.size + unsavedTelemetryPeers.size + unsavedDiscoveredPeers.size
-    val liveDeviceCount = remember(profiles, unsavedTelemetryPeers, unsavedDiscoveredPeers, activeProfileIds, linkTransportState.connectedPeer, isAdbConnected, connectedEndpoint, peerTelemetryByKey) {
-        val profileLiveCount = profiles.count { profile ->
+    val hasMergedLocalRow = selfProfiles.isNotEmpty() || isSelfDeviceConnectedViaAdb
+    val totalDeviceCount = (if (hasMergedLocalRow) 1 else 0) + remoteProfiles.size + unsavedTelemetryPeers.size + unsavedDiscoveredPeers.size
+    val liveDeviceCount = remember(hasMergedLocalRow, remoteProfiles, unsavedTelemetryPeers, unsavedDiscoveredPeers, activeProfileIds, linkTransportState.connectedPeer, isAdbConnected, connectedEndpoint, peerTelemetryByKey) {
+        val profileLiveCount = remoteProfiles.count { profile ->
             val isActive = profile.profileId in activeProfileIds
             val isAdbEndpointActive = isAdbConnected && profile.adbHost.isNotBlank() && (
                 connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||
@@ -563,7 +584,7 @@ fun SavedDeviceProfilesCard(
             } == true
             isActive || isAdbEndpointActive || teleOnline || linkPeerOnline
         }
-        profileLiveCount + unsavedTelemetryPeers.count { it.isOnline } +
+        (if (hasMergedLocalRow) 1 else 0) + profileLiveCount + unsavedTelemetryPeers.count { it.isOnline } +
             unsavedDiscoveredPeers.count { linkTransportState.connectedPeer?.id == it.id }
     }
 
@@ -601,10 +622,10 @@ fun SavedDeviceProfilesCard(
             }
         )
 
-        // Quick Device Switcher Strip (Saved & Online Devices — never shows This Device)
-        if (profiles.isNotEmpty() || unsavedDiscoveredPeers.isNotEmpty()) {
+        // Quick Device Switcher Strip (Saved & Online Devices — never shows duplicate self ADB entries)
+        if (remoteProfiles.isNotEmpty() || unsavedDiscoveredPeers.isNotEmpty()) {
             val switcherItems = remember(
-                profiles,
+                remoteProfiles,
                 unsavedDiscoveredPeers,
                 activeProfileIds,
                 connectedEndpoint,
@@ -613,7 +634,7 @@ fun SavedDeviceProfilesCard(
                 peerTelemetryByKey,
                 allLinkPeers
             ) {
-                val savedEntries = profiles.map { profile ->
+                val savedEntries = remoteProfiles.map { profile ->
                     val isActiveProf = profile.profileId in activeProfileIds
                     val isAdbActive = isAdbConnected && profile.adbHost.isNotBlank() && (
                         connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||
@@ -845,7 +866,86 @@ fun SavedDeviceProfilesCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    profiles.forEach { profile ->
+                    if (hasMergedLocalRow) {
+                        val primarySelf = selfProfiles.firstOrNull()
+                        val selfDisplayName = primarySelf?.effectiveDisplayName()
+                            ?: localTelemetry?.deviceName?.takeIf { it.isNotBlank() }
+                            ?: android.os.Build.MODEL.orEmpty().ifBlank { "This Device" }
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("local_adb_merged_device_row")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Devices,
+                                    contentDescription = selfDisplayName,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = selfDisplayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(5.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = "LOCAL ADB",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        Text(
+                                            text = "This Device",
+                                            style = MonoTextStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (onSelectLocalDevice != null) {
+                                    FilledTonalButton(
+                                        onClick = onSelectLocalDevice,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("open_local_adb_device_btn")
+                                    ) {
+                                        Text("Open", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    remoteProfiles.forEach { profile ->
                         val isActive = profile.profileId in activeProfileIds
                         val isAdbEndpointActive = isAdbConnected && profile.adbHost.isNotBlank() && (
                             connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||
@@ -865,7 +965,8 @@ fun SavedDeviceProfilesCard(
                         }
                         val isLinkPeerActive = matchedLinkPeer != null &&
                             linkTransportState.connectedPeer?.id == matchedLinkPeer.id
-                        val hasOpenAdbWarning = profile.adbHost.isNotBlank() &&
+                        val hasOpenAdbWarning = !isAdbEndpointActive &&
+                            profile.adbHost.isNotBlank() &&
                             profile.adbHost.lowercase() in openAdbHosts
                         SavedDeviceProfileItemRow(
                             profile = profile,

@@ -393,6 +393,39 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
         }
     }
 
+    /**
+     * Pushes [bytes] directly to [remotePath] (e.g. `/data/local/tmp/docklink-scrcpy-server-3.3.4.jar`)
+     * over the authenticated ADB `sync:` channel without requiring an external `adb` binary.
+     */
+    suspend fun pushFileBytes(
+        remotePath: String,
+        bytes: ByteArray,
+        modeOctal: Int = AdbSyncProtocol.DEFAULT_FILE_MODE,
+        timeoutMs: Long = 15_000L
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isConnected()) return@withContext Result.failure(IllegalStateException("ADB not connected"))
+        val syncStream = openBidirectionalStream("sync:", timeoutMs = timeoutMs.coerceAtMost(5_000L))
+            .getOrElse { return@withContext Result.failure(it) }
+        try {
+            withTimeout(timeoutMs) {
+                when (val status = AdbSyncProtocol.pushBytes(
+                    input = syncStream.inputStream,
+                    output = syncStream.outputStream,
+                    remotePath = remotePath,
+                    bytes = bytes,
+                    modeOctal = modeOctal
+                )) {
+                    is AdbSyncProtocol.SyncStatus.Okay -> Result.success(Unit)
+                    is AdbSyncProtocol.SyncStatus.Fail -> Result.failure(IllegalStateException(status.message))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { syncStream.close() }
+        }
+    }
+
     suspend fun injectTap(x: Int, y: Int): Result<String> {
         val safeX = x.coerceIn(0, 8192)
         val safeY = y.coerceIn(0, 8192)
@@ -1172,10 +1205,10 @@ class AdbTcpClient(private val keyManager: AdbKeyManager) : AdbDisplayOperations
             detectedRoleLabel = detectedRoleLabel,
             scrcpyServerPath = scrcpyServerPath,
             hasScrcpyServer = scrcpyServerPath.isNotBlank(),
-            batteryLevel = batt.level,
-            isCharging = batt.isCharging,
+            batteryLevel = if (isTv) -1 else batt.level,
+            isCharging = if (isTv) false else batt.isCharging,
             resolution = res.ifBlank { "-" },
-            tempC = batt.tempC,
+            tempC = if (isTv) null else batt.tempC,
             cpuUsagePct = cpuPct,
             ramUsedMb = ram?.usedMb,
             ramTotalMb = ram?.totalMb,

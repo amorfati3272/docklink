@@ -27,6 +27,9 @@ rootProject.name = "DockLink"
 include(
     ":app",
     ":wear",
+    ":dock-control",
+    ":dock-scrcpy",
+    ":dock-stream",
     ":ui-icons",
     ":core-foundation",
     ":core-link",

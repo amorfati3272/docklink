@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
@@ -150,7 +151,7 @@ class LocalDeviceLinkAgent(
         if (localShellChecker()) {
             return localShellExecutor(cmd)
         }
-        return Result.failure(IllegalStateException("Requires Shizuku or Wireless ADB permission on this device"))
+        return Result.failure(IllegalStateException("Requires Local ADB or Wireless ADB permission on this device"))
     }
 
     fun canModifySystemSettings(): Boolean =
@@ -737,7 +738,7 @@ class LocalDeviceLinkAgent(
     private suspend fun applyPerAppVolume(pkg: String, volumePercent: Int, muted: Boolean): Pair<Int, String> {
         val safeVol = volumePercent.coerceIn(0, 100)
         if (!hasPrivilegedShell()) {
-            error("Per-app audio control requires Shizuku or Wireless ADB")
+            error("Per-app audio control requires Local ADB or Wireless ADB")
         }
         val fineRes = if (!muted && safeVol in 1..99) {
             runPrivilegedShell("cmd audio set-app-volume $pkg $safeVol 2>&1")
@@ -850,7 +851,7 @@ class LocalDeviceLinkAgent(
             execPrivileged("cmd audio set-ringer-mode ${mode.cmdArg} 2>/dev/null || settings put global mode_ringer ${mode.value}")
         } else if (mode == RingerMode.SILENT && !dndGranted) {
             openSettingsIntentDelayed(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-            error("Silent mode requires Do Not Disturb access on Android 7+ (or Shizuku/ADB)")
+            error("Silent mode requires Do Not Disturb access on Android 7+ (or ADB)")
         } else {
             runCatching { am?.ringerMode = target }
         }
@@ -1104,7 +1105,7 @@ class LocalDeviceLinkAgent(
             execPrivileged("settings put system $key $value")
             return
         }
-        error("Grant 'Modify system settings' (or enable Shizuku/ADB) to adjust brightness, timeout, and rotation")
+        error("Grant 'Modify system settings' (or enable Local ADB) to adjust brightness, timeout, and rotation")
     }
 
     private suspend fun applyDarkMode(modeArg: String) {
@@ -1113,15 +1114,31 @@ class LocalDeviceLinkAgent(
 
     // --- Power & System Implementation ---
 
+    private fun isLocalTvDevice(): Boolean {
+        val uiMode = appContext.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val pm = appContext.packageManager
+        return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            pm.hasSystemFeature("android.software.leanback") ||
+            pm.hasSystemFeature("android.hardware.type.television")
+    }
+
     private fun readPowerSystemState(): PowerSystemState {
-        val batteryIntent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val isTv = isLocalTvDevice()
+        val batteryIntent = if (!isTv) {
+            appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } else null
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else -1
+        val pct = if (!isTv && level >= 0 && scale > 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else -1
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val plugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
-        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL || plugged > 0
+        val isCharging = !isTv && (
+            status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL ||
+                plugged > 0
+            )
         val source = when {
+            isTv -> "AC Power"
             status == BatteryManager.BATTERY_STATUS_FULL -> "Full"
             (plugged and BatteryManager.BATTERY_PLUGGED_AC) != 0 -> "AC Charging"
             (plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0 -> "Wireless Charging"
@@ -1129,10 +1146,14 @@ class LocalDeviceLinkAgent(
             isCharging -> "Charging"
             else -> "Discharging"
         }
-        val battTemp = (batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE)
-            .takeIf { it > -1000 }?.let { it / 10f }
+        val battTemp = if (isTv) null else {
+            (batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE)
+                .takeIf { it > -1000 }?.let { it / 10f }
+        }
 
-        val estDuration = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isCharging) {
+        val estDuration = if (isTv) {
+            "AC Power"
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && isCharging) {
             val chargeMs = batteryManager?.computeChargeTimeRemaining() ?: -1L
             if (chargeMs > 0L) "~${formatMinutes((chargeMs / 60_000L).toInt().coerceAtLeast(1))} to full"
             else if (pct >= 100) "Fully charged" else "Charging"
@@ -1472,7 +1493,7 @@ class LocalDeviceLinkAgent(
             runPrivilegedShell(cmd).getOrThrow()
             return "Saved $fileName"
         }
-        error("Screenshot requires Shizuku or Wireless ADB on target device")
+        error("Screenshot requires Local ADB or Wireless ADB on target device")
     }
 
     private suspend fun triggerLocalLockScreen() {
@@ -1480,7 +1501,7 @@ class LocalDeviceLinkAgent(
             runPrivilegedShell("input keyevent 223 || input keyevent 26").getOrThrow()
             return
         }
-        error("Screen lock requires Shizuku or Wireless ADB on target device")
+        error("Screen lock requires Local ADB or Wireless ADB on target device")
     }
 
     @Suppress("DEPRECATION")
@@ -1500,7 +1521,7 @@ class LocalDeviceLinkAgent(
                         Intent(Settings.ACTION_WIFI_SETTINGS)
                     }
                     openSettingsIntentDelayed(intent)
-                    "Android blocks direct Wi-Fi toggle — opening panel (use Shizuku/ADB for direct toggle)"
+                    "Android blocks direct Wi-Fi toggle — opening panel (use ADB for direct toggle)"
                 }
             }
             "bt" -> {
@@ -1525,7 +1546,7 @@ class LocalDeviceLinkAgent(
                         "Android 12 needs Nearby Devices permission for direct Bluetooth toggle — opening Settings"
                     } else {
                         openSettingsIntentDelayed(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                        "Android 13+ blocks direct Bluetooth toggle — opening Settings (use Shizuku/ADB)"
+                        "Android 13+ blocks direct Bluetooth toggle — opening Settings (use ADB)"
                     }
                 }
             }
@@ -1540,7 +1561,7 @@ class LocalDeviceLinkAgent(
                         Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
                     }
                     openSettingsIntentDelayed(intent)
-                    "Android blocks direct Mobile Data toggle — opening panel (use Shizuku/ADB)"
+                    "Android blocks direct Mobile Data toggle — opening panel (use ADB)"
                 }
             }
             "flashlight" -> {
@@ -1576,7 +1597,7 @@ class LocalDeviceLinkAgent(
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                         "Android < 11 requires Hotspot Settings — opening Tether settings"
                     } else {
-                        "Android blocks direct Hotspot toggle — opening Settings (use Shizuku/ADB)"
+                        "Android blocks direct Hotspot toggle — opening Settings (use ADB)"
                     }
                 }
             }

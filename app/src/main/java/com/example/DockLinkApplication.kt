@@ -104,7 +104,7 @@ class DockLinkApplication : Application(), LinkTransportHost {
             setPowerBudgetManager(powerBudgetManager)
         }
         mdnsDiscovery = MdnsDeviceDiscovery(this)
-        scrcpyClient = ScrcpySessionClient(adbClient)
+        scrcpyClient = ScrcpySessionClient(adbClient, this)
         networkInspector = NetworkInspector(this)
         ecosystemLauncher = EcosystemLauncher(this)
         bluetoothHidController = BluetoothHidController(this)

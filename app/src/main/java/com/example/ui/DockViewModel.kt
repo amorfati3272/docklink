@@ -883,9 +883,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         moonlightHostServer.refreshInputBackend()
         when {
             st.isReady -> showBanner("Privileged bridge ready (${st.activeBackendLabel})")
-            !st.isInstalled -> showBanner("Use Local ADB (127.0.0.1) below or install Shizuku")
-            !st.isBinderAlive -> showBanner("Start Shizuku service or connect Local ADB below")
-            requested -> logEvent("SHIZUKU", "Requested Shizuku runtime permission")
+            !st.isInstalled -> showBanner("Use Local ADB (127.0.0.1) below or install external Shizuku")
+            !st.isBinderAlive -> showBanner("Start external Shizuku permission service or connect Local ADB below")
+            requested -> logEvent("ADB", "Requested external Shizuku runtime permission")
         }
     }
 
@@ -1323,7 +1323,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 val scrcpyStatus = if (telemetry.hasScrcpyServer) {
                     "scrcpy-server ready (${telemetry.scrcpyServerPath})"
                 } else {
-                    "scrcpy-server not found (using screenrecord fallback)"
+                    "bundled scrcpy-server + sndcpy ready"
                 }
                 if (summary.isNotBlank()) {
                     logEvent("ADB", "Detected: $summary • $scrcpyStatus")
@@ -1697,7 +1697,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     val scrcpyStatus = if (telemetry.hasScrcpyServer) {
                         "scrcpy-server ready (${telemetry.scrcpyServerPath})"
                     } else {
-                        "scrcpy-server not found (using screenrecord fallback)"
+                        "bundled scrcpy-server + sndcpy ready"
                     }
                     logEvent("ADB", "Auto-connected $endpoint${if (summary.isNotBlank()) " · $summary" else ""} • $scrcpyStatus")
                     runCatching {

@@ -484,6 +484,185 @@ internal fun DockLinkNavHost(
                     onSetPendingControlMode(mode)
                     onNavigateTo(DockDestination.CONTROL.route)
                 },
+                useCaseReadiness = com.example.ui.components.UseCaseReadiness(
+                    adbConnected = adbState == AdbConnectionState.CONNECTED,
+                    adbEndpoint = connectedEndpoint,
+                    bluetoothHostConnected = hidState.connectedHostName != null,
+                    bluetoothHostName = hidState.connectedHostName,
+                    wifiAudioRunning = wifiAudioState.isActive,
+                    sunshineHost = settings.sunshineHost,
+                    moonlightConnected = moonlightSessionState.enetConnected
+                ),
+                onUseCaseStepAction = { action ->
+                    when (action) {
+                        com.example.ui.components.UseCaseStepAction.OPEN_LINK ->
+                            onNavigateTo(DockDestination.LINK.route)
+                        com.example.ui.components.UseCaseStepAction.OPEN_HUB ->
+                            onNavigateTo(DockDestination.WEB_HUB.route)
+                        com.example.ui.components.UseCaseStepAction.OPEN_CONTROL ->
+                            onNavigateTo(DockDestination.CONTROL.route)
+                    }
+                },
+                onApplyUseCasePreset = { preset ->
+                    when (preset) {
+                        com.example.ui.components.DockUseCasePreset.SCREEN_MIRROR -> {
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.MIRROR,
+                                    enableAudioWithVideo = true
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.WIRELESS_KEYBOARD -> {
+                            viewModel.setLastControlInputMode("keyboard")
+                            onSetPendingControlMode("keyboard")
+                            onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.WIRELESS_GAMEPAD -> {
+                            viewModel.setLastControlInputMode("gamepad")
+                            onSetPendingControlMode("gamepad")
+                            onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.MEDIA_REMOTE -> {
+                            viewModel.setLastControlInputMode("media")
+                            onSetPendingControlMode("media")
+                            onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.QUICK_SHARE -> {
+                            onNavigateTo(DockDestination.LINK.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.COUCH_PLAY -> {
+                            viewModel.startWifiAudioReceiver(
+                                com.example.core.link.WifiAudioConfig(
+                                    role = com.example.core.link.WifiAudioRole.RECEIVE,
+                                    delayMs = 20,
+                                    lowLatency = true
+                                )
+                            )
+                            viewModel.setLastControlInputMode("gamepad")
+                            onSetPendingControlMode("gamepad")
+                            onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.ZERO_SETUP_KVM -> {
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.MIRROR,
+                                    enableAudioWithVideo = true,
+                                    inputSubset = com.example.core.model.InputSubset.ALL,
+                                    cursorMode = com.example.core.model.CursorMode.ANDROID_UHID
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.POCKET_REMOTE -> {
+                            viewModel.startWifiAudioReceiver(
+                                com.example.core.link.WifiAudioConfig(
+                                    role = com.example.core.link.WifiAudioRole.RECEIVE,
+                                    delayMs = 60,
+                                    lowLatency = false
+                                )
+                            )
+                            viewModel.setLastControlInputMode("media")
+                            onSetPendingControlMode("media")
+                            onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.SECOND_SCREEN -> {
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.VIRTUAL_DISPLAY,
+                                    width = 1920,
+                                    height = 1080,
+                                    maxFps = 60,
+                                    enableAudioWithVideo = true
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.COUCH_LISTEN -> {
+                            if (adbState == AdbConnectionState.CONNECTED) {
+                                viewModel.updateStreamConfig {
+                                    it.copy(
+                                        mode = RemoteMode.MIC_AUDIO,
+                                        audioSource = com.example.core.model.AudioSourceType.OUTPUT,
+                                        enableAudioWithVideo = true
+                                    )
+                                }
+                                onSetPendingAutoStartStream(true)
+                            } else {
+                                viewModel.startWifiAudioReceiver(
+                                    com.example.core.link.WifiAudioConfig(
+                                        role = com.example.core.link.WifiAudioRole.RECEIVE,
+                                        delayMs = 40,
+                                        lowLatency = true
+                                    )
+                                )
+                                viewModel.selectRemoteMode(RemoteMode.MIC_AUDIO)
+                            }
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.SILENT_TV -> {
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.MIC_AUDIO,
+                                    audioSource = com.example.core.model.AudioSourceType.OUTPUT,
+                                    enableAudioWithVideo = true
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.REMOTE_WEBCAM -> {
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.REMOTE_CAM,
+                                    enableAudioWithVideo = true
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.PRESENTER_CLICKER -> {
+                            viewModel.setLastControlInputMode("media")
+                            onSetPendingControlMode("media")
+                            onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.BEDSIDE_TRACKPAD -> {
+                            viewModel.setLastControlInputMode("mouse")
+                            onSetPendingControlMode("mouse")
+                            onNavigateTo(DockDestination.CONTROL.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.WIRELESS_MIC -> {
+                            viewModel.updateStreamConfig {
+                                it.copy(
+                                    mode = RemoteMode.MIC_AUDIO,
+                                    audioSource = com.example.core.model.AudioSourceType.MIC,
+                                    enableAudioWithVideo = true
+                                )
+                            }
+                            onSetPendingAutoStartStream(true)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.DESKTOP_HUB -> {
+                            viewModel.selectRemoteMode(RemoteMode.RDP)
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                        com.example.ui.components.DockUseCasePreset.PC_GAME_HUB -> {
+                            viewModel.selectRemoteMode(RemoteMode.MOONLIGHT)
+                            viewModel.startWifiAudioReceiver(
+                                com.example.core.link.WifiAudioConfig(
+                                    role = com.example.core.link.WifiAudioRole.RECEIVE,
+                                    delayMs = 20,
+                                    lowLatency = true
+                                )
+                            )
+                            onNavigateTo(DockDestination.STREAM.route)
+                        }
+                    }
+                },
                 onToggleMdnsScan = viewModel::toggleMdnsDiscovery,
                 onAddDevice = viewModel::addOrUpdateDevice,
                 onPairDevice = viewModel::pairWirelessDevice,
@@ -577,6 +756,40 @@ internal fun DockLinkNavHost(
                         viewModel.toggleMdnsDiscovery()
                     }
                 },
+                hidState = hidState,
+                onEnableHid = onRequestEnableBluetoothHid,
+                onMakeHidDiscoverable = onRequestBluetoothDiscoverable,
+                onRefreshHidHosts = viewModel::refreshBluetoothHosts,
+                onConnectHidHost = viewModel::connectBluetoothHost,
+                onDisconnectHidHost = viewModel::disconnectBluetoothHost,
+                onScanHidNearby = {
+                    dockApp?.bluetoothHidController?.startDiscoveryScan()
+                },
+                onStopScanHidNearby = {
+                    dockApp?.bluetoothHidController?.stopDiscoveryScan()
+                },
+                onPairDiscoveredHidHost = { addr ->
+                    dockApp?.bluetoothHidController?.pairAndConnectHost(addr)
+                },
+                onOpenBtSettings = { viewModel.launchExternalAppFromTerminal("bt") },
+                discoveredRemoteHosts = discoveredRemoteHosts,
+                scanningRemoteServices = scanningRemoteServices,
+                onScanAllRemoteHosts = {
+                    listOf(
+                        com.example.core.network.RemoteDiscoveryService.MOONLIGHT,
+                        com.example.core.network.RemoteDiscoveryService.RDP,
+                        com.example.core.network.RemoteDiscoveryService.VNC,
+                        com.example.core.network.RemoteDiscoveryService.STEAM,
+                        com.example.core.network.RemoteDiscoveryService.RUSTDESK,
+                        com.example.core.network.RemoteDiscoveryService.NOMACHINE
+                    ).forEach { svc ->
+                        viewModel.scanRemoteHosts(svc, autoSelectIfSingle = false)
+                    }
+                },
+                onSelectDiscoveredRemoteHost = { svc, host ->
+                    viewModel.selectDiscoveredRemoteHost(svc, host)
+                    onNavigateTo(DockDestination.STREAM.route)
+                },
                 onOpenLink = { onNavigateTo(DockDestination.LINK.route) },
                 scrollToTopNonce = dockScrollToTopNonce,
                 onConsumeScrollToTop = onConsumeDockScrollToTop,
@@ -649,7 +862,13 @@ internal fun DockLinkNavHost(
             LaunchedEffect(savedDevices, tsPeers) {
                 viewModel.deviceLink.updateCachedTargets(savedDevices, tsPeers)
             }
-            val linkOpenAdbHosts = remember(discoveredServices, savedDevices, settings.savedDeviceProfiles) {
+            val linkLocalIps = remember(uiState.localDeviceTelemetry?.ipAddress) {
+                com.example.ui.LocalDeviceIdentity.resolveLocalIpv4Set(uiState.localDeviceTelemetry?.ipAddress)
+            }
+            val linkOpenAdbHosts = remember(discoveredServices, savedDevices, settings.savedDeviceProfiles, adbState, connectedEndpoint, linkLocalIps) {
+                val connectedHost = if (adbState == AdbConnectionState.CONNECTED) {
+                    connectedEndpoint?.substringBefore(':')?.trim()?.lowercase().orEmpty()
+                } else ""
                 val savedHosts = buildSet {
                     savedDevices.forEach { if (it.host.isNotBlank()) add(it.host.lowercase()) }
                     settings.savedDeviceProfiles.forEach {
@@ -658,7 +877,13 @@ internal fun DockLinkNavHost(
                     }
                 }
                 discoveredServices
-                    .filter { !it.isPairingService && it.host.lowercase() in savedHosts }
+                    .filter { svc ->
+                        val host = svc.host.lowercase()
+                        !svc.isPairingService &&
+                            host in savedHosts &&
+                            host != connectedHost &&
+                            host !in linkLocalIps
+                    }
                     .map { it.host.lowercase() }
                     .toSet()
             }
@@ -904,6 +1129,7 @@ internal fun DockLinkNavHost(
                     onRefreshHosts = viewModel::refreshBluetoothHosts,
                     onConnectHost = viewModel::connectBluetoothHost,
                     onDisconnectHost = viewModel::disconnectBluetoothHost,
+                    onOpenConnectionHub = { onNavigateTo(DockDestination.DOCK.route) },
                     onReleaseAllHidInputs = viewModel::releaseAllHidInputs,
                     onSetTrackpadSensitivity = viewModel::setTrackpadSensitivity,
                     onSetAirMouseSensitivity = viewModel::setAirMouseSensitivity,

@@ -835,6 +835,7 @@ fun LazyListScope.wearPhoneLinkItems(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val isNoBatteryPower = pwr.batteryPercent < 0 && pwr.chargingSource.equals("AC Power", ignoreCase = true)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -847,29 +848,35 @@ fun LazyListScope.wearPhoneLinkItems(
                             Icon(
                                 imageVector = Icons.Filled.BatteryChargingFull,
                                 contentDescription = null,
-                                tint = if (pwr.batteryPercent in 0..20) AlertCoral else MeshEmerald,
+                                tint = if (!isNoBatteryPower && pwr.batteryPercent in 0..20) AlertCoral else MeshEmerald,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = if (pwr.batteryPercent >= 0) "${pwr.batteryPercent}%" else "—%",
+                                text = when {
+                                    isNoBatteryPower -> "AC Power"
+                                    pwr.batteryPercent >= 0 -> "${pwr.batteryPercent}%"
+                                    else -> "—%"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                         }
-                        Text(
-                            text = buildString {
-                                append(if (pwr.isCharging) "Charging (${pwr.chargingSource})" else pwr.chargingSource)
-                                pwr.batteryTempC?.let { append(" · ${"%.1f".format(it)}°C") }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (!isNoBatteryPower) {
+                            Text(
+                                text = buildString {
+                                    append(if (pwr.isCharging) "Charging (${pwr.chargingSource})" else pwr.chargingSource)
+                                    pwr.batteryTempC?.let { append(" · ${"%.1f".format(it)}°C") }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
-                    if (pwr.estimatedBatteryDuration.isNotBlank() && pwr.estimatedBatteryDuration != "Unavailable") {
+                    if (!isNoBatteryPower && pwr.estimatedBatteryDuration.isNotBlank() && pwr.estimatedBatteryDuration != "Unavailable") {
                         Text(
                             text = "Est: ${pwr.estimatedBatteryDuration}",
                             style = MonoTextStyle,

@@ -173,9 +173,12 @@ internal fun SavedDeviceProfileItemRow(
         label = "profile_row_chevron_${profile.profileId}"
     )
 
-    val batPct = liveTelemetry?.batteryPercent?.takeIf { it in 0..100 }
-        ?: profile.lastBatteryPercent.takeIf { it in 0..100 }
-    val charging = if (liveTelemetry != null && liveTelemetry.batteryPercent in 0..100) {
+    val isTvProfile = profile.role == com.example.core.model.DeviceRole.TV
+    val batPct = if (isTvProfile) null else {
+        liveTelemetry?.batteryPercent?.takeIf { it in 0..100 }
+            ?: profile.lastBatteryPercent.takeIf { it in 0..100 }
+    }
+    val charging = if (isTvProfile) false else if (liveTelemetry != null && liveTelemetry.batteryPercent in 0..100) {
         liveTelemetry.isCharging
     } else profile.lastIsCharging
     val netLabel = liveTelemetry?.networkLabel()?.takeIf { it.isNotBlank() && it != "Offline" }
@@ -186,7 +189,7 @@ internal fun SavedDeviceProfileItemRow(
                 append("${it}M")
             }
         }.takeIf { it.isNotBlank() }
-    val tempC = liveTelemetry?.batteryTempC ?: profile.lastBatteryTempC
+    val tempC = if (isTvProfile) null else (liveTelemetry?.batteryTempC ?: profile.lastBatteryTempC)
     val teleAgeMs = maxOf(liveTelemetry?.updatedAtMs ?: 0L, profile.lastTelemetryAtMs)
     val permAllowed = (liveTelemetry?.permissionAllowed ?: true) && profile.telemetryPermissionGranted
     val compactMeta = remember(profile, batPct, charging, netLabel) {
@@ -231,60 +234,62 @@ internal fun SavedDeviceProfileItemRow(
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = profile.effectiveDisplayName(),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (isActive) {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = "ACTIVE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        if (isAdbStillOpen) {
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    Text(
+                        text = profile.effectiveDisplayName(),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val showOpenWarning = isAdbStillOpen && !isAdbEndpointActive
+                    if (isActive || showOpenWarning) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (isActive) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Warning,
-                                        contentDescription = stringResource(R.string.cd_adb_still_open),
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(11.dp)
-                                    )
                                     Text(
-                                        text = stringResource(R.string.adb_still_open),
+                                        text = "ACTIVE",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                         maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false
                                     )
+                                }
+                            }
+                            if (showOpenWarning) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Warning,
+                                            contentDescription = stringResource(R.string.cd_adb_still_open),
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.adb_still_open),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -403,19 +408,20 @@ internal fun SavedDeviceProfileItemRow(
                         }
                     }
 
-                    Row(
+                    Text(
+                        text = profile.settingsSummary(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        Text(
-                            text = profile.settingsSummary(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
                         if (onToggleTelemetryPermission != null) {
                             IconButton(
                                 onClick = { onToggleTelemetryPermission(!permAllowed) },

@@ -403,7 +403,11 @@ internal fun ControlPinnedActiveStage(
     multimediaScrollSpeed: Float,
     onMultimediaScrollSpeedChange: (Float) -> Unit,
     mediaTuneExpanded: Boolean,
-    onToggleMediaTuneExpanded: () -> Unit
+    onToggleMediaTuneExpanded: () -> Unit,
+    mouseLayout: com.example.ui.components.MouseLayoutVariant = com.example.ui.components.MouseLayoutVariant.TRACKPAD,
+    onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit = {},
+    keyboardLayout: com.example.ui.components.KeyboardLayoutVariant = com.example.ui.components.KeyboardLayoutVariant.LIVE,
+    mediaLayout: com.example.ui.components.MediaLayoutVariant = com.example.ui.components.MediaLayoutVariant.REMOTE
 ) {
     Box(modifier = modifier) {
         when (activePane) {
@@ -458,7 +462,9 @@ internal fun ControlPinnedActiveStage(
                     onToggleShift = onToggleShift,
                     onToggleMeta = onToggleMeta,
                     onSendKeyWithStickyMods = onSendKeyWithStickyMods,
-                    onOpenRadialMenu = onOpenRadialMenu
+                    onOpenRadialMenu = onOpenRadialMenu,
+                    mouseLayout = mouseLayout,
+                    onSelectMouseLayout = onSelectMouseLayout
                 )
             }
 
@@ -520,20 +526,20 @@ internal fun ControlPinnedActiveStage(
                             onSelectStyle = onSelectStyle,
                             onToggleGyro = { onSetGamepadGyro(!settings.gamepadGyroEnabled, settings.gamepadGyroSensitivity) },
                             onTouchpadMove = { dx, dy ->
-                                if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
-                                    onHidMouseMove(dx, dy, 0)
-                                } else if (effectiveTransport == ControlTransport.SCRCPY) {
-                                    onScrcpyMouseMove(dx, dy, 0)
+                                when (effectiveTransport) {
+                                    ControlTransport.BLUETOOTH_HID -> onHidMouseMove(dx, dy, 0)
+                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseMove(dx, dy, 0)
+                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse ($dx,$dy)")
                                 }
                             },
                             onTouchpadClick = {
-                                if (effectiveTransport == ControlTransport.BLUETOOTH_HID) {
-                                    onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
-                                } else if (effectiveTransport == ControlTransport.SCRCPY) {
-                                    onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
-                                } else {
-                                    gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
-                                    gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
+                                when (effectiveTransport) {
+                                    ControlTransport.BLUETOOTH_HID -> onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
+                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
+                                    ControlTransport.REMOTE_DESKTOP -> {
+                                        gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
+                                        gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
+                                    }
                                 }
                             },
                             macros = settings.gamepadMacros,
@@ -549,41 +555,55 @@ internal fun ControlPinnedActiveStage(
             }
 
             ControlPane.KEYBOARD -> {
-                ControlKeyboardPane(
-                    isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
-                    keyboardMechanicalMode = keyboardMechanicalMode,
-                    keyboardT9Mode = keyboardT9Mode,
-                    onSelectKeyboardMode = onSelectKeyboardMode,
-                    t9Language = t9Language,
-                    onSelectT9Language = onSelectT9Language,
-                    keyboardTuneExpanded = keyboardTuneExpanded,
-                    mechSwitchSound = mechSwitchSound,
-                    onSelectSound = onSelectSound,
-                    mechKeycapTheme = mechKeycapTheme,
-                    onSelectTheme = onSelectTheme,
-                    showModifiers = settings.showKeyboardModifiers,
-                    onToggleShowModifiers = onSetShowKeyboardModifiers,
-                    onSendKey = { hidUsage, hidMods, adbKey ->
-                        when (effectiveTransport) {
-                            ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
-                            ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
-                                onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
-                            } else if (adbKey != null) {
-                                onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
-                            }
-                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
+                val kbKeyDispatch: (Byte?, Byte, Int?) -> Unit = { hidUsage, hidMods, adbKey ->
+                    when (effectiveTransport) {
+                        ControlTransport.BLUETOOTH_HID -> if (hidUsage != null) onHidKeyTap(hidUsage, hidMods)
+                        ControlTransport.REMOTE_DESKTOP -> if (hidUsage != null) {
+                            onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${hidMods.toInt() and 0xFF}")
+                        } else if (adbKey != null) {
+                            onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
                         }
-                    },
-                    onSendText = { payload ->
-                        when (effectiveTransport) {
-                            ControlTransport.BLUETOOTH_HID -> onHidText(payload)
-                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
-                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
-                        }
-                    },
-                    onRequestLandscape = onRequestLandscape,
-                    onSwitchToLive = onSwitchToLiveKeyboard
-                )
+                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
+                    }
+                }
+                when (keyboardLayout) {
+                    com.example.ui.components.KeyboardLayoutVariant.ARROWS -> {
+                        KeyboardArrowsDeck(onSendKey = kbKeyDispatch)
+                    }
+                    com.example.ui.components.KeyboardLayoutVariant.FKEYS -> {
+                        KeyboardFKeysDeck(onSendKey = kbKeyDispatch)
+                    }
+                    com.example.ui.components.KeyboardLayoutVariant.NUMPAD -> {
+                        KeyboardStandaloneNumpadDeck(onSendKey = kbKeyDispatch)
+                    }
+                    else -> {
+                        ControlKeyboardPane(
+                            isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
+                            keyboardMechanicalMode = keyboardMechanicalMode,
+                            keyboardT9Mode = keyboardT9Mode,
+                            onSelectKeyboardMode = onSelectKeyboardMode,
+                            t9Language = t9Language,
+                            onSelectT9Language = onSelectT9Language,
+                            keyboardTuneExpanded = keyboardTuneExpanded,
+                            mechSwitchSound = mechSwitchSound,
+                            onSelectSound = onSelectSound,
+                            mechKeycapTheme = mechKeycapTheme,
+                            onSelectTheme = onSelectTheme,
+                            showModifiers = settings.showKeyboardModifiers,
+                            onToggleShowModifiers = onSetShowKeyboardModifiers,
+                            onSendKey = kbKeyDispatch,
+                            onSendText = { payload ->
+                                when (effectiveTransport) {
+                                    ControlTransport.BLUETOOTH_HID -> onHidText(payload)
+                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
+                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
+                                }
+                            },
+                            onRequestLandscape = onRequestLandscape,
+                            onSwitchToLive = onSwitchToLiveKeyboard
+                        )
+                    }
+                }
             }
 
             ControlPane.MEDIA -> {
@@ -608,7 +628,8 @@ internal fun ControlPinnedActiveStage(
                     scrollSpeed = multimediaScrollSpeed,
                     onScrollSpeedChange = onMultimediaScrollSpeedChange,
                     tuneExpanded = mediaTuneExpanded,
-                    onToggleTuneExpanded = onToggleMediaTuneExpanded
+                    onToggleTuneExpanded = onToggleMediaTuneExpanded,
+                    mediaLayout = mediaLayout
                 )
             }
         }

@@ -56,6 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.hid.BluetoothHidController
 import com.example.core.hid.BluetoothHidState
@@ -276,6 +277,7 @@ fun ControlScreen(
     val onScrcpyBackOrWake = callbacks.onScrcpyBackOrWake
     val onAutoReconnectHid = callbacks.onAutoReconnectHid
     val onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings
+    val onOpenConnectionHub = callbacks.onOpenConnectionHub
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     var selectedRdModeId by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT.id) }
     val availableRdModes = remember(enabledRemoteDesktopModes) {
@@ -348,6 +350,16 @@ fun ControlScreen(
     var mechSwitchSound by remember { mutableStateOf(com.example.ui.components.MechSwitchSound.MX_BROWN) }
     var mechKeycapTheme by remember { mutableStateOf(com.example.ui.components.MechKeycapTheme.BLUSH) }
     var mediaMultimediaMode by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val dock = context.applicationContext as? com.example.DockLinkApplication
+    var mouseLayout by remember { mutableStateOf(com.example.ui.components.loadMouseLayoutVariant(context)) }
+    var lastTouchpadLayout by remember { mutableStateOf(com.example.ui.components.loadLastTouchpadVariant(context)) }
+    var keyboardLayout by remember { mutableStateOf(com.example.ui.components.loadKeyboardLayoutVariant(context)) }
+    var mediaLayout by remember { mutableStateOf(com.example.ui.components.loadMediaLayoutVariant(context)) }
+    var keyboardQuickSlots by remember { mutableStateOf(com.example.ui.components.loadKeyboardQuickSlots(context)) }
+    var mediaQuickSlots by remember { mutableStateOf(com.example.ui.components.loadMediaQuickSlots(context)) }
+    var showKeyboardSlotsDialog by remember { mutableStateOf(false) }
+    var showMediaSlotsDialog by remember { mutableStateOf(false) }
     var mediaTuneExpanded by remember { mutableStateOf(false) }
     var multimediaPointerSpeed by remember { mutableFloatStateOf(1.0f) }
     var multimediaScrollSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -499,8 +511,15 @@ fun ControlScreen(
     var shiftHeld by remember { mutableStateOf(false) }
     var metaHeld by remember { mutableStateOf(false) }
 
-    val context = LocalContext.current
-    val dock = context.applicationContext as? com.example.DockLinkApplication
+    LaunchedEffect(effectiveTransport, adbState, activePane) {
+        if (effectiveTransport == ControlTransport.SCRCPY &&
+            adbState == AdbConnectionState.CONNECTED &&
+            (activePane == ControlPane.TRACKPAD || activePane == ControlPane.MEDIA) &&
+            dock?.scrcpyClient?.isControlSocketConnected() != true
+        ) {
+            onConnectScrcpyControl()
+        }
+    }
     val selectedTarget = when (shareTarget) {
         ShareInputTarget.BLUETOOTH_HID -> hidState.connectedHostAddress
         ShareInputTarget.MOONLIGHT -> if (moonlightSessionState.enetConnected) sunshineHost else null
@@ -737,25 +756,13 @@ fun ControlScreen(
         settings.gamepadHidProfile,
         bluetooth
     ) {
-        val override = specialistSlotOverride
-        when {
-            override != null -> override
-            bluetooth && settings.gamepadHidProfile == HidControllerProfile.BUTTON_BOX ->
-                com.example.ui.components.GamepadQuickSlot.BUTTON_BOX
-            bluetooth && settings.gamepadHidProfile == HidControllerProfile.FLIGHT_STICK ->
-                com.example.ui.components.GamepadQuickSlot.FLIGHT
-            bluetooth && settings.gamepadHidProfile == HidControllerProfile.RACING_WHEEL ->
-                com.example.ui.components.GamepadQuickSlot.WHEEL
-            settings.gamepadGeometryLayout == com.example.data.GamepadGeometryLayout.ARCADE_6 ->
-                com.example.ui.components.GamepadQuickSlot.ARCADE
-            settings.gamepadGeometryLayout == com.example.data.GamepadGeometryLayout.RETRO ->
-                com.example.ui.components.GamepadQuickSlot.RETRO
-            else -> when (settings.gamepadStyle) {
-                GamepadStyle.XBOX -> com.example.ui.components.GamepadQuickSlot.XBOX
-                GamepadStyle.NINTENDO -> com.example.ui.components.GamepadQuickSlot.SWITCH
-                GamepadStyle.DUALSENSE -> com.example.ui.components.GamepadQuickSlot.DUALSENSE
-            }
-        }
+        resolveActiveGamepadQuickSlot(
+            specialistSlotOverride = specialistSlotOverride,
+            style = settings.gamepadStyle,
+            geometry = settings.gamepadGeometryLayout,
+            hidProfile = settings.gamepadHidProfile,
+            bluetooth = bluetooth
+        )
     }
 
     val applyGamepadQuickSlot: (com.example.ui.components.GamepadQuickSlot) -> Unit = { slot ->
@@ -829,14 +836,11 @@ fun ControlScreen(
         ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> activeAdbProfile?.displayName ?: connectedEndpoint
     }
 
-    ControlDialogsHost(
+    ControlDialogsLauncher(
         context = context,
+        callbacks = callbacks,
         pendingHidProfileSwitch = pendingHidProfileSwitch,
-        onDismissHidProfileSwitch = { pendingHidProfileSwitch = null },
-        onConfirmHidProfileSwitch = { targetProfile ->
-            pendingHidProfileSwitch = null
-            onSetGamepadHidProfile(targetProfile)
-        },
+        onClearPendingHidProfileSwitch = { pendingHidProfileSwitch = null },
         showGamepadCustomize = showGamepadCustomize,
         onDismissGamepadCustomize = { showGamepadCustomize = false },
         vnc = vnc,
@@ -849,60 +853,34 @@ fun ControlScreen(
         moonlightVPlusConfig = moonlightVPlusConfig,
         dsuServerStatus = dsuServerStatus,
         activeControllerProfileName = activeControllerProfileName,
-        onSetGamepadAppearance = onSetGamepadAppearance,
-        onSetGamepadVibrationIntensity = onSetGamepadVibrationIntensity,
-        onTestGamepadVibration = onTestGamepadVibration,
-        onSetGamepadStyle = onSetGamepadStyle,
-        onSetGamepadLayoutConfig = onSetGamepadLayoutConfig,
-        onSetGamepadGyro = onSetGamepadGyro,
-        onSetGamepadGyroTarget = onSetGamepadGyroTarget,
-        onSetGamepadAnalogTriggers = onSetGamepadAnalogTriggers,
-        onSetGamepadDigitalTriggerButtons = onSetGamepadDigitalTriggerButtons,
-        onSetGamepadReportIntervalMs = onSetGamepadReportIntervalMs,
-        onSetGamepadFreeSticks = onSetGamepadFreeSticks,
-        onSetGamepadAbxyHoldLock = onSetGamepadAbxyHoldLock,
-        onSetGamepadStickClickL3R3 = onSetGamepadStickClickL3R3,
-        onSetGamepadDsuServerEnabled = onSetGamepadDsuServerEnabled,
-        onSetGamepadHidProfile = onSetGamepadHidProfile,
-        onPromptHidProfileSwitch = { nextProfile -> pendingHidProfileSwitch = nextProfile },
-        onSetGamepadButtonBoxCount = onSetGamepadButtonBoxCount,
-        onSetGamepadShowReadouts = onSetGamepadShowReadouts,
-        onAddGamepadMacro = onAddGamepadMacro,
-        onRenameGamepadMacro = onRenameGamepadMacro,
-        onToggleGamepadMacroTurbo = onToggleGamepadMacroTurbo,
-        onDeleteGamepadMacro = onDeleteGamepadMacro,
-        onApplyGamepadGenrePreset = onApplyGamepadGenrePreset,
-        onSetGamepadGeometryLayout = onSetGamepadGeometryLayout,
-        onSaveGamepadSpecialistSubModes = onSaveGamepadSpecialistSubModes,
+        onPromptHidProfileSwitch = { pendingHidProfileSwitch = it },
         onEnterEditLayoutMode = {
             activePane = ControlPane.GAMEPAD
             editGamepadLayoutMode = true
         },
-        onResetGamepadCustomization = onResetGamepadCustomization,
         showMediaMacrosDialog = showMediaMacrosDialog,
         onDismissMediaMacrosDialog = { showMediaMacrosDialog = false },
-        onAddMediaMacro = onAddMediaMacro,
-        onUpdateMediaMacro = onUpdateMediaMacro,
-        onDeleteMediaMacro = onDeleteMediaMacro,
-        onResetMediaMacros = onResetMediaMacros,
         showMediaQuickKeyboard = showMediaQuickKeyboard,
         onDismissMediaQuickKeyboard = { showMediaQuickKeyboard = false },
         effectiveTransport = effectiveTransport,
         effectiveRdMode = effectiveRdMode,
-        onHidText = onHidText,
-        onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
-        onAdbText = onAdbText,
         onSendKeyWithStickyMods = ::sendKeyWithStickyMods,
         showRadialMenu = showRadialMenu,
         onDismissRadialMenu = { showRadialMenu = false },
         octagonalStickGate = octagonalStickGate,
         onToggleOctagonalStickGate = { octagonalStickGate = !octagonalStickGate },
-        onHidKeyTap = onHidKeyTap,
-        onAdbKey = onAdbKey,
         showGamepadSlotsDialog = showGamepadSlotsDialog,
         gamepadQuickSlots = gamepadQuickSlots,
         onSaveGamepadQuickSlots = { gamepadQuickSlots = it },
-        onDismissGamepadSlotsDialog = { showGamepadSlotsDialog = false }
+        onDismissGamepadSlotsDialog = { showGamepadSlotsDialog = false },
+        showKeyboardSlotsDialog = showKeyboardSlotsDialog,
+        keyboardQuickSlots = keyboardQuickSlots,
+        onSaveKeyboardQuickSlots = { keyboardQuickSlots = it },
+        onDismissKeyboardSlotsDialog = { showKeyboardSlotsDialog = false },
+        showMediaSlotsDialog = showMediaSlotsDialog,
+        mediaQuickSlots = mediaQuickSlots,
+        onSaveMediaQuickSlots = { mediaQuickSlots = it },
+        onDismissMediaSlotsDialog = { showMediaSlotsDialog = false }
     )
 
     if (showShareInputScreen) {
@@ -934,7 +912,8 @@ fun ControlScreen(
     }
 
     if (isFullScreen) {
-        ControlFullScreenStage(
+        ControlFullScreenLauncher(
+            callbacks = callbacks,
             activePane = activePane,
             gamepadState = gamepadState,
             effectiveTransport = effectiveTransport,
@@ -951,19 +930,7 @@ fun ControlScreen(
             fullScreenLandscapeLocked = fullScreenLandscapeLocked,
             editGamepadLayoutMode = editGamepadLayoutMode,
             onEditGamepadLayoutModeChange = { editGamepadLayoutMode = it },
-            onSetGamepadControlOffsets = onSetGamepadControlOffsets,
-            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
-            onHidWheelReport = onHidWheelReport,
-            onHidFlightReport = onHidFlightReport,
-            onHidMotionReport = onHidMotionReport,
-            onHidButtonBoxReport = onHidButtonBoxReport,
-            onHidAdvancedExtras = onHidAdvancedExtras,
-            onHidAdvancedGyroAxes = onHidAdvancedGyroAxes,
-            onResetHidGamepad = onResetHidGamepad,
             onCycleStyle = cycleGamepadStyle,
-            onSetGamepadGyro = onSetGamepadGyro,
-            onHidMouseMove = onHidMouseMove,
-            onHidMouseClick = onHidMouseClick,
             onShowGamepadCustomize = { showGamepadCustomize = true },
             onToggleAmoled = {
                 val next = !amoledBlack
@@ -995,14 +962,6 @@ fun ControlScreen(
             effectiveMouseClick = effectiveMouseClick,
             effectiveSetMouseButton = effectiveSetMouseButton,
             effectiveZoomWheel = effectiveZoomWheel,
-            onAdbTap = onAdbTap,
-            onAdbSwipe = onAdbSwipe,
-            onSetShowKeyboardModifiers = onSetShowKeyboardModifiers,
-            onHidText = onHidText,
-            onAdbText = onAdbText,
-            onHidKeyTap = onHidKeyTap,
-            onAdbKey = onAdbKey,
-            onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
             keyboardMechanicalMode = keyboardMechanicalMode,
             onKeyboardMechanicalModeChange = {
                 keyboardMechanicalMode = it
@@ -1021,9 +980,7 @@ fun ControlScreen(
             onMechSwitchSoundChange = { mechSwitchSound = it },
             mechKeycapTheme = mechKeycapTheme,
             onMechKeycapThemeChange = { mechKeycapTheme = it },
-            onHidConsumerKey = onHidConsumerKey,
             onSendKeyWithStickyMods = ::sendKeyWithStickyMods,
-            onExecuteMediaMacro = onExecuteMediaMacro,
             onShowMediaMacrosDialog = { showMediaMacrosDialog = true },
             onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true },
             mediaMultimediaMode = mediaMultimediaMode,
@@ -1039,7 +996,9 @@ fun ControlScreen(
 
     var speedPanelExpanded by remember { mutableStateOf(false) }
 
-    ControlMainDeckShell(
+    ControlDeckLauncher(
+        context = context,
+        callbacks = callbacks,
         transport = transport,
         availableTransports = availableTransports,
         onSelectTransport = { selected ->
@@ -1056,7 +1015,6 @@ fun ControlScreen(
         availableRdModes = availableRdModes,
         effectiveRdMode = effectiveRdMode,
         onSelectRdModeId = { selectedRdModeId = it },
-        onOpenRemoteDesktopTab = onOpenRemoteDesktopTab,
         effectiveTransport = effectiveTransport,
         effectiveHidProfile = effectiveHidProfile,
         bluetooth = bluetooth,
@@ -1073,33 +1031,18 @@ fun ControlScreen(
         connectedEndpoint = connectedEndpoint,
         availableShareTargets = availableShareTargets,
         shareTarget = shareTarget,
-        onSelectShareTarget = { callbacks.onSelectShareInputTarget(it) },
         selectedTarget = selectedTarget,
         sharing = sharing,
         padDevices = padDevices,
         source = source,
-        onToggleSharedPad = { id -> callbacks.onToggleShareInputPad(id) },
         streamConfig = streamConfig,
         streamTelemetry = streamTelemetry,
-        onUpdateStreamConfig = onUpdateStreamConfig,
-        onStartInputPassthrough = onStartInputPassthrough,
-        onStopInputPassthrough = onStopInputPassthrough,
         gamepadState = gamepadState,
         octagonalStickGate = octagonalStickGate,
         editGamepadLayoutMode = editGamepadLayoutMode,
         onEditGamepadLayoutModeChange = { editGamepadLayoutMode = it },
-        onSetGamepadControlOffsets = onSetGamepadControlOffsets,
-        onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
-        onHidWheelReport = onHidWheelReport,
-        onHidFlightReport = onHidFlightReport,
-        onHidMotionReport = onHidMotionReport,
-        onHidButtonBoxReport = onHidButtonBoxReport,
-        onHidAdvancedExtras = onHidAdvancedExtras,
-        onHidAdvancedGyroAxes = onHidAdvancedGyroAxes,
-        onResetHidGamepad = onResetHidGamepad,
         cycleGamepadStyle = cycleGamepadStyle,
         selectGamepadStyle = selectGamepadStyle,
-        onSetGamepadGyro = onSetGamepadGyro,
         onShowGamepadCustomize = { showGamepadCustomize = true },
         activeGamepadQuickSlot = activeGamepadQuickSlot,
         gamepadQuickSlots = gamepadQuickSlots,
@@ -1126,9 +1069,6 @@ fun ControlScreen(
             showPhysicalButtons = next
             onSetShowTrackpadButtons(next)
         },
-        onSetNaturalScroll = onSetNaturalScroll,
-        onSetVolumeKeyClickMode = onSetVolumeKeyClickMode,
-        onSetTrackpadAccelCurve = onSetTrackpadAccelCurve,
         onRecenterAirMouse = {
             sensorController.recenter()
             recenteredFeedbackNonce += 1
@@ -1148,14 +1088,6 @@ fun ControlScreen(
         effectiveMouseClick = effectiveMouseClick,
         effectiveSetMouseButton = effectiveSetMouseButton,
         effectiveZoomWheel = effectiveZoomWheel,
-        onHidMouseMove = onHidMouseMove,
-        onHidMouseClick = onHidMouseClick,
-        onScrcpyMouseMove = onScrcpyMouseMove,
-        onScrcpyMouseClick = onScrcpyMouseClick,
-        onAdbTap = onAdbTap,
-        onAdbSwipe = onAdbSwipe,
-        onAdbKey = onAdbKey,
-        onAdbText = onAdbText,
         ctrlHeld = ctrlHeld,
         altHeld = altHeld,
         shiftHeld = shiftHeld,
@@ -1187,21 +1119,6 @@ fun ControlScreen(
         onSelectSound = { mechSwitchSound = it },
         mechKeycapTheme = mechKeycapTheme,
         onSelectTheme = { mechKeycapTheme = it },
-        onSetShowKeyboardModifiers = onSetShowKeyboardModifiers,
-        onHidKeyTap = onHidKeyTap,
-        onHidText = onHidText,
-        onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
-        onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
-        onEnableHid = onEnableHid,
-        onDisconnectHost = onDisconnectHost,
-        onMakeDiscoverable = onMakeDiscoverable,
-        onRefreshHosts = onRefreshHosts,
-        onOpenBluetoothSettings = onOpenBluetoothSettings,
-        onConnectHost = onConnectHost,
-        onConnectScrcpyControl = onConnectScrcpyControl,
-        onScrcpyExpandNotifs = onScrcpyExpandNotifs,
-        onScrcpyRotate = onScrcpyRotate,
-        onScrcpyBackOrWake = onScrcpyBackOrWake,
         onEnterFullScreen = {
             val lockLandscape = activePane == ControlPane.KEYBOARD &&
                 keyboardMechanicalMode && !keyboardT9Mode
@@ -1214,8 +1131,6 @@ fun ControlScreen(
             enteredFullScreenByRotation = false
             onFullScreenChanged(true, true)
         },
-        onHidConsumerKey = onHidConsumerKey,
-        onExecuteMediaMacro = onExecuteMediaMacro,
         onShowMediaMacrosDialog = { showMediaMacrosDialog = true },
         onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true },
         mediaMultimediaMode = mediaMultimediaMode,
@@ -1230,11 +1145,650 @@ fun ControlScreen(
         onShowTerminalOverlayChange = { showTerminalOverlay = it },
         terminalLines = terminalLines,
         termuxInstalled = termuxInstalled,
-        onRunTerminalCommand = onRunTerminalCommand,
-        onOpenTermux = onOpenTermux,
-        onOpenShareInput = { showShareInputScreen = true }
+        onOpenShareInput = { showShareInputScreen = true },
+        mouseLayout = mouseLayout,
+        onSelectMouseLayout = { variant ->
+            mouseLayout = variant
+            if (variant.isTouchpadOption) {
+                lastTouchpadLayout = variant
+            }
+            airMouseMode = variant == com.example.ui.components.MouseLayoutVariant.AIR_MOUSE
+            com.example.ui.components.saveMouseLayoutVariant(context, variant)
+        },
+        onToggleMouseMode = {
+            val next = if (airMouseMode || mouseLayout == com.example.ui.components.MouseLayoutVariant.AIR_MOUSE) {
+                lastTouchpadLayout
+            } else {
+                com.example.ui.components.MouseLayoutVariant.AIR_MOUSE
+            }
+            mouseLayout = next
+            airMouseMode = next == com.example.ui.components.MouseLayoutVariant.AIR_MOUSE
+            com.example.ui.components.saveMouseLayoutVariant(context, next)
+        },
+        keyboardLayout = keyboardLayout,
+        keyboardQuickSlots = keyboardQuickSlots,
+        onCycleKeyboardSlot = {
+            val slots = keyboardQuickSlots.ifEmpty { com.example.ui.components.KeyboardLayoutVariant.DEFAULT_SLOTS }
+            val idx = slots.indexOf(keyboardLayout)
+            val next = slots[(idx + 1) % slots.size]
+            keyboardLayout = next
+            keyboardMechanicalMode = next == com.example.ui.components.KeyboardLayoutVariant.MECHANICAL ||
+                next == com.example.ui.components.KeyboardLayoutVariant.T9
+            keyboardT9Mode = next == com.example.ui.components.KeyboardLayoutVariant.T9
+            com.example.ui.components.saveKeyboardLayoutVariant(context, next)
+        },
+        onOpenKeyboardSlots = { showKeyboardSlotsDialog = true },
+        onSelectKeyboardLayout = { variant ->
+            keyboardLayout = variant
+            keyboardMechanicalMode = variant == com.example.ui.components.KeyboardLayoutVariant.MECHANICAL ||
+                variant == com.example.ui.components.KeyboardLayoutVariant.T9
+            keyboardT9Mode = variant == com.example.ui.components.KeyboardLayoutVariant.T9
+            com.example.ui.components.saveKeyboardLayoutVariant(context, variant)
+        },
+        mediaLayout = mediaLayout,
+        mediaQuickSlots = mediaQuickSlots,
+        onCycleMediaSlot = {
+            val slots = mediaQuickSlots.ifEmpty { com.example.ui.components.MediaLayoutVariant.DEFAULT_SLOTS }
+            val idx = slots.indexOf(mediaLayout)
+            val next = slots[(idx + 1) % slots.size]
+            mediaLayout = next
+            mediaMultimediaMode = next == com.example.ui.components.MediaLayoutVariant.MULTIMEDIA
+            com.example.ui.components.saveMediaLayoutVariant(context, next)
+        },
+        onOpenMediaSlots = { showMediaSlotsDialog = true },
+        onSelectMediaLayout = { variant ->
+            mediaLayout = variant
+            mediaMultimediaMode = variant == com.example.ui.components.MediaLayoutVariant.MULTIMEDIA
+            com.example.ui.components.saveMediaLayoutVariant(context, variant)
+        }
     )
 }
+
+@Composable
+private fun ControlDeckLauncher(
+    context: android.content.Context,
+    callbacks: ControlScreenCallbacks,
+    transport: ControlTransport,
+    availableTransports: List<ControlTransport>,
+    onSelectTransport: (ControlTransport) -> Unit,
+    connectionExpanded: Boolean,
+    onConnectionExpandedChange: (Boolean) -> Unit,
+    activePane: ControlPane,
+    panes: List<ControlPane>,
+    onSelectPane: (ControlPane) -> Unit,
+    availableRdModes: List<RemoteMode>,
+    effectiveRdMode: RemoteMode,
+    onSelectRdModeId: (String) -> Unit,
+    effectiveTransport: ControlTransport,
+    effectiveHidProfile: HidControllerProfile,
+    bluetooth: Boolean,
+    analog: Boolean,
+    useRelativeMouse: Boolean,
+    settings: DockSettings,
+    moonlightVPlusConfig: MoonlightVPlusConfig,
+    moonlightSessionState: MoonlightSessionState,
+    vncSessionState: VncSessionState,
+    sunshineHost: String,
+    dsuServerStatus: DsuServerStatus,
+    hidState: BluetoothHidState,
+    adbState: AdbConnectionState,
+    connectedEndpoint: String?,
+    availableShareTargets: List<ShareInputTarget>,
+    shareTarget: ShareInputTarget,
+    selectedTarget: String?,
+    sharing: Boolean,
+    padDevices: List<Pair<Int, String>>,
+    source: Int?,
+    streamConfig: StreamConfig,
+    streamTelemetry: StreamTelemetry,
+    gamepadState: com.example.ui.components.VirtualGamepadControllerState,
+    octagonalStickGate: Boolean,
+    editGamepadLayoutMode: Boolean,
+    onEditGamepadLayoutModeChange: (Boolean) -> Unit,
+    cycleGamepadStyle: () -> Unit,
+    selectGamepadStyle: (GamepadStyle) -> Unit,
+    onShowGamepadCustomize: () -> Unit,
+    activeGamepadQuickSlot: com.example.ui.components.GamepadQuickSlot,
+    gamepadQuickSlots: List<com.example.ui.components.GamepadQuickSlot>,
+    onCycleGamepadSlot: () -> Unit,
+    onApplyGamepadSlot: (com.example.ui.components.GamepadQuickSlot) -> Unit,
+    onOpenGamepadSlots: () -> Unit,
+    airMouseMode: Boolean,
+    onAirMouseModeChange: (Boolean) -> Unit,
+    airMouseSensitivity: Float,
+    onAirMouseSensitivityChange: (Float) -> Unit,
+    trackpadSensitivity: Float,
+    onTrackpadSensitivityChange: (Float) -> Unit,
+    speedPanelExpanded: Boolean,
+    onSpeedPanelExpandedChange: (Boolean) -> Unit,
+    showPhysicalButtons: Boolean,
+    onTogglePhysicalButtons: () -> Unit,
+    onRecenterAirMouse: () -> Unit,
+    dragLocked: Boolean,
+    onUnlockDrag: () -> Unit,
+    longPressHeld: Boolean,
+    onLongPressHeldChange: (Boolean) -> Unit,
+    touchpadLeftHeld: Boolean,
+    onTouchpadLeftHeldChange: (Boolean) -> Unit,
+    airMouseLeftHeld: Boolean,
+    onAirMouseLeftHeldChange: (Boolean) -> Unit,
+    volumeLeftPressed: Boolean,
+    volumeRightPressed: Boolean,
+    showRecenteredBadge: Boolean,
+    effectiveMouseMove: (Int, Int, Int) -> Unit,
+    effectiveMouseClick: (Int) -> Unit,
+    effectiveSetMouseButton: (Int, Boolean) -> Unit,
+    effectiveZoomWheel: (Int) -> Unit,
+    ctrlHeld: Boolean,
+    altHeld: Boolean,
+    shiftHeld: Boolean,
+    metaHeld: Boolean,
+    onToggleCtrl: () -> Unit,
+    onToggleAlt: () -> Unit,
+    onToggleShift: () -> Unit,
+    onToggleMeta: () -> Unit,
+    onSendKeyWithStickyMods: (Byte, Int?) -> Unit,
+    onOpenRadialMenu: () -> Unit,
+    keyboardMechanicalMode: Boolean,
+    keyboardT9Mode: Boolean,
+    onToggleKeyboardMode: () -> Unit,
+    onSelectKeyboardMode: (com.example.ui.components.DockKeyboardMode) -> Unit,
+    t9Language: com.example.ui.components.T9Language,
+    onSelectT9Language: (com.example.ui.components.T9Language) -> Unit,
+    keyboardTuneExpanded: Boolean,
+    onToggleKeyboardTuneExpanded: () -> Unit,
+    mechSwitchSound: com.example.ui.components.MechSwitchSound,
+    onSelectSound: (com.example.ui.components.MechSwitchSound) -> Unit,
+    mechKeycapTheme: com.example.ui.components.MechKeycapTheme,
+    onSelectTheme: (com.example.ui.components.MechKeycapTheme) -> Unit,
+    onEnterFullScreen: () -> Unit,
+    onRequestLandscape: () -> Unit,
+    onShowMediaMacrosDialog: () -> Unit,
+    onShowMediaQuickKeyboard: () -> Unit,
+    mediaMultimediaMode: Boolean,
+    onSetMediaMode: (Boolean) -> Unit,
+    multimediaPointerSpeed: Float,
+    onMultimediaPointerSpeedChange: (Float) -> Unit,
+    multimediaScrollSpeed: Float,
+    onMultimediaScrollSpeedChange: (Float) -> Unit,
+    mediaTuneExpanded: Boolean,
+    onToggleMediaTuneExpanded: () -> Unit,
+    showTerminalOverlay: Boolean,
+    onShowTerminalOverlayChange: (Boolean) -> Unit,
+    terminalLines: List<String>,
+    termuxInstalled: Boolean,
+    onOpenShareInput: () -> Unit,
+    mouseLayout: com.example.ui.components.MouseLayoutVariant,
+    onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit,
+    onToggleMouseMode: () -> Unit,
+    keyboardLayout: com.example.ui.components.KeyboardLayoutVariant,
+    keyboardQuickSlots: List<com.example.ui.components.KeyboardLayoutVariant>,
+    onCycleKeyboardSlot: () -> Unit,
+    onOpenKeyboardSlots: () -> Unit,
+    onSelectKeyboardLayout: (com.example.ui.components.KeyboardLayoutVariant) -> Unit,
+    mediaLayout: com.example.ui.components.MediaLayoutVariant,
+    mediaQuickSlots: List<com.example.ui.components.MediaLayoutVariant>,
+    onCycleMediaSlot: () -> Unit,
+    onOpenMediaSlots: () -> Unit,
+    onSelectMediaLayout: (com.example.ui.components.MediaLayoutVariant) -> Unit
+) {
+    ControlMainDeckShell(
+        transport = transport,
+        availableTransports = availableTransports,
+        onSelectTransport = onSelectTransport,
+        connectionExpanded = connectionExpanded,
+        onConnectionExpandedChange = onConnectionExpandedChange,
+        activePane = activePane,
+        panes = panes,
+        onSelectPane = onSelectPane,
+        availableRdModes = availableRdModes,
+        effectiveRdMode = effectiveRdMode,
+        onSelectRdModeId = onSelectRdModeId,
+        onOpenRemoteDesktopTab = callbacks.onOpenRemoteDesktopTab,
+        effectiveTransport = effectiveTransport,
+        effectiveHidProfile = effectiveHidProfile,
+        bluetooth = bluetooth,
+        analog = analog,
+        useRelativeMouse = useRelativeMouse,
+        settings = settings,
+        moonlightVPlusConfig = moonlightVPlusConfig,
+        moonlightSessionState = moonlightSessionState,
+        vncSessionState = vncSessionState,
+        sunshineHost = sunshineHost,
+        dsuServerStatus = dsuServerStatus,
+        hidState = hidState,
+        adbState = adbState,
+        connectedEndpoint = connectedEndpoint,
+        availableShareTargets = availableShareTargets,
+        shareTarget = shareTarget,
+        onSelectShareTarget = { callbacks.onSelectShareInputTarget(it) },
+        selectedTarget = selectedTarget,
+        sharing = sharing,
+        padDevices = padDevices,
+        source = source,
+        onToggleSharedPad = { id -> callbacks.onToggleShareInputPad(id) },
+        streamConfig = streamConfig,
+        streamTelemetry = streamTelemetry,
+        onUpdateStreamConfig = callbacks.onUpdateStreamConfig,
+        onStartInputPassthrough = callbacks.onStartInputPassthrough,
+        onStopInputPassthrough = callbacks.onStopInputPassthrough,
+        gamepadState = gamepadState,
+        octagonalStickGate = octagonalStickGate,
+        editGamepadLayoutMode = editGamepadLayoutMode,
+        onEditGamepadLayoutModeChange = onEditGamepadLayoutModeChange,
+        onSetGamepadControlOffsets = callbacks.onSetGamepadControlOffsets,
+        onRenameButtonBoxLabel = callbacks.onSetGamepadButtonBoxLabel,
+        onHidWheelReport = callbacks.onHidWheelReport,
+        onHidFlightReport = callbacks.onHidFlightReport,
+        onHidMotionReport = callbacks.onHidMotionReport,
+        onHidButtonBoxReport = callbacks.onHidButtonBoxReport,
+        onHidAdvancedExtras = callbacks.onHidAdvancedExtras,
+        onHidAdvancedGyroAxes = callbacks.onHidAdvancedGyroAxes,
+        onResetHidGamepad = callbacks.onResetHidGamepad,
+        cycleGamepadStyle = cycleGamepadStyle,
+        selectGamepadStyle = selectGamepadStyle,
+        onSetGamepadGyro = callbacks.onSetGamepadGyro,
+        onShowGamepadCustomize = onShowGamepadCustomize,
+        activeGamepadQuickSlot = activeGamepadQuickSlot,
+        gamepadQuickSlots = gamepadQuickSlots,
+        onCycleGamepadSlot = onCycleGamepadSlot,
+        onApplyGamepadSlot = onApplyGamepadSlot,
+        onOpenGamepadSlots = onOpenGamepadSlots,
+        airMouseMode = airMouseMode,
+        onAirMouseModeChange = onAirMouseModeChange,
+        airMouseSensitivity = airMouseSensitivity,
+        onAirMouseSensitivityChange = onAirMouseSensitivityChange,
+        trackpadSensitivity = trackpadSensitivity,
+        onTrackpadSensitivityChange = onTrackpadSensitivityChange,
+        speedPanelExpanded = speedPanelExpanded,
+        onSpeedPanelExpandedChange = onSpeedPanelExpandedChange,
+        showPhysicalButtons = showPhysicalButtons,
+        onTogglePhysicalButtons = onTogglePhysicalButtons,
+        onSetNaturalScroll = callbacks.onSetNaturalScroll,
+        onSetVolumeKeyClickMode = callbacks.onSetVolumeKeyClickMode,
+        onSetTrackpadAccelCurve = callbacks.onSetTrackpadAccelCurve,
+        onRecenterAirMouse = onRecenterAirMouse,
+        dragLocked = dragLocked,
+        onUnlockDrag = onUnlockDrag,
+        longPressHeld = longPressHeld,
+        onLongPressHeldChange = onLongPressHeldChange,
+        touchpadLeftHeld = touchpadLeftHeld,
+        onTouchpadLeftHeldChange = onTouchpadLeftHeldChange,
+        airMouseLeftHeld = airMouseLeftHeld,
+        onAirMouseLeftHeldChange = onAirMouseLeftHeldChange,
+        volumeLeftPressed = volumeLeftPressed,
+        volumeRightPressed = volumeRightPressed,
+        showRecenteredBadge = showRecenteredBadge,
+        effectiveMouseMove = effectiveMouseMove,
+        effectiveMouseClick = effectiveMouseClick,
+        effectiveSetMouseButton = effectiveSetMouseButton,
+        effectiveZoomWheel = effectiveZoomWheel,
+        onHidMouseMove = callbacks.onHidMouseMove,
+        onHidMouseClick = callbacks.onHidMouseClick,
+        onScrcpyMouseMove = callbacks.onScrcpyMouseMove,
+        onScrcpyMouseClick = callbacks.onScrcpyMouseClick,
+        onAdbTap = callbacks.onAdbTap,
+        onAdbSwipe = callbacks.onAdbSwipe,
+        onAdbKey = callbacks.onAdbKey,
+        onAdbText = callbacks.onAdbText,
+        ctrlHeld = ctrlHeld,
+        altHeld = altHeld,
+        shiftHeld = shiftHeld,
+        metaHeld = metaHeld,
+        onToggleCtrl = onToggleCtrl,
+        onToggleAlt = onToggleAlt,
+        onToggleShift = onToggleShift,
+        onToggleMeta = onToggleMeta,
+        onSendKeyWithStickyMods = onSendKeyWithStickyMods,
+        onOpenRadialMenu = onOpenRadialMenu,
+        keyboardMechanicalMode = keyboardMechanicalMode,
+        keyboardT9Mode = keyboardT9Mode,
+        onToggleKeyboardMode = onToggleKeyboardMode,
+        onSelectKeyboardMode = onSelectKeyboardMode,
+        t9Language = t9Language,
+        onSelectT9Language = onSelectT9Language,
+        keyboardTuneExpanded = keyboardTuneExpanded,
+        onToggleKeyboardTuneExpanded = onToggleKeyboardTuneExpanded,
+        mechSwitchSound = mechSwitchSound,
+        onSelectSound = onSelectSound,
+        mechKeycapTheme = mechKeycapTheme,
+        onSelectTheme = onSelectTheme,
+        onSetShowKeyboardModifiers = callbacks.onSetShowKeyboardModifiers,
+        onHidKeyTap = callbacks.onHidKeyTap,
+        onHidText = callbacks.onHidText,
+        onUpdateMoonlightVPlusConfig = callbacks.onUpdateMoonlightVPlusConfig,
+        onDispatchRemoteDesktopInput = callbacks.onDispatchRemoteDesktopInput,
+        onEnableHid = callbacks.onEnableHid,
+        onDisconnectHost = callbacks.onDisconnectHost,
+        onMakeDiscoverable = callbacks.onMakeDiscoverable,
+        onRefreshHosts = callbacks.onRefreshHosts,
+        onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings,
+        onOpenConnectionHub = callbacks.onOpenConnectionHub,
+        onConnectHost = callbacks.onConnectHost,
+        onConnectScrcpyControl = callbacks.onConnectScrcpyControl,
+        onScrcpyExpandNotifs = callbacks.onScrcpyExpandNotifs,
+        onScrcpyRotate = callbacks.onScrcpyRotate,
+        onScrcpyBackOrWake = callbacks.onScrcpyBackOrWake,
+        onEnterFullScreen = onEnterFullScreen,
+        onRequestLandscape = onRequestLandscape,
+        onHidConsumerKey = callbacks.onHidConsumerKey,
+        onExecuteMediaMacro = callbacks.onExecuteMediaMacro,
+        onShowMediaMacrosDialog = onShowMediaMacrosDialog,
+        onShowMediaQuickKeyboard = onShowMediaQuickKeyboard,
+        mediaMultimediaMode = mediaMultimediaMode,
+        onSetMediaMode = onSetMediaMode,
+        multimediaPointerSpeed = multimediaPointerSpeed,
+        onMultimediaPointerSpeedChange = onMultimediaPointerSpeedChange,
+        multimediaScrollSpeed = multimediaScrollSpeed,
+        onMultimediaScrollSpeedChange = onMultimediaScrollSpeedChange,
+        mediaTuneExpanded = mediaTuneExpanded,
+        onToggleMediaTuneExpanded = onToggleMediaTuneExpanded,
+        showTerminalOverlay = showTerminalOverlay,
+        onShowTerminalOverlayChange = onShowTerminalOverlayChange,
+        terminalLines = terminalLines,
+        termuxInstalled = termuxInstalled,
+        onRunTerminalCommand = callbacks.onRunTerminalCommand,
+        onOpenTermux = callbacks.onOpenTermux,
+        onOpenShareInput = onOpenShareInput,
+        mouseLayout = mouseLayout,
+        onSelectMouseLayout = onSelectMouseLayout,
+        onToggleMouseMode = onToggleMouseMode,
+        keyboardLayout = keyboardLayout,
+        keyboardQuickSlots = keyboardQuickSlots,
+        onCycleKeyboardSlot = onCycleKeyboardSlot,
+        onOpenKeyboardSlots = onOpenKeyboardSlots,
+        onSelectKeyboardLayout = onSelectKeyboardLayout,
+        mediaLayout = mediaLayout,
+        mediaQuickSlots = mediaQuickSlots,
+        onCycleMediaSlot = onCycleMediaSlot,
+        onOpenMediaSlots = onOpenMediaSlots,
+        onSelectMediaLayout = onSelectMediaLayout
+    )
+}
+
+private fun resolveActiveGamepadQuickSlot(
+    specialistSlotOverride: com.example.ui.components.GamepadQuickSlot?,
+    style: GamepadStyle,
+    geometry: com.example.data.GamepadGeometryLayout,
+    hidProfile: HidControllerProfile,
+    bluetooth: Boolean
+): com.example.ui.components.GamepadQuickSlot = when {
+    specialistSlotOverride != null -> specialistSlotOverride
+    bluetooth && hidProfile == HidControllerProfile.BUTTON_BOX ->
+        com.example.ui.components.GamepadQuickSlot.BUTTON_BOX
+    bluetooth && hidProfile == HidControllerProfile.FLIGHT_STICK ->
+        com.example.ui.components.GamepadQuickSlot.FLIGHT
+    bluetooth && hidProfile == HidControllerProfile.RACING_WHEEL ->
+        com.example.ui.components.GamepadQuickSlot.WHEEL
+    geometry == com.example.data.GamepadGeometryLayout.ARCADE_6 ->
+        com.example.ui.components.GamepadQuickSlot.ARCADE
+    geometry == com.example.data.GamepadGeometryLayout.RETRO ->
+        com.example.ui.components.GamepadQuickSlot.RETRO
+    else -> when (style) {
+        GamepadStyle.XBOX -> com.example.ui.components.GamepadQuickSlot.XBOX
+        GamepadStyle.NINTENDO -> com.example.ui.components.GamepadQuickSlot.SWITCH
+        GamepadStyle.DUALSENSE -> com.example.ui.components.GamepadQuickSlot.DUALSENSE
+    }
+}
+
+@Composable
+private fun ControlDialogsLauncher(
+    context: android.content.Context,
+    callbacks: ControlScreenCallbacks,
+    pendingHidProfileSwitch: HidControllerProfile?,
+    onClearPendingHidProfileSwitch: () -> Unit,
+    showGamepadCustomize: Boolean,
+    onDismissGamepadCustomize: () -> Unit,
+    vnc: Boolean,
+    bluetooth: Boolean,
+    analog: Boolean,
+    moonPad: Boolean,
+    dock: com.example.DockLinkApplication?,
+    hidState: BluetoothHidState,
+    settings: DockSettings,
+    moonlightVPlusConfig: MoonlightVPlusConfig,
+    dsuServerStatus: DsuServerStatus,
+    activeControllerProfileName: String?,
+    onPromptHidProfileSwitch: (HidControllerProfile) -> Unit,
+    onEnterEditLayoutMode: () -> Unit,
+    showMediaMacrosDialog: Boolean,
+    onDismissMediaMacrosDialog: () -> Unit,
+    showMediaQuickKeyboard: Boolean,
+    onDismissMediaQuickKeyboard: () -> Unit,
+    effectiveTransport: ControlTransport,
+    effectiveRdMode: RemoteMode,
+    onSendKeyWithStickyMods: (Byte, Int?) -> Unit,
+    showRadialMenu: Boolean,
+    onDismissRadialMenu: () -> Unit,
+    octagonalStickGate: Boolean,
+    onToggleOctagonalStickGate: () -> Unit,
+    showGamepadSlotsDialog: Boolean,
+    gamepadQuickSlots: List<com.example.ui.components.GamepadQuickSlot>,
+    onSaveGamepadQuickSlots: (List<com.example.ui.components.GamepadQuickSlot>) -> Unit,
+    onDismissGamepadSlotsDialog: () -> Unit,
+    showKeyboardSlotsDialog: Boolean,
+    keyboardQuickSlots: List<com.example.ui.components.KeyboardLayoutVariant>,
+    onSaveKeyboardQuickSlots: (List<com.example.ui.components.KeyboardLayoutVariant>) -> Unit,
+    onDismissKeyboardSlotsDialog: () -> Unit,
+    showMediaSlotsDialog: Boolean,
+    mediaQuickSlots: List<com.example.ui.components.MediaLayoutVariant>,
+    onSaveMediaQuickSlots: (List<com.example.ui.components.MediaLayoutVariant>) -> Unit,
+    onDismissMediaSlotsDialog: () -> Unit
+) {
+    ControlDialogsHost(
+        context = context,
+        pendingHidProfileSwitch = pendingHidProfileSwitch,
+        onDismissHidProfileSwitch = onClearPendingHidProfileSwitch,
+        onConfirmHidProfileSwitch = { targetProfile ->
+            onClearPendingHidProfileSwitch()
+            callbacks.onSetGamepadHidProfile(targetProfile)
+        },
+        showGamepadCustomize = showGamepadCustomize,
+        onDismissGamepadCustomize = onDismissGamepadCustomize,
+        vnc = vnc,
+        bluetooth = bluetooth,
+        analog = analog,
+        moonPad = moonPad,
+        dock = dock,
+        hidState = hidState,
+        settings = settings,
+        moonlightVPlusConfig = moonlightVPlusConfig,
+        dsuServerStatus = dsuServerStatus,
+        activeControllerProfileName = activeControllerProfileName,
+        onSetGamepadAppearance = callbacks.onSetGamepadAppearance,
+        onSetGamepadVibrationIntensity = callbacks.onSetGamepadVibrationIntensity,
+        onTestGamepadVibration = callbacks.onTestGamepadVibration,
+        onSetGamepadStyle = callbacks.onSetGamepadStyle,
+        onSetGamepadLayoutConfig = callbacks.onSetGamepadLayoutConfig,
+        onSetGamepadGyro = callbacks.onSetGamepadGyro,
+        onSetGamepadGyroTarget = callbacks.onSetGamepadGyroTarget,
+        onSetGamepadAnalogTriggers = callbacks.onSetGamepadAnalogTriggers,
+        onSetGamepadDigitalTriggerButtons = callbacks.onSetGamepadDigitalTriggerButtons,
+        onSetGamepadReportIntervalMs = callbacks.onSetGamepadReportIntervalMs,
+        onSetGamepadFreeSticks = callbacks.onSetGamepadFreeSticks,
+        onSetGamepadAbxyHoldLock = callbacks.onSetGamepadAbxyHoldLock,
+        onSetGamepadStickClickL3R3 = callbacks.onSetGamepadStickClickL3R3,
+        onSetGamepadDsuServerEnabled = callbacks.onSetGamepadDsuServerEnabled,
+        onSetGamepadHidProfile = callbacks.onSetGamepadHidProfile,
+        onPromptHidProfileSwitch = onPromptHidProfileSwitch,
+        onSetGamepadButtonBoxCount = callbacks.onSetGamepadButtonBoxCount,
+        onSetGamepadShowReadouts = callbacks.onSetGamepadShowReadouts,
+        onAddGamepadMacro = callbacks.onAddGamepadMacro,
+        onRenameGamepadMacro = callbacks.onRenameGamepadMacro,
+        onToggleGamepadMacroTurbo = callbacks.onToggleGamepadMacroTurbo,
+        onDeleteGamepadMacro = callbacks.onDeleteGamepadMacro,
+        onApplyGamepadGenrePreset = callbacks.onApplyGamepadGenrePreset,
+        onSetGamepadGeometryLayout = callbacks.onSetGamepadGeometryLayout,
+        onSaveGamepadSpecialistSubModes = callbacks.onSaveGamepadSpecialistSubModes,
+        onEnterEditLayoutMode = onEnterEditLayoutMode,
+        onResetGamepadCustomization = callbacks.onResetGamepadCustomization,
+        showMediaMacrosDialog = showMediaMacrosDialog,
+        onDismissMediaMacrosDialog = onDismissMediaMacrosDialog,
+        onAddMediaMacro = callbacks.onAddMediaMacro,
+        onUpdateMediaMacro = callbacks.onUpdateMediaMacro,
+        onDeleteMediaMacro = callbacks.onDeleteMediaMacro,
+        onResetMediaMacros = callbacks.onResetMediaMacros,
+        showMediaQuickKeyboard = showMediaQuickKeyboard,
+        onDismissMediaQuickKeyboard = onDismissMediaQuickKeyboard,
+        effectiveTransport = effectiveTransport,
+        effectiveRdMode = effectiveRdMode,
+        onHidText = callbacks.onHidText,
+        onDispatchRemoteDesktopInput = callbacks.onDispatchRemoteDesktopInput,
+        onAdbText = callbacks.onAdbText,
+        onSendKeyWithStickyMods = onSendKeyWithStickyMods,
+        showRadialMenu = showRadialMenu,
+        onDismissRadialMenu = onDismissRadialMenu,
+        octagonalStickGate = octagonalStickGate,
+        onToggleOctagonalStickGate = onToggleOctagonalStickGate,
+        onHidKeyTap = callbacks.onHidKeyTap,
+        onAdbKey = callbacks.onAdbKey,
+        showGamepadSlotsDialog = showGamepadSlotsDialog,
+        gamepadQuickSlots = gamepadQuickSlots,
+        onSaveGamepadQuickSlots = onSaveGamepadQuickSlots,
+        onDismissGamepadSlotsDialog = onDismissGamepadSlotsDialog,
+        showKeyboardSlotsDialog = showKeyboardSlotsDialog,
+        keyboardQuickSlots = keyboardQuickSlots,
+        onSaveKeyboardQuickSlots = onSaveKeyboardQuickSlots,
+        onDismissKeyboardSlotsDialog = onDismissKeyboardSlotsDialog,
+        showMediaSlotsDialog = showMediaSlotsDialog,
+        mediaQuickSlots = mediaQuickSlots,
+        onSaveMediaQuickSlots = onSaveMediaQuickSlots,
+        onDismissMediaSlotsDialog = onDismissMediaSlotsDialog
+    )
+}
+
+@Composable
+private fun ControlFullScreenLauncher(
+    callbacks: ControlScreenCallbacks,
+    activePane: ControlPane,
+    gamepadState: com.example.ui.components.VirtualGamepadControllerState,
+    effectiveTransport: ControlTransport,
+    effectiveRdMode: RemoteMode,
+    effectiveHidProfile: HidControllerProfile,
+    bluetooth: Boolean,
+    analog: Boolean,
+    useRelativeMouse: Boolean,
+    settings: DockSettings,
+    moonlightVPlusConfig: MoonlightVPlusConfig,
+    dsuServerStatus: DsuServerStatus,
+    octagonalStickGate: Boolean,
+    amoledBlack: Boolean,
+    fullScreenLandscapeLocked: Boolean,
+    editGamepadLayoutMode: Boolean,
+    onEditGamepadLayoutModeChange: (Boolean) -> Unit,
+    onCycleStyle: () -> Unit,
+    onShowGamepadCustomize: () -> Unit,
+    onToggleAmoled: () -> Unit,
+    onToggleRotate: () -> Unit,
+    onExitFullScreen: () -> Unit,
+    onRequestLandscape: () -> Unit,
+    airMouseMode: Boolean,
+    airMouseLeftHeld: Boolean,
+    trackpadSensitivity: Float,
+    dragLocked: Boolean,
+    sensorController: AirMouseSensorController,
+    effectiveMouseMove: (Int, Int, Int) -> Unit,
+    effectiveMouseClick: (Int) -> Unit,
+    effectiveSetMouseButton: (Int, Boolean) -> Unit,
+    effectiveZoomWheel: (Int) -> Unit,
+    keyboardMechanicalMode: Boolean,
+    onKeyboardMechanicalModeChange: (Boolean) -> Unit,
+    keyboardT9Mode: Boolean,
+    onSelectKeyboardMode: (com.example.ui.components.DockKeyboardMode) -> Unit,
+    t9Language: com.example.ui.components.T9Language,
+    onT9LanguageChange: (com.example.ui.components.T9Language) -> Unit,
+    mechSwitchSound: com.example.ui.components.MechSwitchSound,
+    onMechSwitchSoundChange: (com.example.ui.components.MechSwitchSound) -> Unit,
+    mechKeycapTheme: com.example.ui.components.MechKeycapTheme,
+    onMechKeycapThemeChange: (com.example.ui.components.MechKeycapTheme) -> Unit,
+    onSendKeyWithStickyMods: (Byte, Int?) -> Unit,
+    onShowMediaMacrosDialog: () -> Unit,
+    onShowMediaQuickKeyboard: () -> Unit,
+    mediaMultimediaMode: Boolean,
+    multimediaPointerSpeed: Float,
+    onMultimediaPointerSpeedChange: (Float) -> Unit,
+    multimediaScrollSpeed: Float,
+    onMultimediaScrollSpeedChange: (Float) -> Unit,
+    mediaTuneExpanded: Boolean,
+    onToggleMediaTuneExpanded: () -> Unit
+) {
+    ControlFullScreenStage(
+        activePane = activePane,
+        gamepadState = gamepadState,
+        effectiveTransport = effectiveTransport,
+        effectiveRdMode = effectiveRdMode,
+        effectiveHidProfile = effectiveHidProfile,
+        bluetooth = bluetooth,
+        analog = analog,
+        useRelativeMouse = useRelativeMouse,
+        settings = settings,
+        moonlightVPlusConfig = moonlightVPlusConfig,
+        dsuServerStatus = dsuServerStatus,
+        octagonalStickGate = octagonalStickGate,
+        amoledBlack = amoledBlack,
+        fullScreenLandscapeLocked = fullScreenLandscapeLocked,
+        editGamepadLayoutMode = editGamepadLayoutMode,
+        onEditGamepadLayoutModeChange = onEditGamepadLayoutModeChange,
+        onSetGamepadControlOffsets = callbacks.onSetGamepadControlOffsets,
+        onRenameButtonBoxLabel = callbacks.onSetGamepadButtonBoxLabel,
+        onHidWheelReport = callbacks.onHidWheelReport,
+        onHidFlightReport = callbacks.onHidFlightReport,
+        onHidMotionReport = callbacks.onHidMotionReport,
+        onHidButtonBoxReport = callbacks.onHidButtonBoxReport,
+        onHidAdvancedExtras = callbacks.onHidAdvancedExtras,
+        onHidAdvancedGyroAxes = callbacks.onHidAdvancedGyroAxes,
+        onResetHidGamepad = callbacks.onResetHidGamepad,
+        onCycleStyle = onCycleStyle,
+        onSetGamepadGyro = callbacks.onSetGamepadGyro,
+        onHidMouseMove = callbacks.onHidMouseMove,
+        onHidMouseClick = callbacks.onHidMouseClick,
+        onShowGamepadCustomize = onShowGamepadCustomize,
+        onToggleAmoled = onToggleAmoled,
+        onToggleRotate = onToggleRotate,
+        onExitFullScreen = onExitFullScreen,
+        onRequestLandscape = onRequestLandscape,
+        airMouseMode = airMouseMode,
+        airMouseLeftHeld = airMouseLeftHeld,
+        trackpadSensitivity = trackpadSensitivity,
+        dragLocked = dragLocked,
+        sensorController = sensorController,
+        effectiveMouseMove = effectiveMouseMove,
+        effectiveMouseClick = effectiveMouseClick,
+        effectiveSetMouseButton = effectiveSetMouseButton,
+        effectiveZoomWheel = effectiveZoomWheel,
+        onAdbTap = callbacks.onAdbTap,
+        onAdbSwipe = callbacks.onAdbSwipe,
+        onSetShowKeyboardModifiers = callbacks.onSetShowKeyboardModifiers,
+        onHidText = callbacks.onHidText,
+        onAdbText = callbacks.onAdbText,
+        onHidKeyTap = callbacks.onHidKeyTap,
+        onAdbKey = callbacks.onAdbKey,
+        onDispatchRemoteDesktopInput = callbacks.onDispatchRemoteDesktopInput,
+        keyboardMechanicalMode = keyboardMechanicalMode,
+        onKeyboardMechanicalModeChange = onKeyboardMechanicalModeChange,
+        keyboardT9Mode = keyboardT9Mode,
+        onSelectKeyboardMode = onSelectKeyboardMode,
+        t9Language = t9Language,
+        onT9LanguageChange = onT9LanguageChange,
+        mechSwitchSound = mechSwitchSound,
+        onMechSwitchSoundChange = onMechSwitchSoundChange,
+        mechKeycapTheme = mechKeycapTheme,
+        onMechKeycapThemeChange = onMechKeycapThemeChange,
+        onHidConsumerKey = callbacks.onHidConsumerKey,
+        onSendKeyWithStickyMods = onSendKeyWithStickyMods,
+        onExecuteMediaMacro = callbacks.onExecuteMediaMacro,
+        onShowMediaMacrosDialog = onShowMediaMacrosDialog,
+        onShowMediaQuickKeyboard = onShowMediaQuickKeyboard,
+        mediaMultimediaMode = mediaMultimediaMode,
+        multimediaPointerSpeed = multimediaPointerSpeed,
+        onMultimediaPointerSpeedChange = onMultimediaPointerSpeedChange,
+        multimediaScrollSpeed = multimediaScrollSpeed,
+        onMultimediaScrollSpeedChange = onMultimediaScrollSpeedChange,
+        mediaTuneExpanded = mediaTuneExpanded,
+        onToggleMediaTuneExpanded = onToggleMediaTuneExpanded
+    )
+}
+
 
 @Composable
 internal fun ControlModeTabBar(
@@ -1256,17 +1810,25 @@ internal fun ControlModeTabBar(
     onSetKeyboardMode: (com.example.ui.components.DockKeyboardMode) -> Unit,
     onToggleMediaMode: () -> Unit,
     onSetMediaMode: (Boolean) -> Unit,
-    onEnterFullScreen: () -> Unit
+    onEnterFullScreen: () -> Unit,
+    mouseLayout: com.example.ui.components.MouseLayoutVariant = com.example.ui.components.MouseLayoutVariant.TRACKPAD,
+    onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit = {},
+    onOpenTouchpadOptions: () -> Unit = {},
+    keyboardLayout: com.example.ui.components.KeyboardLayoutVariant = com.example.ui.components.KeyboardLayoutVariant.LIVE,
+    keyboardQuickSlots: List<com.example.ui.components.KeyboardLayoutVariant> = com.example.ui.components.KeyboardLayoutVariant.DEFAULT_SLOTS,
+    onCycleKeyboardSlot: () -> Unit = {},
+    onOpenKeyboardSlots: () -> Unit = {},
+    onSelectKeyboardLayout: (com.example.ui.components.KeyboardLayoutVariant) -> Unit = {},
+    mediaLayout: com.example.ui.components.MediaLayoutVariant = com.example.ui.components.MediaLayoutVariant.REMOTE,
+    mediaQuickSlots: List<com.example.ui.components.MediaLayoutVariant> = com.example.ui.components.MediaLayoutVariant.DEFAULT_SLOTS,
+    onCycleMediaSlot: () -> Unit = {},
+    onOpenMediaSlots: () -> Unit = {},
+    onSelectMediaLayout: (com.example.ui.components.MediaLayoutVariant) -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
+    val slotsMoreLabel = stringResource(R.string.control_slots_more)
     val trackpadLabel = stringResource(R.string.control_mode_trackpad)
     val airMouseLabel = stringResource(R.string.control_mode_air_mouse)
-    val liveLabel = stringResource(R.string.control_mode_live)
-    val mechanicalLabel = stringResource(R.string.control_mode_mechanical)
-    val t9Label = stringResource(R.string.control_mode_t9)
-    val remoteLabel = stringResource(R.string.control_mode_remote)
-    val multimediaLabel = stringResource(R.string.control_mode_multimedia)
-    val slotsMoreLabel = stringResource(R.string.control_slots_more)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1274,64 +1836,112 @@ internal fun ControlModeTabBar(
     ) {
         panes.forEach { pane ->
             val selected = activePane == pane
-            val paneIcon = when {
-                pane == ControlPane.TRACKPAD && selected ->
-                    if (airMouseMode) Icons.Filled.Mouse else Icons.Filled.Touchpad
-                else -> pane.icon
+            val paneIcon = when (pane) {
+                ControlPane.TRACKPAD ->
+                    if (airMouseMode || mouseLayout == com.example.ui.components.MouseLayoutVariant.AIR_MOUSE) {
+                        Icons.Filled.Mouse
+                    } else {
+                        mouseLayout.iconVector()
+                    }
+                ControlPane.GAMEPAD -> activeGamepadQuickSlot.iconVector()
+                ControlPane.KEYBOARD -> keyboardLayout.iconVector()
+                ControlPane.MEDIA -> mediaLayout.iconVector()
             }
-            val paneLabel = when {
-                pane == ControlPane.TRACKPAD && selected ->
-                    if (airMouseMode) airMouseLabel else trackpadLabel
-                pane == ControlPane.GAMEPAD && selected -> activeGamepadQuickSlot.shortLabel
-                pane == ControlPane.KEYBOARD && selected -> when {
-                    keyboardMechanicalMode && keyboardT9Mode -> t9Label
-                    keyboardMechanicalMode -> mechanicalLabel
-                    else -> liveLabel
+            val paneContentDescription = when (pane) {
+                ControlPane.TRACKPAD -> if (airMouseMode) airMouseLabel else stringResource(mouseLayout.labelRes)
+                ControlPane.GAMEPAD -> activeGamepadQuickSlot.label
+                ControlPane.KEYBOARD -> stringResource(keyboardLayout.labelRes)
+                ControlPane.MEDIA -> stringResource(mediaLayout.labelRes)
+            }
+            val slotCount: Int
+            val activeSlotIndex: Int
+            when (pane) {
+                ControlPane.TRACKPAD -> {
+                    slotCount = 2
+                    activeSlotIndex = if (airMouseMode) 1 else 0
                 }
-                pane == ControlPane.MEDIA && selected -> if (mediaMultimediaMode) multimediaLabel else remoteLabel
-                else -> stringResource(pane.labelRes)
+                ControlPane.GAMEPAD -> {
+                    slotCount = gamepadQuickSlots.size
+                    activeSlotIndex = gamepadQuickSlots.indexOf(activeGamepadQuickSlot)
+                }
+                ControlPane.KEYBOARD -> {
+                    slotCount = keyboardQuickSlots.size
+                    activeSlotIndex = keyboardQuickSlots.indexOf(keyboardLayout)
+                }
+                ControlPane.MEDIA -> {
+                    slotCount = mediaQuickSlots.size
+                    activeSlotIndex = mediaQuickSlots.indexOf(mediaLayout)
+                }
             }
             val paneStripChoices = when (pane) {
                 ControlPane.TRACKPAD -> listOf(
-                    com.example.ui.components.StripChoice("trackpad", trackpadLabel, !airMouseMode && selected, Icons.Filled.Touchpad) {
-                        onSetAirMouse(false)
-                    },
-                    com.example.ui.components.StripChoice("air_mouse", airMouseLabel, airMouseMode && selected, Icons.Filled.Mouse) {
-                        onSetAirMouse(true)
-                    }
+                    com.example.ui.components.StripChoice(
+                        id = "mouse_trackpad",
+                        label = trackpadLabel,
+                        selected = selected && !airMouseMode,
+                        icon = Icons.Filled.Touchpad,
+                        iconOnly = true
+                    ) { onSetAirMouse(false) },
+                    com.example.ui.components.StripChoice(
+                        id = "mouse_air_mouse",
+                        label = airMouseLabel,
+                        selected = selected && airMouseMode,
+                        icon = Icons.Filled.Mouse,
+                        iconOnly = true
+                    ) { onSetAirMouse(true) },
+                    com.example.ui.components.StripChoice(
+                        id = "touchpad_options",
+                        label = stringResource(R.string.touchpad_mode_options_title),
+                        selected = false,
+                        icon = Icons.Filled.Tune,
+                        iconOnly = true
+                    ) { onOpenTouchpadOptions() }
                 )
                 ControlPane.GAMEPAD -> gamepadQuickSlots.map { slot ->
                     com.example.ui.components.StripChoice(
                         id = "slot_${slot.id}",
-                        label = slot.shortLabel,
+                        label = slot.label,
                         selected = selected && activeGamepadQuickSlot == slot,
-                        icon = Icons.Filled.SportsEsports
+                        icon = slot.iconVector(),
+                        iconOnly = true
                     ) { onApplyGamepadSlot(slot) }
                 } + com.example.ui.components.StripChoice(
                     id = "edit_gamepad_slots",
                     label = slotsMoreLabel,
                     selected = false,
-                    icon = Icons.Filled.Tune
+                    icon = Icons.Filled.Tune,
+                    iconOnly = true
                 ) { onOpenGamepadSlots() }
-                ControlPane.KEYBOARD -> listOf(
-                    com.example.ui.components.StripChoice("live", liveLabel, !keyboardMechanicalMode && selected, Icons.Filled.Keyboard) {
-                        onSetKeyboardMode(com.example.ui.components.DockKeyboardMode.LIVE)
-                    },
-                    com.example.ui.components.StripChoice("mechanical", mechanicalLabel, keyboardMechanicalMode && !keyboardT9Mode && selected, Icons.Filled.Keyboard) {
-                        onSetKeyboardMode(com.example.ui.components.DockKeyboardMode.MECHANICAL)
-                    },
-                    com.example.ui.components.StripChoice("t9", t9Label, keyboardMechanicalMode && keyboardT9Mode && selected, Icons.Filled.Keyboard) {
-                        onSetKeyboardMode(com.example.ui.components.DockKeyboardMode.T9)
-                    }
-                )
-                ControlPane.MEDIA -> listOf(
-                    com.example.ui.components.StripChoice("remote", remoteLabel, !mediaMultimediaMode && selected, Icons.Filled.PlayCircle) {
-                        onSetMediaMode(false)
-                    },
-                    com.example.ui.components.StripChoice("multimedia", multimediaLabel, mediaMultimediaMode && selected, Icons.Filled.PlayCircle) {
-                        onSetMediaMode(true)
-                    }
-                )
+                ControlPane.KEYBOARD -> keyboardQuickSlots.map { variant ->
+                    com.example.ui.components.StripChoice(
+                        id = "kb_${variant.id}",
+                        label = stringResource(variant.labelRes),
+                        selected = selected && keyboardLayout == variant,
+                        icon = variant.iconVector(),
+                        iconOnly = true
+                    ) { onSelectKeyboardLayout(variant) }
+                } + com.example.ui.components.StripChoice(
+                    id = "edit_kb_slots",
+                    label = slotsMoreLabel,
+                    selected = false,
+                    icon = Icons.Filled.Tune,
+                    iconOnly = true
+                ) { onOpenKeyboardSlots() }
+                ControlPane.MEDIA -> mediaQuickSlots.map { variant ->
+                    com.example.ui.components.StripChoice(
+                        id = "media_${variant.id}",
+                        label = stringResource(variant.labelRes),
+                        selected = selected && mediaLayout == variant,
+                        icon = variant.iconVector(),
+                        iconOnly = true
+                    ) { onSelectMediaLayout(variant) }
+                } + com.example.ui.components.StripChoice(
+                    id = "edit_media_slots",
+                    label = slotsMoreLabel,
+                    selected = false,
+                    icon = Icons.Filled.Tune,
+                    iconOnly = true
+                ) { onOpenMediaSlots() }
             }
             com.example.ui.components.TapCycleStripSurface(
                 shape = RoundedCornerShape(12.dp),
@@ -1349,8 +1959,8 @@ internal fun ControlModeTabBar(
                         when (pane) {
                             ControlPane.TRACKPAD -> onToggleAirMouse()
                             ControlPane.GAMEPAD -> onCycleGamepadSlot()
-                            ControlPane.KEYBOARD -> onToggleKeyboardMode()
-                            ControlPane.MEDIA -> onToggleMediaMode()
+                            ControlPane.KEYBOARD -> onCycleKeyboardSlot()
+                            ControlPane.MEDIA -> onCycleMediaSlot()
                         }
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     } else {
@@ -1359,7 +1969,7 @@ internal fun ControlModeTabBar(
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 56.dp)
                     .testTag("control_pane_${pane.name.lowercase()}")
             ) {
                 Column(
@@ -1367,16 +1977,16 @@ internal fun ControlModeTabBar(
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                 ) {
                     Icon(
                         imageVector = paneIcon,
-                        contentDescription = null,
+                        contentDescription = paneContentDescription,
                         tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = paneLabel,
+                        text = stringResource(pane.labelRes),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1384,6 +1994,27 @@ internal fun ControlModeTabBar(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 1.dp)
+                    ) {
+                        repeat(slotCount.coerceIn(1, 4)) { dotIdx ->
+                            val isActiveDot = selected && dotIdx == activeSlotIndex
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isActiveDot) 5.dp else 3.5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            isActiveDot -> MaterialTheme.colorScheme.primary
+                                            selected -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.28f)
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+                                        }
+                                    )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1393,7 +2024,7 @@ internal fun ControlModeTabBar(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = 56.dp)
                 .testTag("control_fullscreen_toggle_btn")
         ) {
             Box(

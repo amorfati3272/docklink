@@ -273,6 +273,7 @@ fun MechanicalKeyboardDeck(
             }
             "NUM" -> {
                 numOn = !numOn
+                onSendKey(0x53.toByte(), 0, 143)
                 return
             }
             "FN" -> return
@@ -358,8 +359,9 @@ fun MechanicalKeyboardDeck(
             return@BoxWithConstraints
         }
 
-        val rows = remember(layout) { buildMechRows(layout) }
-        val keyboardWidth = if (isPortrait) maxOf(maxWidth - 12.dp, 640.dp) else maxWidth
+        val rows = remember(layout, isPortrait) {
+            if (isPortrait) buildMechNumpadRows() else buildMechRows(layout)
+        }
 
         Column(
             modifier = Modifier
@@ -367,7 +369,7 @@ fun MechanicalKeyboardDeck(
                 .testTag("mechanical_keyboard_deck"),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Top bar: CAPS / NUM / SCR LEDs + Layout + Switch Sound + Keycap Theme selectors
+            // Top bar: CAPS / NUM / SCR LEDs + (Layout in landscape) + Switch Sound + Keycap Theme selectors
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -417,14 +419,16 @@ fun MechanicalKeyboardDeck(
                             }
                         }
                     }
-                    Box {
-                        MechToolbarChip(layout.label, { layoutMenuOpen = true }, "mech_layout_chip")
-                        DropdownMenu(expanded = layoutMenuOpen, onDismissRequest = { layoutMenuOpen = false }) {
-                            MechLayout.entries.forEach { opt ->
-                                DropdownMenuItem(
-                                    text = { Text(opt.label) },
-                                    onClick = { layout = opt; layoutMenuOpen = false }
-                                )
+                    if (!isPortrait) {
+                        Box {
+                            MechToolbarChip(layout.label, { layoutMenuOpen = true }, "mech_layout_chip")
+                            DropdownMenu(expanded = layoutMenuOpen, onDismissRequest = { layoutMenuOpen = false }) {
+                                MechLayout.entries.forEach { opt ->
+                                    DropdownMenuItem(
+                                        text = { Text(opt.label) },
+                                        onClick = { layout = opt; layoutMenuOpen = false }
+                                    )
+                                }
                             }
                         }
                     }
@@ -462,58 +466,60 @@ fun MechanicalKeyboardDeck(
                 }
             }
 
-            // Outer mechanical keyboard frame (horizontally scrollable in portrait for full-width mechanical typing)
-            Box(
+            // Outer mechanical frame: tactile Numpad in portrait, full ANSI keyboard in landscape
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = activeTheme.modSkirt,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .let { base -> if (isPortrait) base.horizontalScroll(rememberScrollState()) else base }
+                    .let { base -> if (isPortrait) base.testTag("mech_numpad_deck") else base }
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = activeTheme.modSkirt,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                    modifier = if (isPortrait) {
-                        Modifier
-                            .width(keyboardWidth)
-                            .fillMaxHeight()
-                    } else {
-                        Modifier.fillMaxSize()
-                    }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(if (isPortrait) 8.dp else 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isPortrait) 6.dp else 4.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        rows.forEach { rowKeys ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                rowKeys.forEach { key ->
-                                    val modLatched = when (key.modKind) {
-                                        "CTRL" -> ctrlHeld
-                                        "SHIFT" -> shiftHeld
-                                        "ALT" -> altHeld
-                                        "META" -> metaHeld
-                                        "CAPS" -> capsOn
-                                        else -> false
-                                    }
-                                    MechKeycap(
-                                        key = key,
-                                        theme = activeTheme,
-                                        latched = modLatched,
-                                        showUpper = shiftHeld || (capsOn && key.label.length == 1 && key.label[0].isLetter()),
-                                        onClick = { handleKey(key) },
-                                        modifier = Modifier
-                                            .weight(key.widthUnits)
-                                            .fillMaxHeight()
-                                    )
+                    rows.forEach { rowKeys ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(if (isPortrait) 6.dp else 3.dp)
+                        ) {
+                            rowKeys.forEach { key ->
+                                val modLatched = when (key.modKind) {
+                                    "CTRL" -> ctrlHeld
+                                    "SHIFT" -> shiftHeld
+                                    "ALT" -> altHeld
+                                    "META" -> metaHeld
+                                    "CAPS" -> capsOn
+                                    "NUM" -> numOn
+                                    else -> false
                                 }
+                                val keyTag = if (isPortrait) {
+                                    "mech_numpad_key_${key.label.lowercase().replace(' ', '_')}"
+                                } else {
+                                    null
+                                }
+                                MechKeycap(
+                                    key = key,
+                                    theme = activeTheme,
+                                    latched = modLatched,
+                                    showUpper = if (isPortrait) {
+                                        !numOn
+                                    } else {
+                                        shiftHeld || (capsOn && key.label.length == 1 && key.label[0].isLetter())
+                                    },
+                                    largeLegend = isPortrait,
+                                    onClick = { handleKey(key) },
+                                    modifier = Modifier
+                                        .weight(key.widthUnits)
+                                        .fillMaxHeight()
+                                        .let { m -> if (keyTag != null) m.testTag(keyTag) else m }
+                                )
                             }
                         }
                     }
@@ -801,7 +807,8 @@ private fun MechKeycap(
     latched: Boolean,
     showUpper: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    largeLegend: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -827,34 +834,52 @@ private fun MechKeycap(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(if (largeLegend) 8.dp else 5.dp))
             .background(skirt)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(start = 1.dp, end = 1.dp, top = 1.dp, bottom = 3.dp)
+            .padding(
+                start = if (largeLegend) 2.dp else 1.dp,
+                end = if (largeLegend) 2.dp else 1.dp,
+                top = if (largeLegend) 2.dp else 1.dp,
+                bottom = if (largeLegend) 5.dp else 3.dp
+            )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .offset(y = travelY)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(if (largeLegend) 7.dp else 4.dp))
                 .background(face),
             contentAlignment = Alignment.Center
         ) {
             if (key.shiftLabel != null) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(
-                        text = key.shiftLabel,
-                        fontSize = 7.sp,
-                        lineHeight = 8.sp,
-                        color = ink.copy(alpha = if (showUpper) 1f else 0.55f),
+                        text = if (largeLegend) key.label else key.shiftLabel,
+                        fontSize = if (largeLegend) 20.sp else 7.sp,
+                        lineHeight = if (largeLegend) 22.sp else 8.sp,
+                        fontWeight = if (largeLegend) FontWeight.SemiBold else FontWeight.Normal,
+                        color = ink.copy(
+                            alpha = if (largeLegend) {
+                                if (showUpper) 0.55f else 1f
+                            } else {
+                                if (showUpper) 1f else 0.55f
+                            }
+                        ),
                         maxLines = 1
                     )
                     Text(
-                        text = key.label,
-                        fontSize = 10.sp,
-                        lineHeight = 11.sp,
+                        text = if (largeLegend) key.shiftLabel else key.label,
+                        fontSize = if (largeLegend) 10.sp else 10.sp,
+                        lineHeight = if (largeLegend) 12.sp else 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = ink.copy(alpha = if (showUpper) 0.55f else 1f),
+                        color = ink.copy(
+                            alpha = if (largeLegend) {
+                                if (showUpper) 1f else 0.6f
+                            } else {
+                                if (showUpper) 0.55f else 1f
+                            }
+                        ),
                         maxLines = 1
                     )
                 }
@@ -862,8 +887,12 @@ private fun MechKeycap(
                 val display = if (key.label.length == 1 && key.label[0].isLetter() && showUpper) key.label.uppercase() else key.label
                 Text(
                     text = display,
-                    fontSize = if (key.label.length > 4) 8.sp else 10.sp,
-                    fontWeight = if (key.role == MechKeyRole.ACCENT) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = if (largeLegend) {
+                        if (key.label.length > 2) 13.sp else 20.sp
+                    } else {
+                        if (key.label.length > 4) 8.sp else 10.sp
+                    },
+                    fontWeight = if (key.role == MechKeyRole.ACCENT || (largeLegend && key.role == MechKeyRole.ALPHA)) FontWeight.Bold else FontWeight.Medium,
                     color = ink,
                     maxLines = 1,
                     softWrap = false,
@@ -875,6 +904,38 @@ private fun MechKeycap(
 }
 
 private fun alphaKey(ch: Char, usage: Byte, adb: Int) = MechKey(ch.toString(), null, 1f, usage, adb, MechKeyRole.ALPHA)
+
+private fun buildMechNumpadRows(): List<List<MechKey>> = listOf(
+    listOf(
+        MechKey("Num", null, 1f, 0x53.toByte(), 143, MechKeyRole.MOD, "NUM"),
+        MechKey("/", null, 1f, 0x54.toByte(), 154, MechKeyRole.MOD),
+        MechKey("*", null, 1f, 0x55.toByte(), 155, MechKeyRole.MOD),
+        MechKey("−", null, 1f, 0x56.toByte(), 156, MechKeyRole.MOD)
+    ),
+    listOf(
+        MechKey("7", "Home", 1f, 0x5F.toByte(), 151, MechKeyRole.ALPHA),
+        MechKey("8", "↑", 1f, 0x60.toByte(), 152, MechKeyRole.ALPHA),
+        MechKey("9", "PgUp", 1f, 0x61.toByte(), 153, MechKeyRole.ALPHA),
+        MechKey("+", null, 1f, 0x57.toByte(), 157, MechKeyRole.MOD)
+    ),
+    listOf(
+        MechKey("4", "←", 1f, 0x5C.toByte(), 148, MechKeyRole.ALPHA),
+        MechKey("5", null, 1f, 0x5D.toByte(), 149, MechKeyRole.ALPHA),
+        MechKey("6", "→", 1f, 0x5E.toByte(), 150, MechKeyRole.ALPHA),
+        MechKey("Bksp", null, 1f, HidKeyMap.KEY_BACKSPACE, 67, MechKeyRole.MOD)
+    ),
+    listOf(
+        MechKey("1", "End", 1f, 0x59.toByte(), 145, MechKeyRole.ALPHA),
+        MechKey("2", "↓", 1f, 0x5A.toByte(), 146, MechKeyRole.ALPHA),
+        MechKey("3", "PgDn", 1f, 0x5B.toByte(), 147, MechKeyRole.ALPHA),
+        MechKey("Esc", null, 1f, HidKeyMap.KEY_ESC, 111, MechKeyRole.ACCENT)
+    ),
+    listOf(
+        MechKey("0", "Ins", 2f, 0x62.toByte(), 144, MechKeyRole.ALPHA),
+        MechKey(".", "Del", 1f, 0x63.toByte(), 158, MechKeyRole.ALPHA),
+        MechKey("Enter", null, 1f, 0x58.toByte(), 160, MechKeyRole.ACCENT)
+    )
+)
 
 private fun buildMechRows(layout: MechLayout): List<List<MechKey>> {
     val includeFnRow = layout != MechLayout.STANDARD_65 && layout != MechLayout.HHKB_60

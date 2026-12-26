@@ -195,4 +195,24 @@ class WifiAudioCodecTest {
         })
         assertEquals(WifiAudioPacketCodec.DEFAULT_DELAY_MS, WifiAudioConfig().delayMs)
     }
+
+    @Test
+    fun encodeDecode_preservesAacCodecFlag() {
+        val fakeAac = byteArrayOf(0x21, 0x10, 0x05, 0x60, 0x7F.toByte(), 0x12)
+        val packet = WifiAudioPacketCodec.encode(
+            sequence = 321,
+            sampleRateHz = 48_000,
+            stereo = true,
+            isSystemAudio = true,
+            lowLatency = true,
+            pcmData = fakeAac,
+            codec = WifiAudioCodec.AAC
+        )
+        val decoded = WifiAudioPacketCodec.decode(packet)
+        assertNotNull(decoded)
+        decoded!!
+        assertEquals(WifiAudioCodec.AAC, decoded.codec)
+        assertEquals(321, decoded.sequence)
+        assertArrayEquals(fakeAac, decoded.pcmBytes)
+    }
 }

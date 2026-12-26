@@ -1180,6 +1180,18 @@ fun StreamScreen(
                 onSelectHostRoute = { route ->
                     onUpdateMoonlightVPlusConfig { it.copy(hostRoute = route) }
                 },
+                audioSource = uiState.streamConfig.audioSource,
+                audioCodec = uiState.streamConfig.audioCodec,
+                audioBufferMs = uiState.streamConfig.audioBufferMs,
+                onSelectAudioSource = { src ->
+                    onApplyLiveConfigChange { it.copy(audioSource = src) }
+                },
+                onSelectAudioCodec = { codec ->
+                    onApplyLiveConfigChange { it.copy(audioCodec = codec) }
+                },
+                onSelectAudioBufferMs = { ms ->
+                    onApplyLiveConfigChange { it.copy(audioBufferMs = ms) }
+                },
                 onReconnect = onReconnectStream,
                 onEnterFullScreen = enterFullScreenOverlay,
                 onWakeHost = {

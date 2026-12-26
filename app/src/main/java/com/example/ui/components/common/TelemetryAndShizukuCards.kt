@@ -89,18 +89,20 @@ fun LiveTargetTelemetryCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val battLabel = if (telemetry.batteryLevel >= 0) "${telemetry.batteryLevel}%" else "--"
-                TelemetryMetricTile(
-                    icon = if (telemetry.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                    label = if (telemetry.isCharging) "CHG" else "BAT",
-                    value = battLabel,
-                    accent = when {
-                        telemetry.batteryLevel in 0..19 -> MaterialTheme.colorScheme.error
-                        telemetry.isCharging -> MaterialTheme.colorScheme.secondary
-                        else -> MaterialTheme.colorScheme.primary
-                    },
-                    modifier = Modifier.weight(1f)
-                )
+                if (!telemetry.isTv) {
+                    val battLabel = if (telemetry.batteryLevel >= 0) "${telemetry.batteryLevel}%" else "--"
+                    TelemetryMetricTile(
+                        icon = if (telemetry.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                        label = if (telemetry.isCharging) "CHG" else "BAT",
+                        value = battLabel,
+                        accent = when {
+                            telemetry.batteryLevel in 0..19 -> MaterialTheme.colorScheme.error
+                            telemetry.isCharging -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 TelemetryMetricTile(
                     icon = Icons.Filled.Thermostat,
                     label = "TEMP",

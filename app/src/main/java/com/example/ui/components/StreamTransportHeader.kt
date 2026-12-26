@@ -41,7 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.model.AudioCodecType
+import com.example.core.model.AudioSourceType
 import com.example.core.model.RemoteMode
+import com.example.core.model.StreamConfig
 import com.example.core.moonlight.MoonlightHostRoute
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.DesktopWindows
@@ -84,6 +87,12 @@ fun StreamTransportHeader(
     onOpenTerminal: () -> Unit,
     activeHostRoute: MoonlightHostRoute = MoonlightHostRoute.AUTO_DUAL,
     onSelectHostRoute: (MoonlightHostRoute) -> Unit = {},
+    audioSource: AudioSourceType = AudioSourceType.OUTPUT,
+    audioCodec: AudioCodecType = AudioCodecType.OPUS,
+    audioBufferMs: Int = 50,
+    onSelectAudioSource: (AudioSourceType) -> Unit = {},
+    onSelectAudioCodec: (AudioCodecType) -> Unit = {},
+    onSelectAudioBufferMs: (Int) -> Unit = {},
     onReconnect: () -> Unit = {},
     onEnterFullScreen: (() -> Unit)? = null,
     onWakeHost: (() -> Unit)? = null,
@@ -333,6 +342,87 @@ fun StreamTransportHeader(
                                         )
                                     },
                                     modifier = Modifier.testTag("stream_drawer_route_lan")
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeMode == RemoteMode.MIC_AUDIO) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        Text(
+                            text = stringResource(R.string.custom_audio_codec_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AudioSourceType.entries.forEach { src ->
+                                FilterChip(
+                                    selected = audioSource == src,
+                                    onClick = { onSelectAudioSource(src) },
+                                    label = {
+                                        Text(
+                                            text = src.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_drawer_audio_src_${src.id}")
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AudioCodecType.entries.forEach { codec ->
+                                val shortLabel = when (codec) {
+                                    AudioCodecType.OPUS -> "Opus"
+                                    AudioCodecType.AAC -> "AAC"
+                                    AudioCodecType.RAW_PCM -> "Raw PCM"
+                                }
+                                FilterChip(
+                                    selected = audioCodec == codec,
+                                    onClick = { onSelectAudioCodec(codec) },
+                                    label = {
+                                        Text(
+                                            text = shortLabel,
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_drawer_audio_codec_${codec.id}")
+                                )
+                            }
+                            ChipGroupSeparator()
+                            StreamConfig.AUDIO_BUFFER_PRESETS_MS.forEach { ms ->
+                                FilterChip(
+                                    selected = audioBufferMs == ms,
+                                    onClick = { onSelectAudioBufferMs(ms) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(R.string.audio_delay_ms_fmt, ms),
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_drawer_audio_delay_$ms")
                                 )
                             }
                         }

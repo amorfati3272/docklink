@@ -588,7 +588,7 @@ internal fun FleetDeviceTelemetryRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (telemetry.batteryPercent in 0..100) {
+                if (telemetry.role != com.example.core.model.DeviceRole.TV && telemetry.batteryPercent in 0..100) {
                     FleetMetricChip(
                         icon = if (telemetry.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
                         label = telemetry.batteryLabel(),
@@ -608,12 +608,14 @@ internal fun FleetDeviceTelemetryRow(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                telemetry.batteryTempC?.takeIf { it > 0f }?.let { t ->
-                    FleetMetricChip(
-                        icon = Icons.Filled.Thermostat,
-                        label = "${t.toInt()}°C",
-                        tint = MaterialTheme.colorScheme.tertiary
-                    )
+                if (telemetry.role != com.example.core.model.DeviceRole.TV) {
+                    telemetry.batteryTempC?.takeIf { it > 0f }?.let { t ->
+                        FleetMetricChip(
+                            icon = Icons.Filled.Thermostat,
+                            label = "${t.toInt()}°C",
+                            tint = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                 }
                 telemetry.ramUsedPercent?.takeIf { it in 0..100 }?.let { ram ->
                     FleetMetricChip(

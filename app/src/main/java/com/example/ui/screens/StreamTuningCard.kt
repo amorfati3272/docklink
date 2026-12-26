@@ -59,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.AspectRatioOption
+import androidx.compose.runtime.LaunchedEffect
+import com.example.core.model.AudioCodecType
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
 import com.example.core.model.CustomDockMode
@@ -70,9 +72,11 @@ import com.example.core.model.StreamConfig
 import com.example.core.model.VideoCodecType
 import com.example.core.modules.ClientRoutingPreference
 import com.example.core.modules.ModuleInstallState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.core.moonlight.MOONLIGHT_STEAM_VIRTUAL_APP_ID
 import com.example.core.moonlight.MoonlightHostRoute
@@ -321,10 +325,7 @@ internal fun StreamTuningCard(
                 config.mode == RemoteMode.STEAM_REMOTE
             )
         val isAudioMode = config.mode == RemoteMode.MIC_AUDIO
-        val tuneBadgeLabel = when {
-            isAudioMode -> "${config.audioCodec.label} • ${stringResource(R.string.stream_tune_badge)}"
-            else -> "${config.width}×${config.height}"
-        }
+        val tuneBadgeLabel = "${config.width}×${config.height}"
         SectionHeader(
             title = stringResource(R.string.section_hardware_pipeline),
             icon = Icons.Filled.Tune,
@@ -359,7 +360,7 @@ internal fun StreamTuningCard(
                         }
                     }
                     AnimatedVisibility(
-                        visible = supportsEmbeddedDisplayChips,
+                        visible = supportsEmbeddedDisplayChips && !isAudioMode,
                         enter = DockMotion.chipEnter,
                         exit = DockMotion.chipExit
                     ) {
@@ -425,7 +426,7 @@ internal fun StreamTuningCard(
         }
 
         AnimatedVisibility(
-            visible = showCustomDisplayPanel && supportsEmbeddedDisplayChips,
+            visible = showCustomDisplayPanel && supportsEmbeddedDisplayChips && !isAudioMode,
             enter = DockMotion.panelEnter,
             exit = DockMotion.panelExit
         ) {
@@ -1494,6 +1495,13 @@ internal fun StreamTuningCard(
             Column(modifier = Modifier.fillMaxWidth()) {
 
         if (isAudioMode) {
+            var audioPortInput by remember { mutableStateOf(config.scrcpyPort.toString()) }
+            LaunchedEffect(config.scrcpyPort) {
+                audioPortInput = config.scrcpyPort.toString()
+            }
+            val parsedAudioPort = audioPortInput.trim().toIntOrNull()
+            val validAudioPort = parsedAudioPort != null && parsedAudioPort in 1024..65535
+
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier
@@ -1505,7 +1513,7 @@ internal fun StreamTuningCard(
                     FilterChip(
                         selected = config.audioSource == src,
                         onClick = { onUpdateConfig { it.copy(audioSource = src) } },
-                        label = { Text(src.label) },
+                        label = { Text(src.label, maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("audio_source_chip_${src.id}")
                     )
                 }
@@ -1516,6 +1524,42 @@ internal fun StreamTuningCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.custom_audio_codec_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AudioCodecType.entries.forEach { codec ->
+                    val shortName = when (codec) {
+                        AudioCodecType.OPUS -> "Opus"
+                        AudioCodecType.AAC -> "AAC"
+                        AudioCodecType.RAW_PCM -> "Raw PCM"
+                    }
+                    FilterChip(
+                        selected = config.audioCodec == codec,
+                        onClick = { onUpdateConfig { it.copy(audioCodec = codec) } },
+                        label = {
+                            Text(
+                                text = shortName,
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("audio_codec_chip_${codec.id}")
+                    )
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.audio_delay_label),
@@ -1541,10 +1585,88 @@ internal fun StreamTuningCard(
                                 softWrap = false
                             )
                         },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("scrcpy_audio_delay_chip_$ms")
+                        modifier = Modifier.testTag("scrcpy_audio_delay_chip_$ms")
                     )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = config.turnScreenOff,
+                    onClick = { onUpdateConfig { it.copy(turnScreenOff = !it.turnScreenOff) } },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.stream_screen_off_chip),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("tuning_scrcpy_screen_off")
+                )
+                FilterChip(
+                    selected = config.stayAwake,
+                    onClick = { onUpdateConfig { it.copy(stayAwake = !it.stayAwake) } },
+                    label = {
+                        Text(
+                            text = "Stay Awake",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tuning_scrcpy_stay_awake")
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = audioPortInput,
+                    onValueChange = { raw -> audioPortInput = raw.filter { it.isDigit() }.take(5) },
+                    label = { Text(stringResource(R.string.custom_scrcpy_port_label)) },
+                    singleLine = true,
+                    textStyle = MonoTextStyle,
+                    isError = !validAudioPort,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (validAudioPort && parsedAudioPort != null) {
+                                onUpdateConfig { it.copy(scrcpyPort = parsedAudioPort) }
+                            }
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("custom_scrcpy_port_input")
+                )
+                Button(
+                    onClick = {
+                        if (validAudioPort && parsedAudioPort != null) {
+                            onUpdateConfig { it.copy(scrcpyPort = parsedAudioPort) }
+                        }
+                    },
+                    enabled = validAudioPort,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("apply_custom_tuning_button")
+                ) {
+                    Text(stringResource(R.string.action_set), maxLines = 1, softWrap = false)
                 }
             }
         } else {

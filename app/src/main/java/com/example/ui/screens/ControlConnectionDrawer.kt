@@ -99,6 +99,7 @@ internal fun ControlConnectionDrawer(
     onMakeDiscoverable: () -> Unit,
     onRefreshHosts: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
+    onOpenConnectionHub: () -> Unit = {},
     onConnectHost: (String) -> Unit,
     onConnectScrcpyControl: () -> Unit,
     onScrcpyExpandNotifs: () -> Unit,
@@ -560,10 +561,13 @@ internal fun ControlConnectionDrawer(
                                 }
                                 FilterChip(
                                     selected = false,
-                                    onClick = onMakeDiscoverable,
+                                    onClick = {
+                                        onCollapseDrawer()
+                                        onOpenConnectionHub()
+                                    },
                                     leadingIcon = { Icon(Icons.Filled.BluetoothSearching, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                    label = { Text(stringResource(R.string.control_pair_new_host), style = MonoTextStyle) },
-                                    modifier = Modifier.testTag("hid_discoverable_btn")
+                                    label = { Text(stringResource(R.string.conn_bt_pair_in_connection), style = MonoTextStyle) },
+                                    modifier = Modifier.testTag("hid_open_connection_hub_btn")
                                 )
                                 FilterChip(
                                     selected = false,
@@ -571,18 +575,6 @@ internal fun ControlConnectionDrawer(
                                     leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                     label = { Text(stringResource(R.string.action_refresh), style = MonoTextStyle) },
                                     modifier = Modifier.testTag("hid_refresh_hosts_btn")
-                                )
-                                val btCtx = androidx.compose.ui.platform.LocalContext.current
-                                val btController = (btCtx.applicationContext as? com.example.DockLinkApplication)?.bluetoothHidController
-                                FilterChip(
-                                    selected = hidState.isScanning,
-                                    onClick = {
-                                        if (hidState.isScanning) btController?.stopDiscoveryScan()
-                                        else btController?.startDiscoveryScan()
-                                    },
-                                    leadingIcon = { Icon(Icons.Filled.BluetoothSearching, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                    label = { Text(if (hidState.isScanning) "Scanning…" else "Scan Nearby", style = MonoTextStyle) },
-                                    modifier = Modifier.testTag("hid_scan_nearby_btn")
                                 )
                                 hidState.bondedHosts.forEach { host ->
                                     val isConnected = hidState.connectedHostAddress == host.address
@@ -595,15 +587,6 @@ internal fun ControlConnectionDrawer(
                                         leadingIcon = if (isConnected) { { Icon(Icons.Filled.BluetoothConnected, contentDescription = null, modifier = Modifier.size(14.dp)) } } else null,
                                         label = { Text(host.name, style = MonoTextStyle) },
                                         modifier = Modifier.testTag("hid_host_chip_${host.address}")
-                                    )
-                                }
-                                hidState.discoveredHosts.forEach { host ->
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { btController?.pairAndConnectHost(host.address) },
-                                        leadingIcon = { Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                        label = { Text("Pair ${host.name}", style = MonoTextStyle) },
-                                        modifier = Modifier.testTag("hid_discovered_chip_${host.address}")
                                     )
                                 }
                             }
@@ -918,7 +901,10 @@ internal fun ControlConnectionDrawer(
                         }
                         FilterChip(
                             selected = false,
-                            onClick = onMakeDiscoverable,
+                            onClick = {
+                                onCollapseDrawer()
+                                onOpenConnectionHub()
+                            },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Filled.BluetoothSearching,
@@ -928,13 +914,13 @@ internal fun ControlConnectionDrawer(
                             },
                             label = {
                                 Text(
-                                    text = stringResource(R.string.control_pair_new_host),
+                                    text = stringResource(R.string.conn_bt_pair_in_connection),
                                     style = MonoTextStyle,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             },
-                            modifier = Modifier.testTag("hid_discoverable_btn")
+                            modifier = Modifier.testTag("hid_open_connection_hub_btn_expanded")
                         )
                         FilterChip(
                             selected = false,
@@ -956,85 +942,6 @@ internal fun ControlConnectionDrawer(
                             },
                             modifier = Modifier.testTag("hid_refresh_hosts_btn")
                         )
-                        FilterChip(
-                            selected = false,
-                            onClick = onOpenBluetoothSettings,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Tune,
-                                    contentDescription = "Open Bluetooth settings",
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "Open BT Settings",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("hid_open_bt_settings_btn")
-                        )
-                        val btCtx = androidx.compose.ui.platform.LocalContext.current
-                        val btController = (btCtx.applicationContext as? com.example.DockLinkApplication)?.bluetoothHidController
-                        FilterChip(
-                            selected = hidState.isScanning,
-                            onClick = {
-                                if (hidState.isScanning) btController?.stopDiscoveryScan()
-                                else btController?.startDiscoveryScan()
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.BluetoothSearching,
-                                    contentDescription = "Scan nearby Bluetooth devices",
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = if (hidState.isScanning) "Scanning…" else "Scan Nearby",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("hid_scan_nearby_btn_expanded")
-                        )
-                    }
-                    if (hidState.discoveredHosts.isNotEmpty()) {
-                        val btCtxDisc = androidx.compose.ui.platform.LocalContext.current
-                        val btCtrlDisc = (btCtxDisc.applicationContext as? com.example.DockLinkApplication)?.bluetoothHidController
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            hidState.discoveredHosts.forEach { host ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { btCtrlDisc?.pairAndConnectHost(host.address) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Bluetooth,
-                                            contentDescription = "Pair discovered Bluetooth host",
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "Pair ${host.name}",
-                                            style = MonoTextStyle,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("hid_discovered_chip_exp_${host.address}")
-                                )
-                            }
-                        }
                     }
                     if (hidState.bondedHosts.isNotEmpty()) {
                         Row(

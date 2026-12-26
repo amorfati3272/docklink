@@ -9,6 +9,9 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.os.Build
@@ -49,6 +52,11 @@ enum class WifiAudioSource(val id: String) {
     MICROPHONE("mic")
 }
 
+enum class WifiAudioCodec(val id: String, val label: String) {
+    PCM("pcm", "PCM"),
+    AAC("aac", "AAC")
+}
+
 data class WifiAudioConfig(
     val role: WifiAudioRole = WifiAudioRole.RECEIVE,
     val source: WifiAudioSource = WifiAudioSource.SYSTEM_AUDIO,
@@ -59,7 +67,8 @@ data class WifiAudioConfig(
     val gainPct: Int = 100,
     val muted: Boolean = false,
     val lowLatency: Boolean = true,
-    val delayMs: Int = WifiAudioPacketCodec.DEFAULT_DELAY_MS
+    val delayMs: Int = WifiAudioPacketCodec.DEFAULT_DELAY_MS,
+    val codec: WifiAudioCodec = WifiAudioCodec.PCM
 )
 
 data class WifiAudioState(
@@ -76,6 +85,7 @@ data class WifiAudioState(
     val isMuted: Boolean = false,
     val lowLatency: Boolean = true,
     val delayMs: Int = WifiAudioPacketCodec.DEFAULT_DELAY_MS,
+    val codec: WifiAudioCodec = WifiAudioCodec.PCM,
     val levelFraction: Float = 0f,
     val packetsSent: Long = 0L,
     val packetsReceived: Long = 0L,
@@ -114,6 +124,7 @@ object WifiAudioPacketCodec {
     const val FLAG_STEREO = 0x01
     const val FLAG_SYSTEM_AUDIO = 0x02
     const val FLAG_LOW_LATENCY = 0x04
+    const val FLAG_AAC = 0x08
     private val MAGIC = byteArrayOf('D'.code.toByte(), 'A'.code.toByte(), 'U'.code.toByte(), 'D'.code.toByte())
 
     data class DecodedPacket(
@@ -122,7 +133,8 @@ object WifiAudioPacketCodec {
         val channels: Int,
         val isSystemAudio: Boolean,
         val isLowLatency: Boolean,
-        val pcmBytes: ByteArray
+        val pcmBytes: ByteArray,
+        val codec: WifiAudioCodec = WifiAudioCodec.PCM
     )
 
     fun frameBytesFor5Ms(sampleRateHz: Int, stereo: Boolean): Int {
@@ -140,7 +152,8 @@ object WifiAudioPacketCodec {
         lowLatency: Boolean,
         pcmData: ByteArray,
         pcmOffset: Int = 0,
-        pcmLength: Int = pcmData.size - pcmOffset
+        pcmLength: Int = pcmData.size - pcmOffset,
+        codec: WifiAudioCodec = WifiAudioCodec.PCM
     ): ByteArray {
         val safeLen = pcmLength.coerceIn(0, 1400)
         val out = ByteArray(HEADER_SIZE + safeLen)
@@ -150,6 +163,7 @@ object WifiAudioPacketCodec {
         if (stereo) flags = flags or FLAG_STEREO
         if (isSystemAudio) flags = flags or FLAG_SYSTEM_AUDIO
         if (lowLatency) flags = flags or FLAG_LOW_LATENCY
+        if (codec == WifiAudioCodec.AAC) flags = flags or FLAG_AAC
         out[5] = flags.toByte()
 
         val bb = ByteBuffer.wrap(out).order(ByteOrder.BIG_ENDIAN)
@@ -178,14 +192,16 @@ object WifiAudioPacketCodec {
         if (sampleRateHz < 8_000 || payloadLen <= 0 || HEADER_SIZE + payloadLen > length) {
             return null
         }
-        val pcm = packet.copyOfRange(HEADER_SIZE, HEADER_SIZE + payloadLen)
+        val payload = packet.copyOfRange(HEADER_SIZE, HEADER_SIZE + payloadLen)
+        val codec = if ((flags and FLAG_AAC) != 0) WifiAudioCodec.AAC else WifiAudioCodec.PCM
         return DecodedPacket(
             sequence = seq,
             sampleRateHz = sampleRateHz,
             channels = channels,
             isSystemAudio = (flags and FLAG_SYSTEM_AUDIO) != 0,
             isLowLatency = (flags and FLAG_LOW_LATENCY) != 0,
-            pcmBytes = pcm
+            pcmBytes = payload,
+            codec = codec
         )
     }
 
@@ -418,7 +434,15 @@ class WifiAudioBridge(private val context: Context) {
                         track.play()
                     }
 
-                    val pcm = decoded.pcmBytes
+                    val pcm = if (decoded.codec == WifiAudioCodec.AAC) {
+                        decodeAacFrame(
+                            aacData = decoded.pcmBytes,
+                            sampleRateHz = decoded.sampleRateHz,
+                            channels = decoded.channels
+                        ) ?: continue
+                    } else {
+                        decoded.pcmBytes
+                    }
                     WifiAudioPacketCodec.applyGainPcm16(pcm, pcm.size, liveGainPct, liveMuted)
                     val level = if (liveMuted) 0f else WifiAudioPacketCodec.computeRmsLevel(pcm, pcm.size)
                     smoothedLevel = maxOf(level, smoothedLevel * 0.72f)
@@ -468,13 +492,14 @@ class WifiAudioBridge(private val context: Context) {
                                 sampleRateHz = decoded.sampleRateHz,
                                 stereo = decoded.channels >= 2,
                                 delayMs = currentDelayMs,
+                                codec = decoded.codec,
                                 levelFraction = smoothedLevel,
                                 packetsReceived = rxPackets,
                                 packetsDropped = dropped,
                                 kbps = kbps,
                                 remotePeerIp = peerIp,
                                 latencyEstimateMs = estLatency,
-                                statusDetail = "Receiving from ${peerIp.ifBlank { "peer" }} · ${decoded.sampleRateHz / 1000} kHz · ${currentDelayMs} ms buf"
+                                statusDetail = "Receiving from ${peerIp.ifBlank { "peer" }} · ${decoded.codec.label} · ${decoded.sampleRateHz / 1000} kHz · ${currentDelayMs} ms buf"
                             )
                         }
                     }
@@ -701,8 +726,19 @@ class WifiAudioBridge(private val context: Context) {
                     )
                 }
 
+                val useAacRequested = config.codec == WifiAudioCodec.AAC
+                val aacEncoder = if (useAacRequested) {
+                    createAacEncoder(config.sampleRateHz, if (config.stereo) 2 else 1)
+                } else null
+                val effectiveCodec = if (aacEncoder != null) WifiAudioCodec.AAC else WifiAudioCodec.PCM
+                if (useAacRequested && aacEncoder == null) {
+                    _state.update { it.copy(codec = WifiAudioCodec.PCM, statusDetail = "AAC unavailable — streaming PCM") }
+                } else {
+                    _state.update { it.copy(codec = effectiveCodec) }
+                }
                 val chunkBytes = WifiAudioPacketCodec.frameBytesFor5Ms(config.sampleRateHz, config.stereo)
                 val pcmBuf = ByteArray(chunkBytes)
+                val outInfo = MediaCodec.BufferInfo()
 
                 while (isActive && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     val read = recorder.read(pcmBuf, 0, pcmBuf.size)
@@ -714,23 +750,50 @@ class WifiAudioBridge(private val context: Context) {
                     val level = if (liveMuted) 0f else WifiAudioPacketCodec.computeRmsLevel(pcmBuf, alignedRead)
                     smoothedLevel = maxOf(level, smoothedLevel * 0.72f)
 
-                    val frame = WifiAudioPacketCodec.encode(
-                        sequence = seqGen.getAndIncrement(),
-                        sampleRateHz = config.sampleRateHz,
-                        stereo = config.stereo,
-                        isSystemAudio = config.source == WifiAudioSource.SYSTEM_AUDIO,
-                        lowLatency = config.lowLatency,
-                        pcmData = pcmBuf,
-                        pcmOffset = 0,
-                        pcmLength = alignedRead
-                    )
-                    runCatching {
-                        sock.send(DatagramPacket(frame, frame.size, targetEndpoint))
-                    }.onSuccess {
-                        txPackets++
-                        bytesInWindow += frame.size
-                    }.onFailure {
-                        txDropped++
+                    if (aacEncoder != null) {
+                        val frames = encodeAacFrames(aacEncoder, outInfo, pcmBuf, alignedRead)
+                        for (encodedAac in frames) {
+                            if (encodedAac.size > 1400) continue
+                            val frame = WifiAudioPacketCodec.encode(
+                                sequence = seqGen.getAndIncrement(),
+                                sampleRateHz = config.sampleRateHz,
+                                stereo = config.stereo,
+                                isSystemAudio = config.source == WifiAudioSource.SYSTEM_AUDIO,
+                                lowLatency = config.lowLatency,
+                                pcmData = encodedAac,
+                                pcmOffset = 0,
+                                pcmLength = encodedAac.size,
+                                codec = WifiAudioCodec.AAC
+                            )
+                            runCatching {
+                                sock.send(DatagramPacket(frame, frame.size, targetEndpoint))
+                            }.onSuccess {
+                                txPackets++
+                                bytesInWindow += frame.size
+                            }.onFailure {
+                                txDropped++
+                            }
+                        }
+                    } else {
+                        val frame = WifiAudioPacketCodec.encode(
+                            sequence = seqGen.getAndIncrement(),
+                            sampleRateHz = config.sampleRateHz,
+                            stereo = config.stereo,
+                            isSystemAudio = config.source == WifiAudioSource.SYSTEM_AUDIO,
+                            lowLatency = config.lowLatency,
+                            pcmData = pcmBuf,
+                            pcmOffset = 0,
+                            pcmLength = alignedRead,
+                            codec = WifiAudioCodec.PCM
+                        )
+                        runCatching {
+                            sock.send(DatagramPacket(frame, frame.size, targetEndpoint))
+                        }.onSuccess {
+                            txPackets++
+                            bytesInWindow += frame.size
+                        }.onFailure {
+                            txDropped++
+                        }
                     }
 
                     val now = System.currentTimeMillis()
@@ -816,6 +879,124 @@ class WifiAudioBridge(private val context: Context) {
             if (cb != null) runCatching { proj.unregisterCallback(cb) }
             runCatching { proj.stop() }
         }
+        releaseAacCodecs()
+    }
+
+    @Volatile private var activeAacEncoder: MediaCodec? = null
+    @Volatile private var activeAacDecoder: MediaCodec? = null
+    @Volatile private var aacDecoderRate: Int = 0
+    @Volatile private var aacDecoderChannels: Int = 0
+
+    private fun releaseAacCodecs() {
+        runCatching {
+            activeAacEncoder?.stop()
+            activeAacEncoder?.release()
+        }
+        activeAacEncoder = null
+        runCatching {
+            activeAacDecoder?.stop()
+            activeAacDecoder?.release()
+        }
+        activeAacDecoder = null
+        aacDecoderRate = 0
+        aacDecoderChannels = 0
+    }
+
+    private fun createAacEncoder(sampleRateHz: Int, channels: Int): MediaCodec? = runCatching {
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRateHz, channels).apply {
+            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(MediaFormat.KEY_BIT_RATE, if (channels >= 2) 96_000 else 64_000)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
+        }
+        MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+            configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            start()
+            activeAacEncoder = this
+        }
+    }.getOrNull()
+
+    private fun encodeAacFrames(
+        encoder: MediaCodec,
+        outInfo: MediaCodec.BufferInfo,
+        pcmData: ByteArray,
+        pcmLength: Int
+    ): List<ByteArray> = runCatching {
+        val inIdx = encoder.dequeueInputBuffer(4_000L)
+        if (inIdx >= 0) {
+            val inBuf = encoder.getInputBuffer(inIdx)
+            inBuf?.clear()
+            inBuf?.put(pcmData, 0, pcmLength)
+            encoder.queueInputBuffer(inIdx, 0, pcmLength, System.nanoTime() / 1_000L, 0)
+        }
+        val frames = mutableListOf<ByteArray>()
+        while (true) {
+            val outIdx = encoder.dequeueOutputBuffer(outInfo, 0L)
+            if (outIdx < 0) break
+            val outBuf = encoder.getOutputBuffer(outIdx)
+            if (outBuf != null && outInfo.size > 0 && (outInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                val frame = ByteArray(outInfo.size)
+                outBuf.position(outInfo.offset)
+                outBuf.limit(outInfo.offset + outInfo.size)
+                outBuf.get(frame)
+                frames.add(frame)
+            }
+            encoder.releaseOutputBuffer(outIdx, false)
+        }
+        frames
+    }.getOrDefault(emptyList())
+
+    private fun decodeAacFrame(aacData: ByteArray, sampleRateHz: Int, channels: Int): ByteArray? = runCatching {
+        var dec = activeAacDecoder
+        if (dec == null || aacDecoderRate != sampleRateHz || aacDecoderChannels != channels) {
+            runCatching {
+                dec?.stop()
+                dec?.release()
+            }
+            val asc = buildAacAudioSpecificConfig(sampleRateHz, channels)
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRateHz, channels).apply {
+                setInteger(MediaFormat.KEY_IS_ADTS, 0)
+                setByteBuffer("csd-0", ByteBuffer.wrap(asc))
+            }
+            dec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+                configure(format, null, null, 0)
+                start()
+            }
+            activeAacDecoder = dec
+            aacDecoderRate = sampleRateHz
+            aacDecoderChannels = channels
+        }
+        val inIdx = dec.dequeueInputBuffer(4_000L)
+        if (inIdx >= 0) {
+            val inBuf = dec.getInputBuffer(inIdx)
+            inBuf?.clear()
+            inBuf?.put(aacData)
+            dec.queueInputBuffer(inIdx, 0, aacData.size, System.nanoTime() / 1_000L, 0)
+        }
+        val info = MediaCodec.BufferInfo()
+        val outIdx = dec.dequeueOutputBuffer(info, 4_000L)
+        if (outIdx >= 0) {
+            val outBuf = dec.getOutputBuffer(outIdx)
+            val pcm = if (outBuf != null && info.size > 0) {
+                ByteArray(info.size).also { dst ->
+                    outBuf.position(info.offset)
+                    outBuf.limit(info.offset + info.size)
+                    outBuf.get(dst)
+                }
+            } else null
+            dec.releaseOutputBuffer(outIdx, false)
+            pcm
+        } else null
+    }.getOrNull()
+
+    private fun buildAacAudioSpecificConfig(sampleRateHz: Int, channels: Int): ByteArray {
+        val srIdx = when (sampleRateHz) {
+            96_000 -> 0; 88_200 -> 1; 64_000 -> 2; 48_000 -> 3; 44_100 -> 4
+            32_000 -> 5; 24_000 -> 6; 22_050 -> 7; 16_000 -> 8; else -> 3
+        }
+        // AAC-LC object type = 2
+        val b0 = ((2 shl 3) or (srIdx shr 1)).toByte()
+        val b1 = (((srIdx and 1) shl 7) or (channels.coerceIn(1, 2) shl 3)).toByte()
+        return byteArrayOf(b0, b1)
     }
 
     private fun createAudioTrack(

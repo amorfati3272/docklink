@@ -94,7 +94,12 @@ internal fun ControlMediaPane(
     scrollSpeed: Float = 1.0f,
     onScrollSpeedChange: (Float) -> Unit = {},
     tuneExpanded: Boolean = false,
-    onToggleTuneExpanded: () -> Unit = {}
+    onToggleTuneExpanded: () -> Unit = {},
+    mediaLayout: com.example.ui.components.MediaLayoutVariant = if (multimediaMode) {
+        com.example.ui.components.MediaLayoutVariant.MULTIMEDIA
+    } else {
+        com.example.ui.components.MediaLayoutVariant.REMOTE
+    }
 ) {
     val haptics = LocalHapticFeedback.current
     // 3-tier Mouse-matched stage: Top Prev / Play-Pause / Next bar + Center D-pad & Volume stage + Bottom nav/slide pills
@@ -108,7 +113,56 @@ internal fun ControlMediaPane(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (multimediaMode) {
+        when (mediaLayout) {
+            com.example.ui.components.MediaLayoutVariant.MINIMAL_TV -> {
+                MediaMinimalTvDeck(
+                    transport = transport,
+                    activeRdMode = activeRdMode,
+                    onHidConsumerKey = onHidConsumerKey,
+                    onHidKeyTap = onHidKeyTap,
+                    onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
+                    onAdbKey = onAdbKey,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+                return@Column
+            }
+            com.example.ui.components.MediaLayoutVariant.SOUNDBAR -> {
+                MediaSoundbarDeck(
+                    transport = transport,
+                    activeRdMode = activeRdMode,
+                    onHidConsumerKey = onHidConsumerKey,
+                    onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
+                    onAdbKey = onAdbKey,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+                return@Column
+            }
+            com.example.ui.components.MediaLayoutVariant.STREAMING -> {
+                MediaStreamingDeck(
+                    transport = transport,
+                    activeRdMode = activeRdMode,
+                    onHidConsumerKey = onHidConsumerKey,
+                    onHidKeyTap = onHidKeyTap,
+                    onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
+                    onAdbKey = onAdbKey,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+                return@Column
+            }
+            com.example.ui.components.MediaLayoutVariant.SLIDES -> {
+                MediaSlidesDeck(
+                    transport = transport,
+                    activeRdMode = activeRdMode,
+                    onHidKeyTap = onHidKeyTap,
+                    onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
+                    onAdbKey = onAdbKey,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+                return@Column
+            }
+            else -> Unit
+        }
+        if (mediaLayout == com.example.ui.components.MediaLayoutVariant.MULTIMEDIA || multimediaMode) {
             androidx.compose.animation.AnimatedVisibility(visible = tuneExpanded) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -229,7 +283,8 @@ internal fun ControlMediaPane(
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = stringResource(R.string.media_play_pause),
+                    text = stringResource(R.string.media_play_pause_short),
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,

@@ -241,7 +241,7 @@ class ShizukuBridge(
 
         Result.failure(
             IllegalStateException(
-                "Local privileged bridge inactive. Connect Embedded Local ADB (127.0.0.1) or authorize Shizuku."
+                "Local privileged bridge inactive. Connect Local ADB (127.0.0.1) or authorize external Shizuku."
             )
         )
     }
@@ -282,7 +282,7 @@ class ShizukuBridge(
 
         Result.failure(
             IllegalStateException(
-                "Local privileged bridge inactive. Connect Embedded Local ADB (127.0.0.1) or authorize Shizuku."
+                "Local privileged bridge inactive. Connect Local ADB (127.0.0.1) or authorize external Shizuku."
             )
         )
     }
@@ -320,7 +320,7 @@ class ShizukuBridge(
             }
         }
         if (sessionId == null) {
-            return@withContext Result.failure(IllegalStateException("Shizuku pm install-create failed: $createOut"))
+            return@withContext Result.failure(IllegalStateException("Local ADB pm install-create failed: $createOut"))
         }
 
         val installerNote = if (safeInstaller != null && usedCommand.contains("-i $safeInstaller")) {
@@ -328,7 +328,7 @@ class ShizukuBridge(
         } else {
             ""
         }
-        onProgress("Created Shizuku session #$sessionId (${validFiles.size} APK(s), ${totalSize / 1024} KB$installerNote)")
+        onProgress("Created Local ADB session #$sessionId (${validFiles.size} APK(s), ${totalSize / 1024} KB$installerNote)")
 
         try {
             val usedNames = HashSet<String>()
@@ -346,7 +346,7 @@ class ShizukuBridge(
                     if (!splitName.endsWith(".apk", ignoreCase = true)) splitName += ".apk"
                     usedNames.add(splitName)
                 }
-                onProgress("Streaming $splitName (${size / 1024} KB) via Shizuku...")
+                onProgress("Streaming $splitName (${size / 1024} KB) via Local ADB...")
                 val writeRes = runExternalShizukuStreamingWrite(
                     command = "pm install-write -S $size $sessionId $splitName -",
                     file = file
@@ -361,13 +361,13 @@ class ShizukuBridge(
                 }
             }
 
-            onProgress("Committing Shizuku install session #$sessionId...")
+            onProgress("Committing Local ADB install session #$sessionId...")
             val commitOut = runExternalShizukuShell("pm install-commit $sessionId")
                 .getOrElse { return@withContext Result.failure(it) }
             if (commitOut.contains("Success", ignoreCase = true)) {
                 Result.success(commitOut)
             } else {
-                Result.failure(IllegalStateException(commitOut.ifBlank { "Shizuku install commit failed" }))
+                Result.failure(IllegalStateException(commitOut.ifBlank { "Local ADB install commit failed" }))
             }
         } catch (e: Exception) {
             runCatching { runExternalShizukuShell("pm install-abandon $sessionId") }

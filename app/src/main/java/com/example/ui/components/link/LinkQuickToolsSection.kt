@@ -460,7 +460,7 @@ private fun LinkAndroidSupportMatrixCard(
         icon = Icons.Filled.Security,
         testTag = "link_quick_card_os_matrix",
         initiallyExpanded = false,
-        collapsedSummary = "Android ${report.releaseLabel} (API ${report.sdkInt}) · ${report.directCount} Direct · ${report.panelCount} Panel · ${report.privilegedCount} Shizuku",
+        collapsedSummary = "Android ${report.releaseLabel} (API ${report.sdkInt}) · ${report.directCount} Direct · ${report.panelCount} Panel · ${report.privilegedCount} ADB",
         trailing = {
             TelemetryPill(
                 label = "API ${report.sdkInt}",
@@ -486,12 +486,12 @@ private fun LinkAndroidSupportMatrixCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${report.directCount} Direct API · ${report.appAccessCount} App Access · ${report.panelCount} System Panel · ${report.privilegedCount} Shizuku/ADB",
+                        text = "${report.directCount} Direct API · ${report.appAccessCount} App Access · ${report.panelCount} System Panel · ${report.privilegedCount} Local ADB",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Controls automatically run direct native APIs where allowed by your Android version, otherwise opening the Android panel or using Shizuku/ADB.",
+                        text = "Controls automatically run direct native APIs where allowed by your Android version, otherwise opening the Android panel or using Local ADB.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

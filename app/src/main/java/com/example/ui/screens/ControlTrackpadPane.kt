@@ -131,12 +131,32 @@ internal fun ControlTrackpadPane(
     onToggleShift: () -> Unit = {},
     onToggleMeta: () -> Unit = {},
     onSendKeyWithStickyMods: (hidUsage: Byte, adbKeyCode: Int?) -> Unit = { _, adb -> if (adb != null) onAdbKey(adb) },
-    onOpenRadialMenu: () -> Unit = {}
+    onOpenRadialMenu: () -> Unit = {},
+    mouseLayout: com.example.ui.components.MouseLayoutVariant = com.example.ui.components.MouseLayoutVariant.TRACKPAD,
+    onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit = {}
 ) {
-    var modifierRailPos by remember { mutableStateOf(TouchpadModifierRailPosition.OFF) }
+    val effectiveTrackpadSensitivity = if (mouseLayout == com.example.ui.components.MouseLayoutVariant.PRECISION) {
+        (trackpadSensitivity * 0.45f).coerceAtLeast(0.2f)
+    } else {
+        trackpadSensitivity
+    }
+    var modifierRailPos by remember(mouseLayout) {
+        mutableStateOf(
+            if (mouseLayout == com.example.ui.components.MouseLayoutVariant.LEFT_HAND) {
+                TouchpadModifierRailPosition.LEFT
+            } else {
+                TouchpadModifierRailPosition.OFF
+            }
+        )
+    }
     var numpadVisible by remember { mutableStateOf(false) }
-    var buttonLayout by remember(showPhysicalButtons) {
-        mutableStateOf(if (showPhysicalButtons) TouchpadButtonLayout.THREE else TouchpadButtonLayout.NONE)
+    var buttonLayout by remember(showPhysicalButtons, mouseLayout) {
+        mutableStateOf(
+            when (mouseLayout) {
+                com.example.ui.components.MouseLayoutVariant.CLICKPAD -> TouchpadButtonLayout.NONE
+                else -> if (showPhysicalButtons) TouchpadButtonLayout.THREE else TouchpadButtonLayout.NONE
+            }
+        )
     }
     val haptics = LocalHapticFeedback.current
     val latestNaturalScroll by rememberUpdatedState(settings.naturalScroll)
@@ -303,6 +323,23 @@ internal fun ControlTrackpadPane(
                         },
                         testTagPrefix = "control_sensitivity"
                     )
+                    if (!airMouseMode) {
+                        val touchpadOptions = com.example.ui.components.MouseLayoutVariant.TOUCHPAD_OPTIONS
+                        val currentTouchpadOpt = if (mouseLayout.isTouchpadOption) {
+                            mouseLayout
+                        } else {
+                            com.example.ui.components.MouseLayoutVariant.TRACKPAD
+                        }
+                        val touchpadOptionLabels = touchpadOptions.associateWith { stringResource(it.labelRes) }
+                        SettingOptionChipStrip(
+                            title = stringResource(R.string.touchpad_mode_options_title),
+                            options = touchpadOptions,
+                            selected = currentTouchpadOpt,
+                            labelOf = { touchpadOptionLabels[it].orEmpty() },
+                            onSelect = onSelectMouseLayout,
+                            testTagPrefix = "control_touchpad_option"
+                        )
+                    }
                     SettingOptionChipStrip(
                         title = "Trackpad Acceleration Curve",
                         options = TrackpadAccelCurve.entries,
@@ -736,7 +773,7 @@ internal fun ControlTrackpadPane(
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     TrackpadSurface(
                         isBluetoothHid = useRelativeMouse,
-                        sensitivity = trackpadSensitivity,
+                        sensitivity = effectiveTrackpadSensitivity,
                         naturalScroll = settings.naturalScroll,
                         dragLocked = dragLocked || longPressHeld || touchpadLeftHeld,
                         amoledBlack = false,
@@ -776,13 +813,20 @@ internal fun ControlTrackpadPane(
                 }
             }
 
-            // Pinned Bottom Physical Mouse Buttons (0 = clickpad, 2 = L+R, 3 = L+M+R)
+            // Optional Presenter controls strip for MouseLayoutVariant.PRESENTER
+            if (mouseLayout == com.example.ui.components.MouseLayoutVariant.PRESENTER) {
+                MousePresenterBar(
+                    onPrevSlide = { onSendKeyWithStickyMods(com.example.core.hid.HidKeyMap.KEY_PAGE_UP, 92) },
+                    onNextSlide = { onSendKeyWithStickyMods(com.example.core.hid.HidKeyMap.KEY_PAGE_DOWN, 93) },
+                    onBlackScreen = { onSendKeyWithStickyMods(0x05, 30) },
+                    onClickOk = { effectiveMouseClick(BluetoothHidController.MOUSE_LEFT) }
+                )
+            }
+
+            // Pinned Bottom Physical Mouse Buttons (0 = clickpad, 2 = L+R, 3 = L+M+R; swapped for Left-Hand)
             if (buttonLayout != TouchpadButtonLayout.NONE) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                val leftHanded = mouseLayout == com.example.ui.components.MouseLayoutVariant.LEFT_HAND
+                val primaryButton: @Composable (Modifier) -> Unit = { btnMod ->
                     HoldableLeftClickButton(
                         isBluetoothHid = useRelativeMouse,
                         dragLocked = dragLocked || longPressHeld,
@@ -799,8 +843,27 @@ internal fun ControlTrackpadPane(
                         onHidClick = effectiveMouseClick,
                         onSetHidButton = effectiveSetMouseButton,
                         onAdbTap = onAdbTap,
-                        modifier = Modifier.weight(1f)
+                        modifier = btnMod
                     )
+                }
+                val secondaryButton: @Composable (Modifier) -> Unit = { btnMod ->
+                    HoldableRightClickButton(
+                        isBluetoothHid = useRelativeMouse,
+                        cornerRadiusDp = 26,
+                        minHeightDp = 52,
+                        testTagName = "control_right_click_btn",
+                        onHidClick = effectiveMouseClick,
+                        onSetHidButton = effectiveSetMouseButton,
+                        onFallbackTap = { onAdbKey(4) },
+                        modifier = btnMod
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (leftHanded) secondaryButton(Modifier.weight(1f)) else primaryButton(Modifier.weight(1f))
                     if (buttonLayout == TouchpadButtonLayout.THREE) {
                         CompactMiddleClickButton(
                             enabled = useRelativeMouse,
@@ -810,16 +873,7 @@ internal fun ControlTrackpadPane(
                             onClick = { effectiveMouseClick(BluetoothHidController.MOUSE_MIDDLE) }
                         )
                     }
-                    HoldableRightClickButton(
-                        isBluetoothHid = useRelativeMouse,
-                        cornerRadiusDp = 26,
-                        minHeightDp = 52,
-                        testTagName = "control_right_click_btn",
-                        onHidClick = effectiveMouseClick,
-                        onSetHidButton = effectiveSetMouseButton,
-                        onFallbackTap = { onAdbKey(4) },
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (leftHanded) primaryButton(Modifier.weight(1f)) else secondaryButton(Modifier.weight(1f))
                 }
             }
         }

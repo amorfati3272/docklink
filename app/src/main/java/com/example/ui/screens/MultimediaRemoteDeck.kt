@@ -112,9 +112,11 @@ internal fun MultimediaRemoteDeck(
             moveAccumX -= ix
             moveAccumY -= iy
             when (transport) {
-                ControlTransport.BLUETOOTH_HID -> onHidMouseMove(ix.coerceIn(-127, 127), iy.coerceIn(-127, 127), 0)
+                ControlTransport.BLUETOOTH_HID,
+                ControlTransport.SCRCPY,
+                ControlTransport.SHARE_INPUT,
+                ControlTransport.ALL -> onHidMouseMove(ix.coerceIn(-127, 127), iy.coerceIn(-127, 127), 0)
                 ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse move dx=$ix dy=$iy")
-                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> Unit
             }
         }
     }
@@ -122,9 +124,11 @@ internal fun MultimediaRemoteDeck(
     fun sendMouseButton(buttonBit: Int, rdLabel: String) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         when (transport) {
-            ControlTransport.BLUETOOTH_HID -> onHidMouseClick(buttonBit)
+            ControlTransport.BLUETOOTH_HID,
+            ControlTransport.SCRCPY,
+            ControlTransport.SHARE_INPUT,
+            ControlTransport.ALL -> onHidMouseClick(buttonBit)
             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse click=$rdLabel")
-            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(66)
         }
     }
 
@@ -132,9 +136,11 @@ internal fun MultimediaRemoteDeck(
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         val delta = (direction * scrollSpeed * 2f).roundToInt().coerceIn(-12, 12)
         when (transport) {
-            ControlTransport.BLUETOOTH_HID -> onHidMouseMove(0, 0, delta)
+            ControlTransport.BLUETOOTH_HID,
+            ControlTransport.SCRCPY,
+            ControlTransport.SHARE_INPUT,
+            ControlTransport.ALL -> onHidMouseMove(0, 0, delta)
             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Mouse wheel=$delta")
-            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(if (direction > 0) 92 else 93)
         }
     }
 
@@ -151,8 +157,8 @@ internal fun MultimediaRemoteDeck(
             ) {
                 Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MmIconKey(Icons.AutoMirrored.Filled.VolumeOff, "Mute", { sendConsumer(BluetoothHidController.CONSUMER_MUTE, 164, "Media Mute") }, Modifier.weight(1f).fillMaxHeight(), "mm_mute")
-                    MmIconKey(Icons.AutoMirrored.Filled.VolumeUp, "Volume Up", { sendConsumer(BluetoothHidController.CONSUMER_VOL_UP, 24, "Media VolUp") }, Modifier.weight(1f).fillMaxHeight(), "mm_vol_up")
-                    MmIconKey(Icons.AutoMirrored.Filled.VolumeDown, "Volume Down", { sendConsumer(BluetoothHidController.CONSUMER_VOL_DOWN, 25, "Media VolDown") }, Modifier.weight(1f).fillMaxHeight(), "mm_vol_down")
+                    MmVolumeKey(Icons.AutoMirrored.Filled.VolumeDown, "−", "Volume Down", { sendConsumer(BluetoothHidController.CONSUMER_VOL_DOWN, 25, "Media VolDown") }, Modifier.weight(1f).fillMaxHeight(), "mm_vol_down")
+                    MmVolumeKey(Icons.AutoMirrored.Filled.VolumeUp, "+", "Volume Up", { sendConsumer(BluetoothHidController.CONSUMER_VOL_UP, 24, "Media VolUp") }, Modifier.weight(1f).fillMaxHeight(), "mm_vol_up")
                 }
                 Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MmIconKey(Icons.Filled.SkipPrevious, "Previous", { sendConsumer(BluetoothHidController.CONSUMER_PREV_TRACK, 88, "Media PrevTrack") }, Modifier.weight(1f).fillMaxHeight(), "mm_prev")
@@ -181,52 +187,71 @@ internal fun MultimediaRemoteDeck(
             }
         }
 
+        val dpadGrid: @Composable (Modifier) -> Unit = { mod ->
+            BoxWithConstraints(
+                modifier = mod,
+                contentAlignment = Alignment.Center
+            ) {
+                val gap = 6.dp
+                val cellWidth = (maxWidth - gap * 2) / 3f
+                val cellHeight = (maxHeight - gap * 2) / 3f
+                val cellSize = minOf(cellWidth, cellHeight).coerceAtLeast(48.dp)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(gap, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    MmIconKey(Icons.Filled.KeyboardArrowUp, "Up", { sendNavKey(HidKeyMap.KEY_UP, 19) }, Modifier.size(cellSize), "mm_up")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MmIconKey(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Left", { sendNavKey(HidKeyMap.KEY_LEFT, 21) }, Modifier.size(cellSize), "mm_left")
+                        MmTextKey("OK", { sendNavKey(HidKeyMap.KEY_ENTER, 66) }, Modifier.size(cellSize), "mm_ok", emphasized = true)
+                        MmIconKey(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Right", { sendNavKey(HidKeyMap.KEY_RIGHT, 22) }, Modifier.size(cellSize), "mm_right")
+                    }
+                    MmIconKey(Icons.Filled.KeyboardArrowDown, "Down", { sendNavKey(HidKeyMap.KEY_DOWN, 20) }, Modifier.size(cellSize), "mm_down")
+                }
+            }
+        }
+
+        val navActionBar: @Composable (Modifier) -> Unit = { mod ->
+            Row(
+                modifier = mod.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MmTextKey("Back", { sendSendKeyCompat(onSendKeyWithStickyMods, HidKeyMap.KEY_ESC, 4) }, Modifier.weight(1f).height(48.dp), "mm_back")
+                MmTextKey("Start", { sendNavKey(HidKeyMap.KEY_ENTER, 66) }, Modifier.weight(1f).height(48.dp), "mm_start")
+                MmTextKey("Menu", { sendConsumer(BluetoothHidController.CONSUMER_HOME, 82, "Media Menu") }, Modifier.weight(1f).height(48.dp), "mm_menu")
+            }
+        }
+
         val centerPad: @Composable (Modifier) -> Unit = { mod ->
             Column(
                 modifier = mod,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    MmIconKey(Icons.Filled.KeyboardArrowUp, "Up", { sendNavKey(HidKeyMap.KEY_UP, 19) }, Modifier.size(56.dp), "mm_up")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MmIconKey(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Left", { sendNavKey(HidKeyMap.KEY_LEFT, 21) }, Modifier.size(56.dp), "mm_left")
-                        MmTextKey("OK", { sendNavKey(HidKeyMap.KEY_ENTER, 66) }, Modifier.size(56.dp), "mm_ok", emphasized = true)
-                        MmIconKey(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Right", { sendNavKey(HidKeyMap.KEY_RIGHT, 22) }, Modifier.size(56.dp), "mm_right")
-                    }
-                    MmIconKey(Icons.Filled.KeyboardArrowDown, "Down", { sendNavKey(HidKeyMap.KEY_DOWN, 20) }, Modifier.size(56.dp), "mm_down")
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MmTextKey("Back", { sendSendKeyCompat(onSendKeyWithStickyMods, HidKeyMap.KEY_ESC, 4) }, Modifier.weight(1f).height(48.dp), "mm_back")
-                    MmTextKey("Start", { sendNavKey(HidKeyMap.KEY_ENTER, 66) }, Modifier.weight(1f).height(48.dp), "mm_start")
-                    MmTextKey("Menu", { sendConsumer(BluetoothHidController.CONSUMER_HOME, 82, "Media Menu") }, Modifier.weight(1f).height(48.dp), "mm_menu")
-                }
+                dpadGrid(Modifier.fillMaxWidth().weight(1f))
+                navActionBar(Modifier)
             }
         }
 
         val rightTrackpadAndScroll: @Composable (Modifier) -> Unit = { mod ->
-            Row(
+            Column(
                 modifier = mod,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
-                            .fillMaxWidth()
                             .weight(1f)
+                            .fillMaxHeight()
                             .pointerInput(pointerSpeed) {
                                 detectTapGestures(
                                     onTap = {
@@ -256,53 +281,53 @@ internal fun MultimediaRemoteDeck(
                             )
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.width(50.dp).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        HoldableLeftClickButton(
-                            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
-                            dragLocked = false,
-                            isExternallyPressed = false,
-                            isExternallyHeld = false,
-                            cornerRadiusDp = 12,
-                            minHeightDp = 48,
-                            testTagName = "mm_mouse_left",
-                            compactLabel = "L",
-                            onHeldChanged = {},
-                            onUnlockDrag = {},
-                            onHidClick = { sendMouseButton(BluetoothHidController.MOUSE_LEFT, "left") },
-                            onSetHidButton = onHidMouseButton,
-                            onAdbTap = { _, _ -> sendMouseButton(BluetoothHidController.MOUSE_LEFT, "left") },
-                            modifier = Modifier.weight(1f)
-                        )
-                        CompactMiddleClickButton(
-                            enabled = transport != ControlTransport.SCRCPY,
-                            minHeightDp = 48,
-                            cornerRadiusDp = 12,
-                            testTagName = "mm_mouse_middle",
-                            onClick = { sendMouseButton(BluetoothHidController.MOUSE_MIDDLE, "middle") }
-                        )
-                        HoldableRightClickButton(
-                            isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
-                            cornerRadiusDp = 12,
-                            minHeightDp = 48,
-                            testTagName = "mm_mouse_right",
-                            compactLabel = "R",
-                            onHidClick = { sendMouseButton(BluetoothHidController.MOUSE_RIGHT, "right") },
-                            onSetHidButton = onHidMouseButton,
-                            onFallbackTap = { sendMouseButton(BluetoothHidController.MOUSE_RIGHT, "right") },
-                            modifier = Modifier.weight(1f)
-                        )
+                        MmIconKey(Icons.Filled.KeyboardArrowUp, "Scroll Up", { sendScroll(1) }, Modifier.fillMaxWidth().weight(1f), "mm_scroll_up")
+                        MmIconKey(Icons.Filled.KeyboardArrowDown, "Scroll Down", { sendScroll(-1) }, Modifier.fillMaxWidth().weight(1f), "mm_scroll_down")
                     }
                 }
-                Column(
-                    modifier = Modifier.width(50.dp).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    MmIconKey(Icons.Filled.KeyboardArrowUp, "Scroll Up", { sendScroll(1) }, Modifier.fillMaxWidth().weight(1f), "mm_scroll_up")
-                    MmIconKey(Icons.Filled.KeyboardArrowDown, "Scroll Down", { sendScroll(-1) }, Modifier.fillMaxWidth().weight(1f), "mm_scroll_down")
+                    HoldableLeftClickButton(
+                        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                        dragLocked = false,
+                        isExternallyPressed = false,
+                        isExternallyHeld = false,
+                        cornerRadiusDp = 12,
+                        minHeightDp = 48,
+                        testTagName = "mm_mouse_left",
+                        compactLabel = "L",
+                        onHeldChanged = {},
+                        onUnlockDrag = {},
+                        onHidClick = { sendMouseButton(BluetoothHidController.MOUSE_LEFT, "left") },
+                        onSetHidButton = onHidMouseButton,
+                        onAdbTap = { _, _ -> sendMouseButton(BluetoothHidController.MOUSE_LEFT, "left") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactMiddleClickButton(
+                        enabled = true,
+                        minHeightDp = 48,
+                        cornerRadiusDp = 12,
+                        testTagName = "mm_mouse_middle",
+                        onClick = { sendMouseButton(BluetoothHidController.MOUSE_MIDDLE, "middle") }
+                    )
+                    HoldableRightClickButton(
+                        isBluetoothHid = transport == ControlTransport.BLUETOOTH_HID,
+                        cornerRadiusDp = 12,
+                        minHeightDp = 48,
+                        testTagName = "mm_mouse_right",
+                        compactLabel = "R",
+                        onHidClick = { sendMouseButton(BluetoothHidController.MOUSE_RIGHT, "right") },
+                        onSetHidButton = onHidMouseButton,
+                        onFallbackTap = { sendMouseButton(BluetoothHidController.MOUSE_RIGHT, "right") },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -322,14 +347,15 @@ internal fun MultimediaRemoteDeck(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    rightTrackpadAndScroll(Modifier.fillMaxWidth().weight(0.95f))
+                    rightTrackpadAndScroll(Modifier.fillMaxWidth().weight(1.0f))
                     Row(
                         modifier = Modifier.fillMaxWidth().weight(1.05f),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        leftGrid(Modifier.weight(1.1f).fillMaxHeight())
-                        centerPad(Modifier.weight(0.9f).fillMaxHeight())
+                        leftGrid(Modifier.weight(1.02f).fillMaxHeight())
+                        dpadGrid(Modifier.weight(0.98f).fillMaxHeight())
                     }
+                    navActionBar(Modifier)
                 }
             }
         }
@@ -338,6 +364,43 @@ internal fun MultimediaRemoteDeck(
 
 private fun sendSendKeyCompat(sender: (Byte, Int?) -> Unit, hidUsage: Byte, adbKey: Int?) {
     sender(hidUsage, adbKey)
+}
+
+@Composable
+private fun MmVolumeKey(
+    icon: ImageVector,
+    badge: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.heightIn(min = 48.dp).testTag(tag)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(19.dp)
+            )
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 @Composable
@@ -398,10 +461,10 @@ private fun MmTextKey(
         border = BorderStroke(1.dp, stroke),
         modifier = modifier.heightIn(min = 48.dp).testTag(tag)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (label.length >= 4) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                 fontWeight = if (emphasized || active) FontWeight.Bold else FontWeight.Medium,
                 color = fg,
                 maxLines = 1,

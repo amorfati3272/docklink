@@ -23,10 +23,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.core.hid.HidControllerProfile
 import com.example.data.GamepadGeometryLayout
 import com.example.data.GamepadGenrePreset
 import com.example.data.GamepadStyle
+import com.example.ui.icons.filled.Apps
+import com.example.ui.icons.filled.Dashboard
+import com.example.ui.icons.filled.DualSense
+import com.example.ui.icons.filled.Gamepad
+import com.example.ui.icons.filled.GridView
+import com.example.ui.icons.filled.MyLocation
+import com.example.ui.icons.filled.PanToolAlt
+import com.example.ui.icons.filled.Speed
+import com.example.ui.icons.filled.SportsEsports
 
 /**
  * Selectable quick-switch slots for the Gamepad tab tap-to-cycle rotation.
@@ -47,6 +57,18 @@ enum class GamepadQuickSlot(
     PLATFORMER("platformer", "Platformer", "Platformer"),
     ARCADE("arcade", "Arcade 6", "Arcade"),
     RETRO("retro", "SNES Retro", "SNES");
+
+    fun iconVector(): ImageVector = when (this) {
+        XBOX -> androidx.compose.material.icons.Icons.Filled.SportsEsports
+        SWITCH -> androidx.compose.material.icons.Icons.Filled.Gamepad
+        DUALSENSE -> androidx.compose.material.icons.Icons.Filled.DualSense
+        BUTTON_BOX -> androidx.compose.material.icons.Icons.Filled.GridView
+        FLIGHT -> androidx.compose.material.icons.Icons.Filled.MyLocation
+        WHEEL -> androidx.compose.material.icons.Icons.Filled.Speed
+        PLATFORMER -> androidx.compose.material.icons.Icons.Filled.PanToolAlt
+        ARCADE -> androidx.compose.material.icons.Icons.Filled.Apps
+        RETRO -> androidx.compose.material.icons.Icons.Filled.Dashboard
+    }
 
     val mappedStyle: GamepadStyle?
         get() = when (this) {

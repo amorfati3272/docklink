@@ -1,12 +1,18 @@
 package com.example
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,6 +28,9 @@ import com.example.ui.components.T9ShiftState
 import com.example.ui.components.applyT9CharCase
 import com.example.ui.components.applyT9WordCase
 import com.example.ui.components.nextShiftStateOnTap
+import com.example.core.scrcpy.ScrcpySessionClient
+import com.example.core.scrcpy.SndcpyHostRuntime
+import com.example.core.scrcpy.SndcpyHostService
 import com.example.ui.components.t9RowsForLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,27 +55,48 @@ class T9AndNavOverhaulTest {
     @Test
     fun dockAndLinkDestinations_stayFixedAcrossLocales() {
         val baseContext = RuntimeEnvironment.getApplication()
-        listOf("en", "tr", "es", "de", "fr").forEach { lang ->
-            val conf = android.content.res.Configuration(baseContext.resources.configuration)
-            conf.setLocale(Locale.forLanguageTag(lang))
-            val localizedContext = baseContext.createConfigurationContext(conf)
+        var activeLang by mutableStateOf("en")
+        var dockLabel = ""
+        var linkLabel = ""
+        var controlLabel = ""
 
-            var dockLabel = ""
-            var linkLabel = ""
-            var controlLabel = ""
-            composeRule.setContent {
-                CompositionLocalProvider(LocalContext provides localizedContext) {
-                    dockLabel = DockDestination.DOCK.labelText()
-                    linkLabel = DockDestination.LINK.labelText()
-                    controlLabel = DockDestination.CONTROL.labelText()
+        composeRule.setContent {
+            val conf = remember(activeLang) {
+                android.content.res.Configuration(baseContext.resources.configuration).apply {
+                    setLocale(Locale.forLanguageTag(activeLang))
                 }
             }
+            val localizedContext = remember(conf) {
+                baseContext.createConfigurationContext(conf)
+            }
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides conf
+            ) {
+                dockLabel = DockDestination.DOCK.labelText()
+                linkLabel = DockDestination.LINK.labelText()
+                controlLabel = DockDestination.CONTROL.labelText()
+            }
+        }
+
+        listOf("en", "tr", "es", "de", "fr").forEach { lang ->
+            composeRule.runOnIdle { activeLang = lang }
             composeRule.waitForIdle()
 
             assertEquals("Dock must stay untranslated in $lang", "Dock", dockLabel)
             assertEquals("Link must stay untranslated in $lang", "Link", linkLabel)
             assertTrue("Control tab should have non-empty label in $lang", controlLabel.isNotBlank())
         }
+    }
+
+    @Test
+    fun embeddedSndcpyHost_exposesDockLinkPackagesAndIdleDefault() {
+        assertTrue(ScrcpySessionClient.EMBEDDED_SNDCPY_PACKAGES.contains("com.aistudio.docklink.v7k2mx"))
+        assertTrue(ScrcpySessionClient.EMBEDDED_SNDCPY_PACKAGES.contains("com.dock.scrcpy"))
+        assertTrue(ScrcpySessionClient.EMBEDDED_SNDCPY_PACKAGES.contains("com.dock.control"))
+        assertEquals("sndcpy", SndcpyHostService.SOCKET_NAME)
+        assertEquals(48_000, SndcpyHostService.SAMPLE_RATE_HZ)
+        assertFalse(SndcpyHostRuntime.state.value.isRunning)
     }
 
     @Test
@@ -190,23 +220,48 @@ class T9AndNavOverhaulTest {
     }
 
     @Test
-    fun mechanicalKeyboardInPortrait_rendersFullMechanicalDeckNotNumpad() {
+    fun mechanicalKeyboard_showsNumpadInPortraitAndFullKeyboardInLandscape() {
         var landscapeRequested = false
+        val sentKeys = mutableListOf<Pair<Byte?, Int?>>()
         composeRule.setContent {
             MaterialTheme {
-                MechanicalKeyboardDeck(
-                    isBluetoothHid = false,
-                    onSendKey = { _, _, _ -> },
-                    onRequestLandscape = { landscapeRequested = true },
-                    initialT9Mode = false
-                )
+                Box(modifier = Modifier.size(width = 400.dp, height = 700.dp)) {
+                    MechanicalKeyboardDeck(
+                        isBluetoothHid = false,
+                        onSendKey = { hid, _, adb -> sentKeys += hid to adb },
+                        onRequestLandscape = { landscapeRequested = true },
+                        initialT9Mode = false
+                    )
+                }
             }
         }
 
         composeRule.onNodeWithTag("mechanical_keyboard_deck").assertIsDisplayed()
+        composeRule.onNodeWithTag("mech_numpad_deck").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("mech_layout_chip").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("mech_numpad_key_7").assertIsDisplayed().performClick()
+        assertEquals(listOf(0x5F.toByte() to 151), sentKeys)
         composeRule.onNodeWithTag("mech_rotate_landscape_chip").assertIsDisplayed().performClick()
         assertTrue(landscapeRequested)
-        assertEquals(0, composeRule.onAllNodesWithTag("mech_keyboard_portrait_numpad").fetchSemanticsNodes().size)
         assertFalse(DockKeyboardMode.entries.any { it.name == "NUMPAD" })
+    }
+
+    @Test
+    fun mechanicalKeyboardInLandscape_showsFullAnsiKeyboardNotNumpad() {
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(width = 800.dp, height = 360.dp)) {
+                    MechanicalKeyboardDeck(
+                        isBluetoothHid = false,
+                        onSendKey = { _, _, _ -> },
+                        initialT9Mode = false
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("mechanical_keyboard_deck").assertIsDisplayed()
+        composeRule.onNodeWithTag("mech_layout_chip").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("mech_numpad_deck").fetchSemanticsNodes().size)
     }
 }

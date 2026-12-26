@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dock Scrcpy</string>
+    <string name="scrcpy_subtitle">scrcpy + sndcpy bundled</string>
+    <string name="host_ip_label">Target IP</string>
+    <string name="adb_port_label">ADB Port</string>
+    <string name="start_stream_btn">Start Stream</string>
+    <string name="stop_stream_btn">Stop Stream</string>
+    <string name="audio_delay_label">Audio Delay</string>
+    <string name="audio_delay_ms_fmt">%1$d ms</string>
+    <string name="session_log_title">Session Log</string>
+    <string name="status_idle">Ready · scrcpy &amp; sndcpy bundled</string>
+</resources>

@@ -1099,7 +1099,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             controller.setDarkMode(mode)
                 .onSuccess { logEvent("LINK", "Dark mode -> ${mode.label}") }
-                .onFailure { err -> showBanner(err.message ?: "Dark mode requires Shizuku or Wireless ADB") }
+                .onFailure { err -> showBanner(err.message ?: "Dark mode requires Local ADB or Wireless ADB") }
             verifyDisplayState()
         }
     }
@@ -1120,7 +1120,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             controller.setNightLight(enabled)
                 .onSuccess { logEvent("LINK", "Night light -> ${if (enabled) "ON" else "OFF"}") }
-                .onFailure { err -> showBanner(err.message ?: "Night light requires Shizuku or Wireless ADB") }
+                .onFailure { err -> showBanner(err.message ?: "Night light requires Local ADB or Wireless ADB") }
             verifyDisplayState()
         }
     }
@@ -1181,7 +1181,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             controller.setScreenAwake(wake)
                 .onSuccess { logEvent("LINK", if (wake) "Woke remote display" else "Put remote display to sleep") }
-                .onFailure { err -> showBanner(err.message ?: "Wake/Sleep requires Shizuku or Wireless ADB") }
+                .onFailure { err -> showBanner(err.message ?: "Wake/Sleep requires Local ADB or Wireless ADB") }
             verifyDisplayState()
         }
     }
@@ -1191,7 +1191,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             controller.setKeepScreenAwake(enabled)
                 .onSuccess { logEvent("LINK", "Keep screen awake -> ${if (enabled) "ON" else "OFF"}") }
-                .onFailure { err -> showBanner(err.message ?: "Keep awake requires Shizuku or Wireless ADB") }
+                .onFailure { err -> showBanner(err.message ?: "Keep awake requires Local ADB or Wireless ADB") }
             verifyDisplayState()
         }
     }
@@ -1208,7 +1208,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             controller.setExtraDim(enabled, intensity)
                 .onSuccess { logEvent("LINK", "Extra dim -> ${if (enabled) "ON" else "OFF"}") }
-                .onFailure { err -> showBanner(err.message ?: "Extra dim requires Shizuku or Wireless ADB") }
+                .onFailure { err -> showBanner(err.message ?: "Extra dim requires Local ADB or Wireless ADB") }
             verifyDisplayState()
         }
     }
@@ -1218,7 +1218,7 @@ class DeviceLinkDelegate(
         scope.launch(Dispatchers.IO) {
             controller.setAlwaysOnDisplay(enabled)
                 .onSuccess { logEvent("LINK", "Always-on display -> ${if (enabled) "ON" else "OFF"}") }
-                .onFailure { err -> showBanner(err.message ?: "AOD requires Shizuku or Wireless ADB") }
+                .onFailure { err -> showBanner(err.message ?: "AOD requires Local ADB or Wireless ADB") }
             verifyDisplayState()
         }
     }

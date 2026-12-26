@@ -226,7 +226,7 @@ fun HubAutomationRoutinesCard(
                     label = {
                         Text(
                             when (selectedType) {
-                                AutomationStepType.SHELL_COMMAND -> "Shell command (ADB/Shizuku)"
+                                AutomationStepType.SHELL_COMMAND -> "Shell command (ADB)"
                                 AutomationStepType.WAKE_ON_LAN -> "MAC address (optional, uses Home PC)"
                                 AutomationStepType.LAUNCH_APP -> "Android package name"
                                 AutomationStepType.SET_VOLUME -> "Media volume (0–15)"

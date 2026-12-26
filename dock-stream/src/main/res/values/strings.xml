@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dock Stream</string>
+    <string name="stream_subtitle">Moonlight, RDP, VNC &amp; PC hub</string>
+    <string name="host_ip_label">PC Host IP or MagicDNS</string>
+    <string name="probe_btn">Check Ports</string>
+    <string name="open_sunshine_btn">Open Sunshine Host</string>
+    <string name="launch_protocol_btn">Launch %1$s</string>
+    <string name="protocol_label">Protocol</string>
+    <string name="status_idle">Enter your PC host IP or Tailnet address</string>
+</resources>

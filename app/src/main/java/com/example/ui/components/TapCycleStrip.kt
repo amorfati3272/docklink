@@ -47,6 +47,7 @@ data class StripChoice(
     val label: String,
     val selected: Boolean,
     val icon: ImageVector? = null,
+    val iconOnly: Boolean = false,
     val onSelect: () -> Unit
 )
 
@@ -86,6 +87,7 @@ fun ScrollableStripPopup(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 choices.forEach { choice ->
+                    val showIconOnly = choice.iconOnly && choice.icon != null
                     Surface(
                         onClick = {
                             onDismiss()
@@ -99,30 +101,45 @@ fun ScrollableStripPopup(
                         ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
+                            .widthIn(min = 48.dp)
                             .testTag("strip_choice_${choice.id}")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (choice.icon != null) {
+                        if (showIconOnly) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
                                 Icon(
                                     imageVector = choice.icon,
-                                    contentDescription = null,
+                                    contentDescription = choice.label,
                                     tint = if (choice.selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Text(
-                                text = choice.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (choice.selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (choice.selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (choice.icon != null) {
+                                    Icon(
+                                        imageVector = choice.icon,
+                                        contentDescription = null,
+                                        tint = if (choice.selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = choice.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (choice.selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (choice.selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

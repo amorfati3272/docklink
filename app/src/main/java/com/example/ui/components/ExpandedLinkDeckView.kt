@@ -202,8 +202,11 @@ internal fun ExpandedLinkDeckView(
 
             if (isConnected) {
                 item {
-                    val connectedBattery = linkDeviceState.powerSystem.batteryPercent.takeIf { it >= 0 }
-                        ?: deviceTelemetry.batteryLevel.takeIf { it >= 0 }
+                    val isTvActive = activeDevice?.role == com.example.core.model.DeviceRole.TV || deviceTelemetry.isTv
+                    val connectedBattery = if (isTvActive) null else {
+                        linkDeviceState.powerSystem.batteryPercent.takeIf { it >= 0 }
+                            ?: deviceTelemetry.batteryLevel.takeIf { it >= 0 }
+                    }
                     val connectedRes = linkDeviceState.display.effectiveResolution
                         .takeIf { it.isNotBlank() && it != "Unknown" }
                         ?: deviceTelemetry.resolution.takeIf { it.isNotBlank() && it != "-" }

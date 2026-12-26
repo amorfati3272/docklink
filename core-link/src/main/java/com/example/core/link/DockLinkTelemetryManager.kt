@@ -1,9 +1,11 @@
 package com.example.core.link
 
 import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
@@ -209,23 +211,31 @@ class LocalTelemetryCollector(private val context: Context) {
 
     fun collect(localDeviceKey: String = "local", localDisplayName: String = Build.MODEL.orEmpty()): PeerDeviceTelemetry {
         val now = System.currentTimeMillis()
-        val batteryIntent = runCatching {
-            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        }.getOrNull()
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val localRole = inferLocalRole(context)
+        val isTv = localRole == DeviceRole.TV
+        val batteryIntent = if (!isTv) {
+            runCatching {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            }.getOrNull()
+        } else null
+        val bm = if (!isTv) context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager else null
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val batteryPct = when {
+        val batteryPct = if (isTv) {
+            -1
+        } else when {
             level >= 0 && scale > 0 -> ((level * 100f) / scale).toInt().coerceIn(0, 100)
             bm != null -> bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).takeIf { it in 0..100 } ?: -1
             else -> -1
         }
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL ||
-            (bm?.isCharging == true)
-        val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
-        val tempC = if (tempTenths > 0) (tempTenths / 10f) else null
+        val isCharging = !isTv && (
+            status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL ||
+                (bm?.isCharging == true)
+            )
+        val tempTenths = if (!isTv) batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1 else -1
+        val tempC = if (!isTv && tempTenths > 0) (tempTenths / 10f) else null
 
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val activeCaps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
@@ -293,7 +303,7 @@ class LocalTelemetryCollector(private val context: Context) {
             deviceKey = localDeviceKey,
             deviceName = localDisplayName.ifBlank { model.ifBlank { "This Device" } },
             deviceModel = model,
-            role = inferLocalRole(context),
+            role = localRole,
             endpoint = localIp.ifBlank { "Local" },
             batteryPercent = batteryPct,
             isCharging = isCharging,
@@ -315,9 +325,12 @@ class LocalTelemetryCollector(private val context: Context) {
 
     private fun inferLocalRole(context: Context): DeviceRole {
         val pm = context.packageManager
+        val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
         return when {
             pm.hasSystemFeature("android.hardware.type.watch") -> DeviceRole.WATCH
-            pm.hasSystemFeature("android.software.leanback") -> DeviceRole.TV
+            uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+                pm.hasSystemFeature("android.software.leanback") ||
+                pm.hasSystemFeature("android.hardware.type.television") -> DeviceRole.TV
             context.resources.configuration.smallestScreenWidthDp >= 600 -> DeviceRole.TABLET
             else -> DeviceRole.PHONE
         }

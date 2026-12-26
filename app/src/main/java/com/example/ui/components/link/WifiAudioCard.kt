@@ -45,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -53,12 +55,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.link.WifiAudioCodec
 import com.example.core.link.WifiAudioConfig
 import com.example.core.link.WifiAudioPacketCodec
 import com.example.core.link.WifiAudioRole
 import com.example.core.link.WifiAudioSource
 import com.example.core.link.WifiAudioState
+import com.example.core.scrcpy.SndcpyCaptureActivity
+import com.example.core.scrcpy.SndcpyHostRuntime
+import com.example.core.scrcpy.SndcpyHostService
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.GraphicEq
 import com.example.ui.icons.filled.Mic
@@ -91,6 +98,8 @@ fun WifiAudioCard(
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val sndcpyHostState by SndcpyHostRuntime.state.collectAsStateWithLifecycle()
     var roleId by rememberSaveable { mutableStateOf(state.role.id) }
     var sourceId by rememberSaveable {
         mutableStateOf(
@@ -104,7 +113,13 @@ fun WifiAudioCard(
     var sampleRateHz by rememberSaveable { mutableIntStateOf(state.sampleRateHz) }
     var stereo by rememberSaveable { mutableStateOf(state.stereo) }
     var lowLatency by rememberSaveable { mutableStateOf(state.lowLatency) }
+    var codecId by rememberSaveable { mutableStateOf(state.codec.id) }
     var delayMs by rememberSaveable { mutableIntStateOf(state.delayMs) }
+    val selectedCodec = if (state.isActive || state.isStarting) {
+        state.codec
+    } else {
+        WifiAudioCodec.entries.firstOrNull { it.id == codecId } ?: WifiAudioCodec.PCM
+    }
     val activeDelayMs = if (state.isActive || state.isStarting) state.delayMs else delayMs
 
     val selectedRole = if (state.isActive || state.isStarting) {
@@ -376,6 +391,23 @@ fun WifiAudioCard(
                     label = { Text(stringResource(R.string.wifi_audio_low_lat), maxLines = 1) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
+                FilterChip(
+                    selected = selectedCodec == WifiAudioCodec.AAC,
+                    enabled = !state.isActive && !state.isStarting,
+                    onClick = {
+                        codecId = if (selectedCodec == WifiAudioCodec.AAC) WifiAudioCodec.PCM.id else WifiAudioCodec.AAC.id
+                    },
+                    label = {
+                        Text(
+                            text = if (selectedCodec == WifiAudioCodec.AAC) "AAC ~96k" else "PCM Raw",
+                            style = MonoTextStyle,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("wifi_audio_codec_chip")
+                )
             }
         }
 
@@ -527,7 +559,8 @@ fun WifiAudioCard(
                         gainPct = state.gainPct,
                         muted = state.isMuted,
                         lowLatency = lowLatency,
-                        delayMs = delayMs
+                        delayMs = delayMs,
+                        codec = selectedCodec
                     )
                     if (selectedRole == WifiAudioRole.RECEIVE) {
                         onStartReceiver(cfg)
@@ -569,6 +602,143 @@ fun WifiAudioCard(
                 maxLines = 1,
                 softWrap = false
             )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(12.dp))
+
+        // Embedded sndcpy host (localabstract:sndcpy) — serve internal Android 10+ audio directly over ADB
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(
+                1.dp,
+                if (sndcpyHostState.isRunning) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("wifi_audio_sndcpy_section")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = if (sndcpyHostState.isRunning) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.wifi_audio_sndcpy_host_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(
+                    text = if (sndcpyHostState.isSupported) {
+                        stringResource(R.string.wifi_audio_sndcpy_host_desc)
+                    } else {
+                        stringResource(R.string.wifi_audio_sndcpy_host_api29)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (sndcpyHostState.isRunning || !sndcpyHostState.error.isNullOrBlank()) {
+                    val statusLine = when {
+                        !sndcpyHostState.error.isNullOrBlank() -> sndcpyHostState.error.orEmpty()
+                        sndcpyHostState.bytesSent > 0L -> stringResource(
+                            R.string.wifi_audio_sndcpy_host_stats_fmt,
+                            sndcpyHostState.statusDetail,
+                            sndcpyHostState.bytesSent / 1024L
+                        )
+                        else -> sndcpyHostState.statusDetail
+                    }
+                    Text(
+                        text = statusLine,
+                        style = MonoTextStyle,
+                        color = if (!sndcpyHostState.error.isNullOrBlank()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.secondary
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("wifi_audio_sndcpy_status")
+                    )
+                }
+
+                if (sndcpyHostState.isRunning) {
+                    Button(
+                        onClick = { SndcpyHostService.stop(context) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("wifi_audio_sndcpy_toggle_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Stop,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.wifi_audio_sndcpy_host_stop),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { SndcpyCaptureActivity.launch(context) },
+                        enabled = sndcpyHostState.isSupported,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("wifi_audio_sndcpy_toggle_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.wifi_audio_sndcpy_host_start),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

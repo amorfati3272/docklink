@@ -378,16 +378,17 @@ internal fun StreamActiveInputDeck(
                     OutlinedButton(
                         onClick = { onSendKey(88) },
                         shape = RoundedCornerShape(24.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
                             .heightIn(min = 48.dp)
                             .testTag("stream_media_prev")
                     ) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(R.string.media_prev), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(R.string.media_prev), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(
                             text = stringResource(R.string.media_prev),
+                            style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
@@ -400,16 +401,17 @@ internal fun StreamActiveInputDeck(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .weight(1.35f)
+                            .weight(1.25f)
                             .heightIn(min = 48.dp)
                             .testTag("stream_media_play_pause")
                     ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.media_play_pause), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.media_play_pause), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(
-                            text = stringResource(R.string.media_play_pause),
+                            text = stringResource(R.string.media_play_pause_short),
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
@@ -419,24 +421,25 @@ internal fun StreamActiveInputDeck(
                     OutlinedButton(
                         onClick = { onSendKey(87) },
                         shape = RoundedCornerShape(24.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
                             .heightIn(min = 48.dp)
                             .testTag("stream_media_next")
                     ) {
                         Text(
                             text = stringResource(R.string.media_next),
+                            style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.SkipNext, contentDescription = stringResource(R.string.media_next), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Icon(Icons.Filled.SkipNext, contentDescription = stringResource(R.string.media_next), modifier = Modifier.size(18.dp))
                     }
                 }
 
-                // 2. Center D-pad Stage (matches Control tab Media focal stage)
+                // 2. Center D-pad Stage (dedicated header slot for route label prevents overlap & clipping)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     border = BorderStroke(1.2.dp, stageAccent.copy(alpha = 0.5f)),
@@ -445,6 +448,7 @@ internal fun StreamActiveInputDeck(
                         Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .heightIn(min = 188.dp)
                             .clip(RoundedCornerShape(20.dp))
                     } else {
                         Modifier
@@ -453,24 +457,11 @@ internal fun StreamActiveInputDeck(
                             .clip(RoundedCornerShape(20.dp))
                     }
                 ) {
-                    BoxWithConstraints(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Brush.radialGradient(colors = listOf(stageCenterColor, stageEdgeColor)))
                     ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val step = 32.dp.toPx()
-                            val dotColor = dotGridColor.copy(alpha = 0.65f)
-                            var x = step
-                            while (x < size.width) {
-                                var y = step
-                                while (y < size.height) {
-                                    drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(x, y))
-                                    y += step
-                                }
-                                x += step
-                            }
-                        }
                         if (activeRouteLabel.isNotBlank()) {
                             Text(
                                 text = activeRouteLabel,
@@ -479,77 +470,93 @@ internal fun StreamActiveInputDeck(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp)
                             )
                         }
-                        val dpadScale = when {
-                            maxHeight < 185.dp -> 0.72f
-                            maxHeight < 225.dp -> 0.84f
-                            else -> 0.96f
-                        }
-                        val petalLong = (72.dp * dpadScale).coerceAtLeast(52.dp)
-                        val petalShort = (56.dp * dpadScale).coerceAtLeast(48.dp)
-                        val okSize = (64.dp * dpadScale).coerceAtLeast(48.dp)
-                        val gap = (8.dp * dpadScale).coerceAtLeast(5.dp)
-
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(gap)
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            StreamMediaDpadKey(
-                                icon = Icons.Filled.KeyboardArrowUp,
-                                contentDescription = "Up",
-                                tag = "stream_media_dpad_up",
-                                widthDp = petalLong.value,
-                                heightDp = petalShort.value,
-                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 14.dp, bottomEnd = 14.dp),
-                                onClick = { onSendKey(19) }
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(gap),
-                                verticalAlignment = Alignment.CenterVertically
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val step = 32.dp.toPx()
+                                val dotColor = dotGridColor.copy(alpha = 0.65f)
+                                var x = step
+                                while (x < size.width) {
+                                    var y = step
+                                    while (y < size.height) {
+                                        drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(x, y))
+                                        y += step
+                                    }
+                                    x += step
+                                }
+                            }
+                            val verticalGap = if (maxHeight < 168.dp) 4.dp else 7.dp
+                            val rawCell = ((minOf(maxWidth, maxHeight) - verticalGap * 2) / 3f)
+                            val cellHeight = rawCell.coerceIn(48.dp, 64.dp)
+                            val petalLong = (cellHeight * 1.15f).coerceIn(50.dp, 72.dp)
+                            val okSize = cellHeight.coerceIn(48.dp, 64.dp)
+
+                            Column(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(verticalGap)
                             ) {
                                 StreamMediaDpadKey(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                    contentDescription = "Left",
-                                    tag = "stream_media_dpad_left",
-                                    widthDp = petalShort.value,
-                                    heightDp = petalLong.value,
-                                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 14.dp, bottomEnd = 14.dp),
-                                    onClick = { onSendKey(21) }
+                                    icon = Icons.Filled.KeyboardArrowUp,
+                                    contentDescription = "Up",
+                                    tag = "stream_media_dpad_up",
+                                    widthDp = petalLong.value,
+                                    heightDp = cellHeight.value,
+                                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+                                    onClick = { onSendKey(19) }
                                 )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(verticalGap),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    StreamMediaDpadKey(
+                                        icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                        contentDescription = "Left",
+                                        tag = "stream_media_dpad_left",
+                                        widthDp = cellHeight.value,
+                                        heightDp = okSize.value,
+                                        shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 12.dp, bottomEnd = 12.dp),
+                                        onClick = { onSendKey(21) }
+                                    )
+                                    StreamMediaDpadKey(
+                                        icon = Icons.AutoMirrored.Filled.KeyboardReturn,
+                                        contentDescription = "OK",
+                                        label = "OK",
+                                        tag = "stream_media_dpad_ok",
+                                        widthDp = okSize.value,
+                                        heightDp = okSize.value,
+                                        shape = RoundedCornerShape(20.dp),
+                                        primary = true,
+                                        onClick = { onSendKey(66) }
+                                    )
+                                    StreamMediaDpadKey(
+                                        icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Right",
+                                        tag = "stream_media_dpad_right",
+                                        widthDp = cellHeight.value,
+                                        heightDp = okSize.value,
+                                        shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp, topEnd = 22.dp, bottomEnd = 22.dp),
+                                        onClick = { onSendKey(22) }
+                                    )
+                                }
                                 StreamMediaDpadKey(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardReturn,
-                                    contentDescription = "OK",
-                                    label = "OK",
-                                    tag = "stream_media_dpad_ok",
-                                    widthDp = okSize.value,
-                                    heightDp = okSize.value,
-                                    shape = RoundedCornerShape(22.dp),
-                                    primary = true,
-                                    onClick = { onSendKey(66) }
-                                )
-                                StreamMediaDpadKey(
-                                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Right",
-                                    tag = "stream_media_dpad_right",
-                                    widthDp = petalShort.value,
-                                    heightDp = petalLong.value,
-                                    shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp, topEnd = 24.dp, bottomEnd = 24.dp),
-                                    onClick = { onSendKey(22) }
+                                    icon = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Down",
+                                    tag = "stream_media_dpad_down",
+                                    widthDp = petalLong.value,
+                                    heightDp = cellHeight.value,
+                                    shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 22.dp, bottomEnd = 22.dp),
+                                    onClick = { onSendKey(20) }
                                 )
                             }
-                            StreamMediaDpadKey(
-                                icon = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Down",
-                                tag = "stream_media_dpad_down",
-                                widthDp = petalLong.value,
-                                heightDp = petalShort.value,
-                                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-                                onClick = { onSendKey(20) }
-                            )
                         }
                     }
                 }

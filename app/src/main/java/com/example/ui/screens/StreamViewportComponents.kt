@@ -153,6 +153,7 @@ import com.example.core.camera.CameraRotationHelper
 import com.example.core.hid.DsuServerStatus
 import com.example.core.hid.HidControllerProfile
 import com.example.core.model.AspectRatioOption
+import com.example.core.model.AudioCodecType
 import com.example.core.model.AudioSourceType
 import com.example.core.model.CameraFacing
 import com.example.core.model.CustomDockMode
@@ -832,7 +833,11 @@ internal fun StreamViewportCard(
                 // Standby or Audio VU Meter view
                 if (showStandby) {
                     Column(
-                        modifier = (if (fillViewportHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(min = 240.dp))
+                        modifier = (if (fillViewportHeight) {
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier.fillMaxWidth().heightIn(min = 240.dp)
+                        })
                             .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (telemetry.isStreaming) 0.92f else 0.96f))
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -842,6 +847,25 @@ internal fun StreamViewportCard(
                             val audioSrc = uiState.streamConfig.audioSource
                             val isMic = audioSrc == AudioSourceType.MIC
                             val audioAccent = if (isMic) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                            val audioSrcLabel = if (isMic) {
+                                stringResource(R.string.stream_audio_src_mic)
+                            } else {
+                                stringResource(R.string.stream_audio_src_output)
+                            }
+                            val audioSrcDesc = if (isMic) {
+                                stringResource(R.string.stream_audio_src_mic_desc)
+                            } else {
+                                stringResource(R.string.stream_audio_src_output_desc)
+                            }
+                            val effectiveCodecLabel = when {
+                                telemetry.transportLabel.contains("sndcpy", ignoreCase = true) ->
+                                    "sndcpy Raw PCM 48kHz"
+                                telemetry.transportLabel.contains("PCM", ignoreCase = true) ->
+                                    "Raw PCM 48kHz"
+                                telemetry.codecName.isNotBlank() && telemetry.codecName != "None" ->
+                                    telemetry.codecName
+                                else -> uiState.streamConfig.audioCodec.label
+                            }
                             Icon(
                                 imageVector = if (isMic) Icons.Filled.Mic else Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = null,
@@ -850,14 +874,16 @@ internal fun StreamViewportCard(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "AUDIO MODE • ${audioSrc.label.uppercase()}",
+                                text = stringResource(R.string.stream_audio_mode_header, audioSrcLabel.uppercase()),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = audioAccent,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = audioSrc.description,
+                                text = audioSrcDesc,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -868,11 +894,72 @@ internal fun StreamViewportCard(
                             AudioLevelMeter(db = telemetry.audioLevelDb)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "${"%.1f".format(telemetry.audioLevelDb)} dBFS • ${uiState.streamConfig.audioCodec.label}",
+                                text = "${"%.1f".format(telemetry.audioLevelDb)} dBFS • $effectiveCodecLabel",
                                 style = MonoTextStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (telemetry.isStreaming) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AudioSourceType.entries.forEach { src ->
+                                        val srcChipLabel = when (src) {
+                                            AudioSourceType.OUTPUT -> stringResource(R.string.stream_audio_src_output)
+                                            AudioSourceType.PLAYBACK -> src.label
+                                            AudioSourceType.MIC -> stringResource(R.string.stream_audio_src_mic)
+                                        }
+                                        FilterChip(
+                                            selected = audioSrc == src,
+                                            onClick = { onApplyLiveConfigChange { it.copy(audioSource = src) } },
+                                            label = {
+                                                Text(
+                                                    text = srcChipLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("active_audio_src_${src.id}")
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AudioCodecType.entries.forEach { codec ->
+                                        val shortLabel = when (codec) {
+                                            AudioCodecType.OPUS -> "Opus"
+                                            AudioCodecType.AAC -> "AAC"
+                                            AudioCodecType.RAW_PCM -> "Raw PCM"
+                                        }
+                                        FilterChip(
+                                            selected = uiState.streamConfig.audioCodec == codec,
+                                            onClick = { onApplyLiveConfigChange { it.copy(audioCodec = codec) } },
+                                            label = {
+                                                Text(
+                                                    text = shortLabel,
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("active_audio_codec_${codec.id}")
+                                        )
+                                    }
+                                }
+                            }
                         } else if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT) {
                             val activeSavedHost = moonlightVPlusConfig.activeSavedHost()
                             val resolvedLan = sunshineHost.ifBlank { activeSavedHost?.lanHost.orEmpty() }

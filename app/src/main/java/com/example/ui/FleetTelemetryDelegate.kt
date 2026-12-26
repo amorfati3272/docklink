@@ -252,9 +252,9 @@ internal class FleetTelemetryDelegate(
                                     deviceModel = it.hardwareModel,
                                     role = it.role,
                                     endpoint = "$host:${it.webHubPort}",
-                                    batteryPercent = it.lastBatteryPercent,
-                                    isCharging = it.lastIsCharging,
-                                    batteryTempC = it.lastBatteryTempC,
+                                    batteryPercent = if (it.role == DeviceRole.TV) -1 else it.lastBatteryPercent,
+                                    isCharging = if (it.role == DeviceRole.TV) false else it.lastIsCharging,
+                                    batteryTempC = if (it.role == DeviceRole.TV) null else it.lastBatteryTempC,
                                     networkType = it.lastNetworkType,
                                     wifiSpeedMbps = it.lastWifiSpeedMbps,
                                     ipAddress = host,
@@ -323,22 +323,23 @@ internal class FleetTelemetryDelegate(
 
                 val activeAdbHost = adbClient.connectedEndpoint.value?.substringBefore(":")?.trim().orEmpty()
                 val activeAdbTele = uiState.value.deviceTelemetry
-                if (activeAdbHost.isNotBlank() && activeAdbTele.batteryLevel in 0..100) {
+                if (activeAdbHost.isNotBlank() && (activeAdbTele.isTv || activeAdbTele.batteryLevel in 0..100)) {
                     val matchKey = merged.entries.firstOrNull {
                         it.value.ipAddress.equals(activeAdbHost, ignoreCase = true) ||
                             it.value.endpoint.startsWith("$activeAdbHost:")
                     }?.key ?: "adb_$activeAdbHost"
                     val existing = merged[matchKey]
                     if (existing == null || !existing.isOnline) {
+                        val isTvAdb = activeAdbTele.isTv || existing?.role == DeviceRole.TV
                         merged[matchKey] = PeerDeviceTelemetry(
                             deviceKey = matchKey,
                             deviceName = existing?.deviceName ?: activeAdbTele.model.ifBlank { activeAdbHost },
                             deviceModel = activeAdbTele.model,
-                            role = existing?.role ?: DeviceRole.infer(name = activeAdbTele.model),
+                            role = existing?.role ?: if (isTvAdb) DeviceRole.TV else DeviceRole.infer(name = activeAdbTele.model),
                             endpoint = adbClient.connectedEndpoint.value ?: activeAdbHost,
-                            batteryPercent = activeAdbTele.batteryLevel,
-                            isCharging = activeAdbTele.isCharging,
-                            batteryTempC = activeAdbTele.tempC,
+                            batteryPercent = if (isTvAdb) -1 else activeAdbTele.batteryLevel,
+                            isCharging = if (isTvAdb) false else activeAdbTele.isCharging,
+                            batteryTempC = if (isTvAdb) null else activeAdbTele.tempC,
                             networkType = existing?.networkType?.ifBlank { "Wi-Fi (ADB)" } ?: "Wi-Fi (ADB)",
                             ipAddress = activeAdbHost,
                             androidVersion = activeAdbTele.androidVersion,
@@ -364,12 +365,13 @@ internal class FleetTelemetryDelegate(
                             (snap.ipAddress.isNotBlank() && (it.adbHost == snap.ipAddress || it.tailscaleHost == snap.ipAddress))
                     }
                     if (profile != null && snap.updatedAtMs > 0L) {
+                        val isTvSnap = profile.role == DeviceRole.TV || snap.role == DeviceRole.TV
                         preferences.updateSavedDeviceProfile(profile.profileId) {
                             it.copy(
                                 isDockLinkPeer = it.isDockLinkPeer || snap.source == "http",
-                                lastBatteryPercent = if (snap.batteryPercent in 0..100) snap.batteryPercent else it.lastBatteryPercent,
-                                lastIsCharging = if (snap.batteryPercent in 0..100) snap.isCharging else it.lastIsCharging,
-                                lastBatteryTempC = snap.batteryTempC ?: it.lastBatteryTempC,
+                                lastBatteryPercent = if (isTvSnap) -1 else if (snap.batteryPercent in 0..100) snap.batteryPercent else it.lastBatteryPercent,
+                                lastIsCharging = if (isTvSnap) false else if (snap.batteryPercent in 0..100) snap.isCharging else it.lastIsCharging,
+                                lastBatteryTempC = if (isTvSnap) null else (snap.batteryTempC ?: it.lastBatteryTempC),
                                 lastNetworkType = snap.networkType.ifBlank { it.lastNetworkType },
                                 lastWifiSpeedMbps = snap.wifiSpeedMbps ?: it.lastWifiSpeedMbps,
                                 lastAndroidVersion = snap.androidVersion.ifBlank { it.lastAndroidVersion },
@@ -401,7 +403,8 @@ internal class FleetTelemetryDelegate(
                 hardwareModel = telemetry.deviceModel
             )
             val profileId = existing?.profileId ?: "dl_${telemetry.deviceKey.replace(Regex("[^a-zA-Z0-9._-]"), "_")}"
-            val profile = (existing ?: SavedDeviceProfile(
+                val isTvTele = telemetry.role == DeviceRole.TV || existing?.role == DeviceRole.TV
+                val profile = (existing ?: SavedDeviceProfile(
                 profileId = profileId,
                 displayName = telemetry.deviceName,
                 hardwareModel = telemetry.deviceModel,
@@ -413,9 +416,9 @@ internal class FleetTelemetryDelegate(
                 adbHost = existing?.adbHost?.ifBlank { host } ?: host,
                 webHubPort = port.coerceIn(1024, 65535),
                 telemetryPermissionGranted = telemetry.permissionAllowed,
-                lastBatteryPercent = if (telemetry.batteryPercent in 0..100) telemetry.batteryPercent else (existing?.lastBatteryPercent ?: -1),
-                lastIsCharging = telemetry.isCharging,
-                lastBatteryTempC = telemetry.batteryTempC ?: existing?.lastBatteryTempC,
+                lastBatteryPercent = if (isTvTele) -1 else if (telemetry.batteryPercent in 0..100) telemetry.batteryPercent else (existing?.lastBatteryPercent ?: -1),
+                lastIsCharging = if (isTvTele) false else telemetry.isCharging,
+                lastBatteryTempC = if (isTvTele) null else (telemetry.batteryTempC ?: existing?.lastBatteryTempC),
                 lastNetworkType = telemetry.networkType.ifBlank { existing?.lastNetworkType.orEmpty() },
                 lastWifiSpeedMbps = telemetry.wifiSpeedMbps ?: existing?.lastWifiSpeedMbps,
                 lastAndroidVersion = telemetry.androidVersion.ifBlank { existing?.lastAndroidVersion.orEmpty() },

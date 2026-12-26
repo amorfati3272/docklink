@@ -79,8 +79,11 @@ import com.example.ui.components.DockKeyboardMode
 import com.example.ui.components.DockTerminalOverlay
 import com.example.ui.components.GamepadQuickSlot
 import com.example.ui.components.GamepadQuickSlotsDialog
+import com.example.ui.components.KeyboardLayoutVariant
 import com.example.ui.components.MechKeycapTheme
 import com.example.ui.components.MechSwitchSound
+import com.example.ui.components.MediaLayoutVariant
+import com.example.ui.components.MouseLayoutVariant
 import com.example.ui.components.RadialShortcutAction
 import com.example.ui.components.RadialShortcutDialog
 import com.example.ui.components.StandardTransportCycleTile
@@ -393,7 +396,15 @@ internal fun ControlDialogsHost(
     showGamepadSlotsDialog: Boolean,
     gamepadQuickSlots: List<GamepadQuickSlot>,
     onSaveGamepadQuickSlots: (List<GamepadQuickSlot>) -> Unit,
-    onDismissGamepadSlotsDialog: () -> Unit
+    onDismissGamepadSlotsDialog: () -> Unit,
+    showKeyboardSlotsDialog: Boolean = false,
+    keyboardQuickSlots: List<KeyboardLayoutVariant> = KeyboardLayoutVariant.DEFAULT_SLOTS,
+    onSaveKeyboardQuickSlots: (List<KeyboardLayoutVariant>) -> Unit = {},
+    onDismissKeyboardSlotsDialog: () -> Unit = {},
+    showMediaSlotsDialog: Boolean = false,
+    mediaQuickSlots: List<MediaLayoutVariant> = MediaLayoutVariant.DEFAULT_SLOTS,
+    onSaveMediaQuickSlots: (List<MediaLayoutVariant>) -> Unit = {},
+    onDismissMediaSlotsDialog: () -> Unit = {}
 ) {
     ControlScreenDialogs(
         pendingHidProfileSwitch = pendingHidProfileSwitch,
@@ -518,6 +529,28 @@ internal fun ControlDialogsHost(
                 onDismissGamepadSlotsDialog()
             },
             onDismiss = onDismissGamepadSlotsDialog
+        )
+    }
+    if (showKeyboardSlotsDialog) {
+        com.example.ui.components.KeyboardQuickSlotsDialog(
+            selectedSlots = keyboardQuickSlots,
+            onSave = { nextSlots ->
+                onSaveKeyboardQuickSlots(nextSlots)
+                com.example.ui.components.saveKeyboardQuickSlots(context, nextSlots)
+                onDismissKeyboardSlotsDialog()
+            },
+            onDismiss = onDismissKeyboardSlotsDialog
+        )
+    }
+    if (showMediaSlotsDialog) {
+        com.example.ui.components.MediaQuickSlotsDialog(
+            selectedSlots = mediaQuickSlots,
+            onSave = { nextSlots ->
+                onSaveMediaQuickSlots(nextSlots)
+                com.example.ui.components.saveMediaQuickSlots(context, nextSlots)
+                onDismissMediaSlotsDialog()
+            },
+            onDismiss = onDismissMediaSlotsDialog
         )
     }
 }
@@ -654,6 +687,7 @@ internal fun ControlMainDeckShell(
     onMakeDiscoverable: () -> Unit,
     onRefreshHosts: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
+    onOpenConnectionHub: () -> Unit = {},
     onConnectHost: (String) -> Unit,
     onConnectScrcpyControl: () -> Unit,
     onScrcpyExpandNotifs: () -> Unit,
@@ -679,7 +713,20 @@ internal fun ControlMainDeckShell(
     termuxInstalled: Boolean,
     onRunTerminalCommand: (String) -> Unit,
     onOpenTermux: () -> Unit,
-    onOpenShareInput: () -> Unit
+    onOpenShareInput: () -> Unit,
+    mouseLayout: MouseLayoutVariant = MouseLayoutVariant.TRACKPAD,
+    onSelectMouseLayout: (MouseLayoutVariant) -> Unit = {},
+    onToggleMouseMode: () -> Unit = {},
+    keyboardLayout: KeyboardLayoutVariant = KeyboardLayoutVariant.LIVE,
+    onSelectKeyboardLayout: (KeyboardLayoutVariant) -> Unit = {},
+    keyboardQuickSlots: List<KeyboardLayoutVariant> = KeyboardLayoutVariant.DEFAULT_SLOTS,
+    onCycleKeyboardSlot: () -> Unit = {},
+    onOpenKeyboardSlots: () -> Unit = {},
+    mediaLayout: MediaLayoutVariant = MediaLayoutVariant.REMOTE,
+    onSelectMediaLayout: (MediaLayoutVariant) -> Unit = {},
+    mediaQuickSlots: List<MediaLayoutVariant> = MediaLayoutVariant.DEFAULT_SLOTS,
+    onCycleMediaSlot: () -> Unit = {},
+    onOpenMediaSlots: () -> Unit = {}
 ) {
     val uhidShareActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID Share")
     val isLiveConnected = when (transport) {
@@ -844,7 +891,8 @@ internal fun ControlMainDeckShell(
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isLiveConnected) statusDotColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Icon(
@@ -961,6 +1009,7 @@ internal fun ControlMainDeckShell(
                     onMakeDiscoverable = onMakeDiscoverable,
                     onRefreshHosts = onRefreshHosts,
                     onOpenBluetoothSettings = onOpenBluetoothSettings,
+                    onOpenConnectionHub = onOpenConnectionHub,
                     onConnectHost = onConnectHost,
                     onConnectScrcpyControl = onConnectScrcpyControl,
                     onScrcpyExpandNotifs = onScrcpyExpandNotifs,
@@ -1008,7 +1057,7 @@ internal fun ControlMainDeckShell(
                     activeGamepadQuickSlot = activeGamepadQuickSlot,
                     gamepadQuickSlots = gamepadQuickSlots,
                     onSelectPane = { onSelectPane(it); onConnectionExpandedChange(false) },
-                    onToggleAirMouse = { onAirMouseModeChange(!airMouseMode); onConnectionExpandedChange(false) },
+                    onToggleAirMouse = { onToggleMouseMode(); onConnectionExpandedChange(false) },
                     onSetAirMouse = { onSelectPane(ControlPane.TRACKPAD); onAirMouseModeChange(it); onConnectionExpandedChange(false) },
                     onCycleGamepadSlot = { onCycleGamepadSlot(); onConnectionExpandedChange(false) },
                     onApplyGamepadSlot = { slot ->
@@ -1028,7 +1077,37 @@ internal fun ControlMainDeckShell(
                     },
                     onToggleMediaMode = { onSetMediaMode(!mediaMultimediaMode); onConnectionExpandedChange(false) },
                     onSetMediaMode = { onSelectPane(ControlPane.MEDIA); onSetMediaMode(it); onConnectionExpandedChange(false) },
-                    onEnterFullScreen = onEnterFullScreen
+                    onEnterFullScreen = onEnterFullScreen,
+                    mouseLayout = mouseLayout,
+                    onSelectMouseLayout = { variant ->
+                        onSelectPane(ControlPane.TRACKPAD)
+                        onSelectMouseLayout(variant)
+                        onConnectionExpandedChange(false)
+                    },
+                    onOpenTouchpadOptions = {
+                        onSelectPane(ControlPane.TRACKPAD)
+                        if (airMouseMode) onToggleMouseMode()
+                        onSpeedPanelExpandedChange(true)
+                        onConnectionExpandedChange(false)
+                    },
+                    keyboardLayout = keyboardLayout,
+                    keyboardQuickSlots = keyboardQuickSlots,
+                    onCycleKeyboardSlot = { onCycleKeyboardSlot(); onConnectionExpandedChange(false) },
+                    onOpenKeyboardSlots = { onOpenKeyboardSlots(); onConnectionExpandedChange(false) },
+                    onSelectKeyboardLayout = { variant ->
+                        onSelectPane(ControlPane.KEYBOARD)
+                        onSelectKeyboardLayout(variant)
+                        onConnectionExpandedChange(false)
+                    },
+                    mediaLayout = mediaLayout,
+                    mediaQuickSlots = mediaQuickSlots,
+                    onCycleMediaSlot = { onCycleMediaSlot(); onConnectionExpandedChange(false) },
+                    onOpenMediaSlots = { onOpenMediaSlots(); onConnectionExpandedChange(false) },
+                    onSelectMediaLayout = { variant ->
+                        onSelectPane(ControlPane.MEDIA)
+                        onSelectMediaLayout(variant)
+                        onConnectionExpandedChange(false)
+                    }
                 )
             }
 
@@ -1138,7 +1217,11 @@ internal fun ControlMainDeckShell(
                 multimediaScrollSpeed = multimediaScrollSpeed,
                 onMultimediaScrollSpeedChange = onMultimediaScrollSpeedChange,
                 mediaTuneExpanded = mediaTuneExpanded,
-                onToggleMediaTuneExpanded = onToggleMediaTuneExpanded
+                onToggleMediaTuneExpanded = onToggleMediaTuneExpanded,
+                mouseLayout = mouseLayout,
+                onSelectMouseLayout = onSelectMouseLayout,
+                keyboardLayout = keyboardLayout,
+                mediaLayout = mediaLayout
             )
         }
 

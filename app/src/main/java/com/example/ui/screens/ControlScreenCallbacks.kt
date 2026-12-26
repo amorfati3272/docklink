@@ -30,6 +30,7 @@ data class ControlScreenCallbacks(
     val onRefreshHosts: () -> Unit,
     val onConnectHost: (String) -> Unit,
     val onDisconnectHost: () -> Unit,
+    val onOpenConnectionHub: () -> Unit = {},
     val onReleaseAllHidInputs: () -> Unit,
     val onSetTrackpadSensitivity: (Float) -> Unit,
     val onSetAirMouseSensitivity: (Float) -> Unit = {},

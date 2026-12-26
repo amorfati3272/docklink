@@ -228,13 +228,18 @@ fun LinkPowerSystemSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Battery Hero Card
-        val batterySummary = "${if (state.batteryPercent >= 0) "${state.batteryPercent}%" else "--%"} • ${state.estimatedBatteryDuration}"
+        // 1. Battery / Power Hero Card
+        val isNoBatteryPower = state.batteryPercent < 0 && state.chargingSource.equals("AC Power", ignoreCase = true)
+        val batterySummary = if (isNoBatteryPower) {
+            "AC Power"
+        } else {
+            "${if (state.batteryPercent >= 0) "${state.batteryPercent}%" else "--%"} • ${state.estimatedBatteryDuration}"
+        }
         CollapsibleLinkCard(
-            title = stringResource(R.string.link_battery_section),
-            icon = if (state.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+            title = if (isNoBatteryPower) "Power" else stringResource(R.string.link_battery_section),
+            icon = if (isNoBatteryPower) Icons.Filled.PowerSettingsNew else if (state.isCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
             testTag = "link_card_battery",
-            initiallyExpanded = true,
+            initiallyExpanded = !isNoBatteryPower,
             collapsedSummary = batterySummary,
             borderColor = if (state.isCharging) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.outlineVariant,
@@ -254,65 +259,73 @@ fun LinkPowerSystemSection(
                 }
             }
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            if (isNoBatteryPower) {
                 Text(
-                    text = if (state.batteryPercent >= 0) "${state.batteryPercent}%" else "--%",
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
+                    text = "AC powered · No battery",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = if (state.batteryPercent >= 0) "${state.batteryPercent}%" else "--%",
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = when {
+                            state.batteryPercent in 0..15 -> MaterialTheme.colorScheme.error
+                            state.isCharging -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        Text(
+                            text = state.estimatedBatteryDuration,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = state.batteryTempC?.let { "Battery %.1f°C".format(it) } ?: "Temp --°C",
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { (state.batteryPercent.coerceIn(0, 100)) / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp)),
                     color = when {
                         state.batteryPercent in 0..15 -> MaterialTheme.colorScheme.error
                         state.isCharging -> MaterialTheme.colorScheme.secondary
                         else -> MaterialTheme.colorScheme.primary
                     }
                 )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.End
-                ) {
-                    Text(
-                        text = state.estimatedBatteryDuration,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = state.batteryTempC?.let { "Battery %.1f°C".format(it) } ?: "Temp --°C",
-                        style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { (state.batteryPercent.coerceIn(0, 100)) / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(999.dp)),
-                color = when {
-                    state.batteryPercent in 0..15 -> MaterialTheme.colorScheme.error
-                    state.isCharging -> MaterialTheme.colorScheme.secondary
-                    else -> MaterialTheme.colorScheme.primary
-                }
-            )
 
-            Spacer(Modifier.height(10.dp))
-            SettingToggleChip(
-                label = stringResource(R.string.link_battery_saver),
-                selected = state.batterySaverEnabled,
-                onToggle = onSetBatterySaver,
-                icon = Icons.Filled.BatterySaver,
-                testTag = "link_battery_saver_switch"
-            )
+                Spacer(Modifier.height(10.dp))
+                SettingToggleChip(
+                    label = stringResource(R.string.link_battery_saver),
+                    selected = state.batterySaverEnabled,
+                    onToggle = onSetBatterySaver,
+                    icon = Icons.Filled.BatterySaver,
+                    testTag = "link_battery_saver_switch"
+                )
+            }
         }
 
         // 1b. Clipboard Copy & Paste

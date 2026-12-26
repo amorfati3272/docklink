@@ -814,7 +814,7 @@ private fun PerAppVolumeCard(
         testTag = "link_card_app_volumes",
         initiallyExpanded = isShellActive,
         collapsedSummary = when {
-            !isShellActive -> "Needs Shizuku/ADB"
+            !isShellActive -> "Needs Local ADB"
             appVolumes.isEmpty() -> "No active apps"
             else -> "${appVolumes.size} app${if (appVolumes.size == 1) "" else "s"}"
         }

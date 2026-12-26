@@ -91,4 +91,72 @@ class Scrcpy3VirtualDisplayAndDeskflowTest {
         val parsed = DeskflowProtocolCodec.parseServerPacket(packet)
         assertEquals(DeskflowInputEvent.ClipboardText(text), parsed)
     }
+
+    @Test
+    fun buildManagedServerArgs_simultaneousVideoAudioAndControlOnlyNoMeta() {
+        val comboArgs = ScrcpySessionClient.buildManagedServerArgs(
+            config = StreamConfig(
+                mode = RemoteMode.MIRROR,
+                enableAudioWithVideo = true,
+                audioSource = AudioSourceType.OUTPUT
+            ),
+            controlOnly = false,
+            enableAudio = true
+        )
+        assertTrue("video=true" in comboArgs)
+        assertTrue("audio=true" in comboArgs)
+        assertTrue("control=true" in comboArgs)
+        assertTrue("audio_codec=raw" in comboArgs)
+
+        val ctrlArgs = ScrcpySessionClient.buildManagedServerArgs(
+            config = StreamConfig(mode = RemoteMode.MIRROR),
+            controlOnly = true
+        )
+        assertTrue("send_dummy_byte=false" in ctrlArgs)
+        assertTrue("send_device_meta=false" in ctrlArgs)
+        assertTrue("send_codec_meta=false" in ctrlArgs)
+        assertTrue("send_frame_meta=false" in ctrlArgs)
+    }
+
+    @Test
+    fun buildScrcpyTouchPacket_encodesMouseHoverAndClick() {
+        val hover = ScrcpySessionClient.buildScrcpyTouchPacket(
+            action = 7, // ACTION_HOVER_MOVE
+            x = 640,
+            y = 360,
+            w = 1920,
+            h = 1080,
+            pointerId = ScrcpySessionClient.POINTER_ID_MOUSE,
+            actionButton = 0,
+            buttons = 0
+        )
+        assertEquals(32, hover.size)
+        val hoverBb = java.nio.ByteBuffer.wrap(hover).order(java.nio.ByteOrder.BIG_ENDIAN)
+        assertEquals(2.toByte(), hoverBb.get()) // SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT
+        assertEquals(7.toByte(), hoverBb.get())
+        assertEquals(ScrcpySessionClient.POINTER_ID_MOUSE, hoverBb.long)
+        assertEquals(640, hoverBb.int)
+        assertEquals(360, hoverBb.int)
+        assertEquals(1920.toShort(), hoverBb.short)
+        assertEquals(1080.toShort(), hoverBb.short)
+        assertEquals(0.toShort(), hoverBb.short) // hover pressure must be 0
+        assertEquals(0, hoverBb.int)
+        assertEquals(0, hoverBb.int)
+
+        val clickDown = ScrcpySessionClient.buildScrcpyTouchPacket(
+            action = 0, // ACTION_DOWN
+            x = 640,
+            y = 360,
+            w = 1920,
+            h = 1080,
+            pointerId = ScrcpySessionClient.POINTER_ID_MOUSE,
+            actionButton = 1, // BUTTON_PRIMARY
+            buttons = 1
+        )
+        val clickBb = java.nio.ByteBuffer.wrap(clickDown).order(java.nio.ByteOrder.BIG_ENDIAN)
+        clickBb.position(22)
+        assertEquals(0xFFFF.toShort(), clickBb.short)
+        assertEquals(1, clickBb.int)
+        assertEquals(1, clickBb.int)
+    }
 }

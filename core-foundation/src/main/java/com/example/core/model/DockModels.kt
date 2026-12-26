@@ -451,7 +451,8 @@ data class StreamConfig(
     val stayAwake: Boolean = true,
     val lowLatencyDecoder: Boolean = true,
     val scrcpyPort: Int = 27183,
-    val audioBufferMs: Int = 50
+    val audioBufferMs: Int = 50,
+    val enableAudioWithVideo: Boolean = false
 ) {
     fun withDisplayGeometry(
         tier: ResolutionTier = this.resolutionTier,

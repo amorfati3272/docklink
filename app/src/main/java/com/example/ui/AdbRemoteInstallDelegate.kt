@@ -70,7 +70,7 @@ class AdbRemoteInstallDelegate(
             val tempApk = File(app.cacheDir, "shizuku_install_${System.currentTimeMillis()}.apk")
             try {
                 onShizukuInstallStatusChanged("Staging APK for ${bridgeStatus.activeBackendLabel}…")
-                appendShellOutput("Staging selected APK for local Shizuku install (-i com.android.vending)...")
+                appendShellOutput("Staging selected APK for Local ADB install (-i com.android.vending)...")
                 app.contentResolver.openInputStream(uri)?.use { input ->
                     tempApk.outputStream().use { output -> input.copyTo(output) }
                 } ?: throw IllegalStateException("Could not read selected APK file")
@@ -127,11 +127,11 @@ class AdbRemoteInstallDelegate(
                     }
                     val doneMsg = "Installed $pkgLabel ($tagSummary)."
                     onShizukuInstallStatusChanged(doneMsg)
-                    appendShellOutput("Shizuku install succeeded ($tagSummary): $out")
-                    logEvent("SHIZUKU", doneMsg)
+                    appendShellOutput("Local ADB install succeeded ($tagSummary): $out")
+                    logEvent("ADB", doneMsg)
                     showBanner(doneMsg)
                 }.onFailure { err ->
-                    val raw = err.message ?: "Shizuku APK install failed"
+                    val raw = err.message ?: "Local ADB APK install failed"
                     val hint = if (raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true)) {
                         "Signature mismatch: uninstall the existing $pkgLabel first, then retry."
                     } else {
@@ -143,7 +143,7 @@ class AdbRemoteInstallDelegate(
                     showBanner(hint)
                 }
             } catch (e: Exception) {
-                val msg = e.message ?: "Failed to stage APK for Shizuku install"
+                val msg = e.message ?: "Failed to stage APK for Local ADB install"
                 onShizukuInstallStatusChanged(msg)
                 appendShellOutput("error: $msg")
                 showBanner(msg)

@@ -210,6 +210,9 @@ fun DockScreen(
     onOpenStream: () -> Unit,
     onOpenAndStartStream: () -> Unit = onOpenStream,
     onOpenControlMode: (String) -> Unit = {},
+    useCaseReadiness: com.example.ui.components.UseCaseReadiness = com.example.ui.components.UseCaseReadiness(),
+    onUseCaseStepAction: (com.example.ui.components.UseCaseStepAction) -> Unit = {},
+    onApplyUseCasePreset: (com.example.ui.components.DockUseCasePreset) -> Unit = {},
     onToggleMdnsScan: () -> Unit,
     onPairDevice: (String, Int, String) -> Unit,
     onClearPairingFeedback: () -> Unit,
@@ -322,12 +325,31 @@ fun DockScreen(
     onResetToDeviceDefaults: () -> Unit = {},
     onRefreshRecoveryStatus: () -> Unit = {},
     onClearSnapshotForKey: (String) -> Unit = {},
+    hidState: com.example.core.hid.BluetoothHidState = com.example.core.hid.BluetoothHidState(),
+    onEnableHid: () -> Unit = {},
+    onMakeHidDiscoverable: () -> Unit = {},
+    onRefreshHidHosts: () -> Unit = {},
+    onConnectHidHost: (String) -> Unit = {},
+    onDisconnectHidHost: () -> Unit = {},
+    onScanHidNearby: () -> Unit = {},
+    onStopScanHidNearby: () -> Unit = {},
+    onPairDiscoveredHidHost: (String) -> Unit = {},
+    onOpenBtSettings: () -> Unit = {},
+    discoveredRemoteHosts: Map<String, List<com.example.core.network.DiscoveredRemoteHost>> = emptyMap(),
+    scanningRemoteServices: Set<String> = emptySet(),
+    onScanAllRemoteHosts: () -> Unit = {},
+    onSelectDiscoveredRemoteHost: (com.example.core.network.RemoteDiscoveryService, com.example.core.network.DiscoveredRemoteHost) -> Unit = { _, _ -> },
     scrollToTopNonce: Int = 0,
     onConsumeScrollToTop: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var devicesPanelExpanded by rememberSaveable { mutableStateOf(false) }
     var devicesPanelMode by rememberSaveable { mutableStateOf("add_ip") }
+    var connectionFilterName by rememberSaveable { mutableStateOf(com.example.ui.components.ConnectionTypeFilter.ALL.name) }
+    val connectionFilter = remember(connectionFilterName) {
+        com.example.ui.components.ConnectionTypeFilter.entries.firstOrNull { it.name == connectionFilterName }
+            ?: com.example.ui.components.ConnectionTypeFilter.ALL
+    }
     var inlineAddName by rememberSaveable { mutableStateOf("") }
     var inlineAddHost by rememberSaveable { mutableStateOf("") }
     var inlineAddAdbPort by rememberSaveable { mutableStateOf("5555") }
@@ -733,8 +755,14 @@ fun DockScreen(
                 val matchedTeleKeys = mutableSetOf<String>()
                 val representedHosts = mutableSetOf<String>()
                 val representedNames = mutableSetOf<String>()
+                val dockLocalIps = com.example.ui.LocalDeviceIdentity.resolveLocalIpv4Set(uiState.localDeviceTelemetry?.ipAddress)
                 val items = linkDevices.mapNotNull { candidate ->
                     val prof = candidate.profile
+                    val candidateHost = prof?.adbHost?.ifBlank { candidate.adbTarget?.host.orEmpty() }
+                        ?: candidate.adbTarget?.host.orEmpty()
+                    if (com.example.ui.LocalDeviceIdentity.isLocalHost(candidateHost, dockLocalIps)) {
+                        return@mapNotNull null
+                    }
                     val matchingTeleEntries = uiState.peerTelemetryMap.entries.filter { (k, t) ->
                         (prof != null && k == prof.profileId) ||
                             (prof != null && prof.adbHost.isNotBlank() && t.ipAddress.equals(prof.adbHost, ignoreCase = true)) ||
@@ -767,14 +795,17 @@ fun DockScreen(
                         t.ipAddress.takeIf { it.isNotBlank() }?.let { representedHosts += it.trim().lowercase() }
                         t.deviceName.takeIf { it.isNotBlank() }?.let { representedNames += it.trim().lowercase() }
                     }
-                    val batPct = when {
+                    val isTvEntry = prof?.role == com.example.core.model.DeviceRole.TV ||
+                        tele?.role == com.example.core.model.DeviceRole.TV ||
+                        (isAdbLiveActive && uiState.deviceTelemetry.isTv)
+                    val batPct = if (isTvEntry) null else when {
                         isPeerLiveActive && linkDeviceState.powerSystem.batteryPercent in 0..100 -> linkDeviceState.powerSystem.batteryPercent
                         isAdbLiveActive && uiState.deviceTelemetry.batteryLevel in 0..100 -> uiState.deviceTelemetry.batteryLevel
                         tele != null && tele.batteryPercent in 0..100 -> tele.batteryPercent
                         prof != null && prof.lastBatteryPercent in 0..100 -> prof.lastBatteryPercent
                         else -> null
                     }
-                    val charging = when {
+                    val charging = if (isTvEntry) false else when {
                         isPeerLiveActive && linkDeviceState.powerSystem.batteryPercent in 0..100 -> linkDeviceState.powerSystem.isCharging
                         isAdbLiveActive && uiState.deviceTelemetry.batteryLevel in 0..100 -> uiState.deviceTelemetry.isCharging
                         tele != null && tele.batteryPercent in 0..100 -> tele.isCharging
@@ -795,7 +826,7 @@ fun DockScreen(
                             .takeIf { it.isNotBlank() && it != "-" }
                         else -> null
                     }
-                    val tempC = when {
+                    val tempC = if (isTvEntry) null else when {
                         isPeerLiveActive && linkDeviceState.powerSystem.batteryTempC != null -> linkDeviceState.powerSystem.batteryTempC
                         isAdbLiveActive && uiState.deviceTelemetry.tempC != null -> uiState.deviceTelemetry.tempC
                         tele?.batteryTempC != null -> tele.batteryTempC
@@ -856,6 +887,9 @@ fun DockScreen(
                     .filter { it.value.isOnline }
                     .sortedByDescending { it.value.updatedAtMs }
                     .mapNotNull { (k, tele) ->
+                        if (com.example.ui.LocalDeviceIdentity.isLocalTelemetry(tele, dockLocalIps)) {
+                            return@mapNotNull null
+                        }
                         val normIp = tele.ipAddress.trim().lowercase()
                         val normName = tele.deviceName.trim().lowercase()
                         if ((normIp.isNotBlank() && normIp in seenExtraHosts) ||
@@ -870,10 +904,11 @@ fun DockScreen(
                             (normIp.isNotBlank() && peerIp.equals(normIp, ignoreCase = true)) ||
                                 (normName.isNotBlank() && peer.name.equals(tele.deviceName, ignoreCase = true))
                         }
+                        val isTvTele = tele.role == com.example.core.model.DeviceRole.TV
                         DockHeaderDeviceItem(
                             key = "tele:$k",
                             displayName = tele.deviceName.ifBlank { tele.ipAddress },
-                            role = DeviceRole.infer(name = tele.deviceName),
+                            role = if (isTvTele) com.example.core.model.DeviceRole.TV else DeviceRole.infer(name = tele.deviceName),
                             subtitle = listOfNotNull(
                                 "Link",
                                 tele.ipAddress.takeIf { it.isNotBlank() }
@@ -881,10 +916,10 @@ fun DockScreen(
                             isOnline = true,
                             isActiveConnected = matchingDiscoveredPeer != null &&
                                 linkTransportState.connectedPeer?.id == matchingDiscoveredPeer.id,
-                            batteryPercent = tele.batteryPercent.takeIf { it in 0..100 },
-                            isCharging = tele.isCharging,
+                            batteryPercent = if (isTvTele) null else tele.batteryPercent.takeIf { it in 0..100 },
+                            isCharging = if (isTvTele) false else tele.isCharging,
                             androidVersion = tele.androidVersion.takeIf { it.isNotBlank() },
-                            tempC = tele.batteryTempC,
+                            tempC = if (isTvTele) null else tele.batteryTempC,
                             networkLabel = tele.networkLabel().takeIf { it.isNotBlank() && it != "Offline" },
                             ramUsedPercent = tele.ramUsedPercent,
                             freeStorageGb = tele.freeStorageGb,
@@ -1390,11 +1425,26 @@ fun DockScreen(
             }
         }
 
+        item(key = "dock_use_cases_deck") {
+            var activeUseCasePresetId by rememberSaveable { mutableStateOf<String?>(null) }
+            com.example.ui.components.UseCasesDeck(
+                activePresetId = activeUseCasePresetId,
+                readiness = useCaseReadiness,
+                onStepAction = onUseCaseStepAction,
+                onApplyPreset = { preset ->
+                    activeUseCasePresetId = preset.id
+                    onApplyUseCasePreset(preset)
+                }
+            )
+        }
+
         // 2. Wireless Debugging, Multi-Transport Scanning & Inline Pair / Add IP Deck
         item(key = "dock_devices_section") {
             val isSearchingAny = isMdnsScanning ||
                 linkTransportState.isScanning ||
-                linkTransportState.status == TransportLinkStatus.DISCOVERING
+                linkTransportState.status == TransportLinkStatus.DISCOVERING ||
+                hidState.isScanning ||
+                scanningRemoteServices.isNotEmpty()
             MachinedCard(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
@@ -1419,62 +1469,85 @@ fun DockScreen(
                 Spacer(Modifier.height(10.dp))
 
                 // Merged Pair / Add IP expandable deck trigger + unified Search multi-transport scan
+                val showPairAddIp = connectionFilter != com.example.ui.components.ConnectionTypeFilter.BT_HID &&
+                    connectionFilter != com.example.ui.components.ConnectionTypeFilter.RD
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilledTonalButton(
-                        onClick = {
-                            if (!devicesPanelExpanded) {
-                                if (inlineAddHost.isBlank()) {
-                                    inlineAddHost = uiState.selectedDevice?.host.orEmpty()
+                    if (showPairAddIp) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (!devicesPanelExpanded) {
+                                    if (inlineAddHost.isBlank()) {
+                                        inlineAddHost = uiState.selectedDevice?.host.orEmpty()
+                                    }
+                                    if (inlinePairHost.isBlank()) {
+                                        inlinePairHost = uiState.selectedDevice?.host.orEmpty()
+                                    }
+                                } else {
+                                    onClearPairingFeedback()
                                 }
-                                if (inlinePairHost.isBlank()) {
-                                    inlinePairHost = uiState.selectedDevice?.host.orEmpty()
+                                val openingPanel = !devicesPanelExpanded
+                                devicesPanelExpanded = openingPanel
+                                if (openingPanel) {
+                                    devicesPanelScrollNonce += 1
                                 }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            colors = if (devicesPanelExpanded) {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
                             } else {
-                                onClearPairingFeedback()
-                            }
-                            val openingPanel = !devicesPanelExpanded
-                            devicesPanelExpanded = openingPanel
-                            if (openingPanel) {
-                                devicesPanelScrollNonce += 1
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        colors = if (devicesPanelExpanded) {
-                            ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ButtonDefaults.filledTonalButtonColors()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("devices_toggle_pair_add_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (devicesPanelExpanded) Icons.Filled.ExpandLess else Icons.Filled.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
                             )
-                        } else {
-                            ButtonDefaults.filledTonalButtonColors()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("devices_toggle_pair_add_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (devicesPanelExpanded) Icons.Filled.ExpandLess else Icons.Filled.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(if (devicesPanelExpanded) R.string.action_close_form else R.string.action_pair_add_ip),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(if (devicesPanelExpanded) R.string.action_close_form else R.string.action_pair_add_ip),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Button(
                         onClick = {
                             if (isSearchingAny) {
                                 onStopSearchAllDevices()
+                                onStopScanHidNearby()
                             } else {
-                                onSearchAllDevices()
+                                when (connectionFilter) {
+                                    com.example.ui.components.ConnectionTypeFilter.ALL -> {
+                                        onSearchAllDevices()
+                                        onScanHidNearby()
+                                        onScanAllRemoteHosts()
+                                    }
+                                    com.example.ui.components.ConnectionTypeFilter.ADB -> {
+                                        if (!isMdnsScanning) onToggleMdnsScan()
+                                    }
+                                    com.example.ui.components.ConnectionTypeFilter.BT_HID -> {
+                                        onScanHidNearby()
+                                    }
+                                    com.example.ui.components.ConnectionTypeFilter.LINK -> {
+                                        onScanLinkPeers()
+                                    }
+                                    com.example.ui.components.ConnectionTypeFilter.RD -> {
+                                        onScanAllRemoteHosts()
+                                    }
+                                }
                             }
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -1505,32 +1578,21 @@ fun DockScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    val dockBtCtx = LocalContext.current
-                    OutlinedButton(
-                        onClick = {
-                            (dockBtCtx.applicationContext as? com.example.DockLinkApplication)
-                                ?.bluetoothHidController
-                                ?.startDiscoveryScan()
-                            runCatching {
-                                dockBtCtx.startActivity(
-                                    android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
-                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .widthIn(min = 48.dp)
-                            .testTag("dock_pair_bluetooth_shortcut_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Bluetooth,
-                            contentDescription = "Pair Bluetooth device",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                 }
+
+                Spacer(Modifier.height(8.dp))
+
+                com.example.ui.components.ConnectionTypeFilterRow(
+                    selected = connectionFilter,
+                    onSelect = { nextFilter ->
+                        connectionFilterName = nextFilter.name
+                        if (nextFilter == com.example.ui.components.ConnectionTypeFilter.BT_HID ||
+                            nextFilter == com.example.ui.components.ConnectionTypeFilter.RD
+                        ) {
+                            devicesPanelExpanded = false
+                        }
+                    }
+                )
 
                 // Expandable inline Pair & Add IP deck (replaces separate popup modals)
                 AnimatedVisibility(
@@ -1555,8 +1617,11 @@ fun DockScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 FilterChip(
                                     selected = devicesPanelMode == "add_ip",
@@ -1565,10 +1630,7 @@ fun DockScreen(
                                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
                                     label = { Text(stringResource(R.string.action_add_ip), maxLines = 1, softWrap = false) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("devices_inline_mode_add_ip")
+                                    modifier = Modifier.testTag("devices_inline_mode_add_ip")
                                 )
                                 FilterChip(
                                     selected = devicesPanelMode == "pair",
@@ -1577,14 +1639,21 @@ fun DockScreen(
                                         Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
                                     label = { Text(stringResource(R.string.action_pair_code), maxLines = 1, softWrap = false) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("devices_inline_mode_pair")
+                                    modifier = Modifier.testTag("devices_inline_mode_pair")
+                                )
+                                FilterChip(
+                                    selected = devicesPanelMode == "bt_hid",
+                                    onClick = { devicesPanelMode = "bt_hid" },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text(stringResource(R.string.conn_filter_bt_hid), maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("devices_inline_mode_bt_hid")
                                 )
                             }
 
-                            if (devicesPanelMode == "add_ip") {
+                            when (devicesPanelMode) {
+                            "add_ip" -> {
                                 Text(
                                     text = "Save a known LAN or Tailscale IP (already trusted/5555) for ADB, stream & Link.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1667,7 +1736,23 @@ fun DockScreen(
                                         Text("Save Target", maxLines = 1, softWrap = false)
                                     }
                                 }
-                            } else {
+                            }
+                            "bt_hid" -> {
+                                com.example.ui.components.ConnectionBtHidPanel(
+                                    hidState = hidState,
+                                    onEnableHid = onEnableHid,
+                                    onMakeDiscoverable = onMakeHidDiscoverable,
+                                    onRefreshHosts = onRefreshHidHosts,
+                                    onConnectHost = onConnectHidHost,
+                                    onDisconnectHost = onDisconnectHidHost,
+                                    onScanNearby = onScanHidNearby,
+                                    onStopScanNearby = onStopScanHidNearby,
+                                    onPairDiscoveredHost = onPairDiscoveredHidHost,
+                                    onOpenBtSettings = onOpenBtSettings,
+                                    showContainer = false
+                                )
+                            }
+                            else -> {
                                 Text(
                                     text = "First-time Wireless Debugging trust: open Developer options -> Wireless debugging -> Pair device with pairing code.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1781,6 +1866,7 @@ fun DockScreen(
                                         )
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -1922,9 +2008,46 @@ fun DockScreen(
                         !matchedSaved && !matchedLegacyAdb
                     }
                 }
-                // Live Multi-Transport Discoveries (mDNS Wireless Debugging + Bluetooth + Nearby + Tailscale + Wear)
+                val showBtHidPanel = connectionFilter == com.example.ui.components.ConnectionTypeFilter.BT_HID ||
+                    (connectionFilter == com.example.ui.components.ConnectionTypeFilter.ALL &&
+                        (hidState.isScanning || hidState.discoveredHosts.isNotEmpty() || !hidState.connectedHostName.isNullOrBlank()))
                 AnimatedVisibility(
-                    visible = isSearchingAny || newDiscoveredServices.isNotEmpty() || discoveredLinkTargets.isNotEmpty(),
+                    visible = showBtHidPanel,
+                    enter = DockMotion.panelEnter,
+                    exit = DockMotion.panelExit
+                ) {
+                    com.example.ui.components.ConnectionBtHidPanel(
+                        hidState = hidState,
+                        onEnableHid = onEnableHid,
+                        onMakeDiscoverable = onMakeHidDiscoverable,
+                        onRefreshHosts = onRefreshHidHosts,
+                        onConnectHost = onConnectHidHost,
+                        onDisconnectHost = onDisconnectHidHost,
+                        onScanNearby = onScanHidNearby,
+                        onStopScanNearby = onStopScanHidNearby,
+                        onPairDiscoveredHost = onPairDiscoveredHidHost,
+                        onOpenBtSettings = onOpenBtSettings,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
+
+                val showAdbResults = connectionFilter == com.example.ui.components.ConnectionTypeFilter.ALL ||
+                    connectionFilter == com.example.ui.components.ConnectionTypeFilter.ADB
+                val showLinkResults = connectionFilter == com.example.ui.components.ConnectionTypeFilter.ALL ||
+                    connectionFilter == com.example.ui.components.ConnectionTypeFilter.LINK
+                val showRdResults = connectionFilter == com.example.ui.components.ConnectionTypeFilter.ALL ||
+                    connectionFilter == com.example.ui.components.ConnectionTypeFilter.RD
+                val visibleAdbServices = if (showAdbResults) newDiscoveredServices else emptyList()
+                val visibleLinkTargets = if (showLinkResults) discoveredLinkTargets else emptyList()
+                val showAdbLinkSection = (showAdbResults || showLinkResults) && (
+                    isMdnsScanning || linkTransportState.isScanning ||
+                        linkTransportState.status == TransportLinkStatus.DISCOVERING ||
+                        visibleAdbServices.isNotEmpty() || visibleLinkTargets.isNotEmpty()
+                    )
+
+                // Live Multi-Transport Discoveries (mDNS Wireless Debugging + Nearby + Tailscale + Wear)
+                AnimatedVisibility(
+                    visible = showAdbLinkSection,
                     enter = DockMotion.panelEnter,
                     exit = DockMotion.panelExit
                 ) {
@@ -1943,8 +2066,8 @@ fun DockScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (isSearchingAny) {
-                                    "Scanning Wi-Fi mDNS, Bluetooth, Nearby & Link..."
+                                text = if (isMdnsScanning || linkTransportState.isScanning) {
+                                    "Scanning Wi-Fi mDNS, Nearby & Link..."
                                 } else {
                                     "Discovered Devices & Pairing Ports"
                                 },
@@ -1952,7 +2075,9 @@ fun DockScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        if (isSearchingAny && newDiscoveredServices.isEmpty() && discoveredLinkTargets.isEmpty()) {
+                        if ((isMdnsScanning || linkTransportState.isScanning) &&
+                            visibleAdbServices.isEmpty() && visibleLinkTargets.isEmpty()
+                        ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 androidx.compose.material3.LinearProgressIndicator(
                                     modifier = Modifier
@@ -1960,20 +2085,20 @@ fun DockScreen(
                                         .clip(RoundedCornerShape(99.dp))
                                 )
                                 Text(
-                                    text = "Scanning Wi-Fi mDNS (_adb-tls-*), Bluetooth Classic, Nearby, Tailscale & Wear nodes...",
+                                    text = "Scanning Wi-Fi mDNS (_adb-tls-*), Nearby, Tailscale & Wear nodes...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         } else {
-                            if (isSearchingAny) {
+                            if (isMdnsScanning || linkTransportState.isScanning) {
                                 androidx.compose.material3.LinearProgressIndicator(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(99.dp))
                                 )
                             }
-                            newDiscoveredServices.forEach { svc ->
+                            visibleAdbServices.forEach { svc ->
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     shape = MaterialTheme.shapes.small,
@@ -2048,7 +2173,7 @@ fun DockScreen(
                                     }
                                 }
                             }
-                            discoveredLinkTargets.forEach { peer ->
+                            visibleLinkTargets.forEach { peer ->
                                 DiscoveredLinkPeerRow(
                                     peer = peer,
                                     isConnected = linkTransportState.connectedPeer?.id == peer.id,
@@ -2059,12 +2184,29 @@ fun DockScreen(
                         }
                     }
                 }
+
+                if (showRdResults) {
+                    com.example.ui.components.ConnectionRemoteHostsPanel(
+                        discoveredRemoteHosts = discoveredRemoteHosts,
+                        scanningRemoteServices = scanningRemoteServices,
+                        onScanAllRemoteHosts = onScanAllRemoteHosts,
+                        onSelectHost = onSelectDiscoveredRemoteHost,
+                        showEmptyHint = connectionFilter == com.example.ui.components.ConnectionTypeFilter.RD,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
             }
         }
 
         // Unified Saved Devices (Profiles + Telemetry)
         item {
-            val savedOpenAdbHosts = remember(discoveredServices, savedDevices, savedDeviceProfiles) {
+            val dockCardLocalIps = remember(uiState.localDeviceTelemetry?.ipAddress) {
+                com.example.ui.LocalDeviceIdentity.resolveLocalIpv4Set(uiState.localDeviceTelemetry?.ipAddress)
+            }
+            val savedOpenAdbHosts = remember(discoveredServices, savedDevices, savedDeviceProfiles, adbState, connectedEndpoint, dockCardLocalIps) {
+                val connectedHost = if (adbState == AdbConnectionState.CONNECTED) {
+                    connectedEndpoint?.substringBefore(':')?.trim()?.lowercase().orEmpty()
+                } else ""
                 val savedHosts = buildSet {
                     savedDevices.forEach { if (it.host.isNotBlank()) add(it.host.lowercase()) }
                     savedDeviceProfiles.forEach {
@@ -2073,7 +2215,13 @@ fun DockScreen(
                     }
                 }
                 discoveredServices
-                    .filter { !it.isPairingService && it.host.lowercase() in savedHosts }
+                    .filter { svc ->
+                        val host = svc.host.lowercase()
+                        !svc.isPairingService &&
+                            host in savedHosts &&
+                            host != connectedHost &&
+                            host !in dockCardLocalIps
+                    }
                     .map { it.host.lowercase() }
                     .toSet()
             }
@@ -2092,6 +2240,11 @@ fun DockScreen(
                 onDeleteProfile = onDeleteSavedDeviceProfile,
                 onMergeProfiles = onMergeDeviceProfiles,
                 peerTelemetryByKey = uiState.peerTelemetryMap,
+                localTelemetry = uiState.localDeviceTelemetry,
+                onSelectLocalDevice = {
+                    onSelectLocalDevice()
+                    onOpenLink()
+                },
                 linkTransportState = linkTransportState,
                 shareTelemetryEnabled = shareTelemetryEnabled,
                 backgroundTelemetryEnabled = backgroundTelemetryEnabled,
