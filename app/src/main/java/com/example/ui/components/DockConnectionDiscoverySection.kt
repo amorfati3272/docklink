@@ -125,6 +125,7 @@ fun ConnectionBtHidPanel(
     onPairDiscoveredHost: (String) -> Unit,
     onOpenBtSettings: () -> Unit,
     showContainer: Boolean = true,
+    showControls: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val isConnected = !hidState.connectedHostName.isNullOrBlank()
@@ -176,11 +177,12 @@ fun ConnectionBtHidPanel(
                 )
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            if (showControls) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                 if (!hidState.isRegistered) {
                     FilterChip(
                         selected = true,
@@ -281,6 +283,7 @@ fun ConnectionBtHidPanel(
                     },
                     modifier = Modifier.testTag("connection_hid_settings_btn")
                 )
+                }
             }
 
             if (hidState.bondedHosts.isNotEmpty()) {
@@ -428,23 +431,6 @@ fun ConnectionRemoteHostsPanel(
                     ),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
-                )
-            }
-            if (showEmptyHint && !isScanning) {
-                FilterChip(
-                    selected = false,
-                    onClick = onScanAllRemoteHosts,
-                    leadingIcon = {
-                        Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(15.dp))
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.conn_rd_scan_btn),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("connection_rd_scan_btn")
                 )
             }
         }

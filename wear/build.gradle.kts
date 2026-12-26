@@ -85,9 +85,10 @@ android {
     }
 }
 
-// Keep :wear's googlePlay flavor enabled on unflavored root builds (matching :app) so Wear OS
-// artifacts are always built alongside phone builds; skip only the duplicate github flavor unless
-// explicitly requested.
+// Keep :wear's googlePlay debug flavor enabled on unflavored root debug builds so Wear OS debug
+// APKs stay paired with phone builds, while skipping :wear release bundles during unflavored root
+// bundleRelease (Play publishing uploads :app only). Explicit :wear:* or github* CI requests keep
+// all requested variants enabled.
 androidComponents {
   val requestedTasks = gradle.startParameter.taskNames
   val githubRequested =
@@ -96,8 +97,18 @@ androidComponents {
         it.contains("github", ignoreCase = true) ||
           it.endsWith("tasks", ignoreCase = true)
       }
+  val explicitWearRelease =
+    requestedTasks.isEmpty() ||
+      requestedTasks.any {
+        it.contains("wear", ignoreCase = true) ||
+          it.contains("github", ignoreCase = true) ||
+          it.endsWith("tasks", ignoreCase = true)
+      }
   beforeVariants { variantBuilder ->
     if (variantBuilder.flavorName == "github" && !githubRequested) {
+      variantBuilder.enable = false
+    }
+    if (variantBuilder.buildType == "release" && !explicitWearRelease) {
       variantBuilder.enable = false
     }
   }

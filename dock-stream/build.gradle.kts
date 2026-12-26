@@ -60,6 +60,23 @@ android {
     }
 }
 
+// Skip standalone companion release builds during unflavored root bundleRelease (Play publishing
+// only uploads :app). Explicit :dock-stream:* or IDE sync requests still keep all variants enabled.
+androidComponents {
+    val requestedTasks = gradle.startParameter.taskNames
+    val explicitCompanionOrSync =
+        requestedTasks.isEmpty() ||
+            requestedTasks.any {
+                it.contains("dock-stream", ignoreCase = true) ||
+                    it.endsWith("tasks", ignoreCase = true)
+            }
+    beforeVariants { variantBuilder ->
+        if (variantBuilder.buildType == "release" && !explicitCompanionOrSync) {
+            variantBuilder.enable = false
+        }
+    }
+}
+
 val copyDockStreamDebugApk = tasks.register<Copy>("copyDockStreamDebugApk") {
     dependsOn("packageDebug")
     from(layout.buildDirectory.file("outputs/apk/debug/dock-stream-debug.apk"))

@@ -2008,7 +2008,11 @@ fun DockScreen(
                         !matchedSaved && !matchedLegacyAdb
                     }
                 }
-                val showBtHidPanel = connectionFilter == com.example.ui.components.ConnectionTypeFilter.BT_HID ||
+                val hasBtHidActivity = hidState.isScanning ||
+                    hidState.discoveredHosts.isNotEmpty() ||
+                    hidState.bondedHosts.isNotEmpty() ||
+                    !hidState.connectedHostName.isNullOrBlank()
+                val showBtHidPanel = (connectionFilter == com.example.ui.components.ConnectionTypeFilter.BT_HID && hasBtHidActivity) ||
                     (connectionFilter == com.example.ui.components.ConnectionTypeFilter.ALL &&
                         (hidState.isScanning || hidState.discoveredHosts.isNotEmpty() || !hidState.connectedHostName.isNullOrBlank()))
                 AnimatedVisibility(
@@ -2027,6 +2031,7 @@ fun DockScreen(
                         onStopScanNearby = onStopScanHidNearby,
                         onPairDiscoveredHost = onPairDiscoveredHidHost,
                         onOpenBtSettings = onOpenBtSettings,
+                        showControls = false,
                         modifier = Modifier.padding(top = 12.dp)
                     )
                 }

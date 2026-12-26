@@ -60,6 +60,23 @@ android {
     }
 }
 
+// Skip standalone companion release builds during unflavored root bundleRelease (Play publishing
+// only uploads :app). Explicit :dock-control:* or IDE sync requests still keep all variants enabled.
+androidComponents {
+    val requestedTasks = gradle.startParameter.taskNames
+    val explicitCompanionOrSync =
+        requestedTasks.isEmpty() ||
+            requestedTasks.any {
+                it.contains("dock-control", ignoreCase = true) ||
+                    it.endsWith("tasks", ignoreCase = true)
+            }
+    beforeVariants { variantBuilder ->
+        if (variantBuilder.buildType == "release" && !explicitCompanionOrSync) {
+            variantBuilder.enable = false
+        }
+    }
+}
+
 val copyDockControlDebugApk = tasks.register<Copy>("copyDockControlDebugApk") {
     dependsOn("packageDebug")
     from(layout.buildDirectory.file("outputs/apk/debug/dock-control-debug.apk"))
