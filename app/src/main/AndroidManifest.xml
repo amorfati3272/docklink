@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -180,10 +182,10 @@
         </service>
 
         <service
-            android:name=".core.system.TouchpadTileService"
+            android:name=".core.system.KeepScreenOnTileService"
             android:exported="true"
-            android:icon="@drawable/ic_shortcut_touchpad"
-            android:label="@string/tile_touchpad_label"
+            android:icon="@drawable/ic_tile_keep_screen_on"
+            android:label="@string/tile_keep_screen_on_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -191,15 +193,88 @@
         </service>
 
         <service
-            android:name=".core.system.WebHubTileService"
+            android:name=".core.system.WakePcTileService"
             android:exported="true"
-            android:icon="@drawable/ic_shortcut_dock"
-            android:label="@string/tile_webhub_label"
+            android:icon="@drawable/ic_tile_wake_pc"
+            android:label="@string/tile_wake_pc_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".core.system.CastReceiverTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_cast_receiver"
+            android:label="@string/tile_cast_receiver_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.system.OledBlackoutTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_oled_blackout"
+            android:label="@string/tile_oled_blackout_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.system.WifiAudioTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_wifi_audio"
+            android:label="@string/tile_wifi_audio_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.system.CoinFlipTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_coin_flip"
+            android:label="@string/tile_coin_flip_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.system.DiceRollTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_dice_roll"
+            android:label="@string/tile_dice_roll_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".core.system.KeepScreenOnForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".core.cast.CastReceiverForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <activity
+            android:name=".core.system.OledBlackoutActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.OledBlackout" />
 
         <service
             android:name=".core.moonlight.MoonlightHostForegroundService"
@@ -209,7 +284,7 @@
         <service
             android:name=".core.link.WifiAudioForegroundService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
+            android:foregroundServiceType="mediaProjection|mediaPlayback|microphone" />
 
         <activity
             android:name="com.example.core.scrcpy.SndcpyCaptureActivity"

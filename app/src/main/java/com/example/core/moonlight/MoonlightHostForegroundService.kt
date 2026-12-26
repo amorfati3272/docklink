@@ -68,7 +68,7 @@ class MoonlightHostForegroundService : Service() {
 
         val hostState = app.moonlightHostServer.state.value
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_docklink)
             .setContentTitle(getString(R.string.notification_moonlight_host_title))
             .setContentText(
                 getString(

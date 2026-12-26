@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Headphones headband -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4,14 L4,12 A8,8 0 0,1 20,12 L20,14"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Left & right ear cups -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4,14 L6,14 C7.1,14 8,14.9 8,16 L8,18.5 C8,19.6 7.1,20.5 6,20.5 L5,20.5 C3.9,20.5 3,19.6 3,18.5 L3,15 C3,14.4 3.4,14 4,14 Z M20,14 L18,14 C16.9,14 16,14.9 16,16 L16,18.5 C16,19.6 16.9,20.5 18,20.5 L19,20.5 C20.1,20.5 21,19.6 21,18.5 L21,15 C21,14.4 20.6,14 20,14 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineJoin="round" />
+    <!-- Wireless audio wave inside -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M9.6,12.8 A3.6,3.6 0 0,1 14.4,12.8 M10.9,14.8 A1.6,1.6 0 0,1 13.1,14.8"
+        android:strokeWidth="1.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+</vector>

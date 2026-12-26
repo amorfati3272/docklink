@@ -22,7 +22,10 @@ class CastReceiverDelegate(
     private val onBanner: (String) -> Unit,
     private val onLog: (String, String) -> Unit
 ) {
-    private val engine = CastReceiverEngine(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val engine: CastReceiverEngine =
+        (appContext as? com.example.DockLinkApplication)?.castReceiverEngine
+            ?: CastReceiverEngine(appContext)
     val state: StateFlow<CastReceiverState> = engine.state
 
     private val _showStageOverlay = MutableStateFlow(false)
@@ -47,6 +50,7 @@ class CastReceiverDelegate(
 
     fun start(overrideConfig: CastReceiverConfig? = null, openStage: Boolean = false) {
         engine.start(overrideConfig)
+        com.example.core.cast.CastReceiverForegroundService.start(appContext)
         val st = engine.state.value
         onLog("CAST", st.statusSummary)
         if (st.running) {
@@ -60,6 +64,7 @@ class CastReceiverDelegate(
     }
 
     fun stop() {
+        com.example.core.cast.CastReceiverForegroundService.stop(appContext)
         engine.stop()
         _showStageOverlay.value = false
         onLog("CAST", "Cast Receiver stopped")
@@ -95,6 +100,7 @@ class CastReceiverDelegate(
     ) {
         if (!state.value.running) {
             engine.start()
+            com.example.core.cast.CastReceiverForegroundService.start(appContext)
         }
         engine.castManualUrl(url = url, title = title, protocol = protocol, mimeType = mimeType)
         if (openStage) {
@@ -113,6 +119,6 @@ class CastReceiverDelegate(
     fun clearHistory() = engine.clearHistory()
 
     fun release() {
-        engine.stop()
+        // Shared application engine stays alive if started by Quick Settings tile or background service.
     }
 }

@@ -87,6 +87,8 @@ class DockLinkApplication : Application(), LinkTransportHost {
         private set
     lateinit var wifiAudioBridge: WifiAudioBridge
         private set
+    lateinit var castReceiverEngine: com.example.core.cast.CastReceiverEngine
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -126,5 +128,6 @@ class DockLinkApplication : Application(), LinkTransportHost {
         steamLinkClient = SteamLinkClient()
         moonlightHostServer = MoonlightHostServer(this, shizukuBridge)
         wifiAudioBridge = WifiAudioBridge(this)
+        castReceiverEngine = com.example.core.cast.CastReceiverEngine(this)
     }
 }

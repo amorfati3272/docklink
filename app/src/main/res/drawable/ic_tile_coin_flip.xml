@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outer coin rim -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M12,3 A9,9 0 1,0 12,21 A9,9 0 1,0 12,3 Z"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF" />
+    <!-- Inner engraved ring -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M12,6.2 A5.8,5.8 0 1,0 12,17.8 A5.8,5.8 0 1,0 12,6.2 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#FFFFFF" />
+    <!-- Center star / crown mark -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,8.6 L13.0,10.8 L15.4,11.1 L13.6,12.7 L14.1,15.1 L12,13.9 L9.9,15.1 L10.4,12.7 L8.6,11.1 L11.0,10.8 Z" />
+</vector>

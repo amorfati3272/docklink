@@ -1536,59 +1536,55 @@ fun DockScreen(
                 Spacer(Modifier.height(10.dp))
 
                 // Merged Pair / Add IP expandable deck trigger + unified Search multi-transport scan
-                val showPairAddIp = connectionFilter != com.example.ui.components.ConnectionTypeFilter.BT_HID &&
-                    connectionFilter != com.example.ui.components.ConnectionTypeFilter.RD
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (showPairAddIp) {
-                        FilledTonalButton(
-                            onClick = {
-                                if (!devicesPanelExpanded) {
-                                    if (inlineAddHost.isBlank()) {
-                                        inlineAddHost = uiState.selectedDevice?.host.orEmpty()
-                                    }
-                                    if (inlinePairHost.isBlank()) {
-                                        inlinePairHost = uiState.selectedDevice?.host.orEmpty()
-                                    }
-                                } else {
-                                    onClearPairingFeedback()
+                    FilledTonalButton(
+                        onClick = {
+                            if (!devicesPanelExpanded) {
+                                if (inlineAddHost.isBlank()) {
+                                    inlineAddHost = uiState.selectedDevice?.host.orEmpty()
                                 }
-                                val openingPanel = !devicesPanelExpanded
-                                devicesPanelExpanded = openingPanel
-                                if (openingPanel) {
-                                    devicesPanelScrollNonce += 1
+                                if (inlinePairHost.isBlank()) {
+                                    inlinePairHost = uiState.selectedDevice?.host.orEmpty()
                                 }
-                            },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            colors = if (devicesPanelExpanded) {
-                                ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
                             } else {
-                                ButtonDefaults.filledTonalButtonColors()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("devices_toggle_pair_add_btn")
-                        ) {
-                            Icon(
-                                imageVector = if (devicesPanelExpanded) Icons.Filled.ExpandLess else Icons.Filled.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                onClearPairingFeedback()
+                            }
+                            val openingPanel = !devicesPanelExpanded
+                            devicesPanelExpanded = openingPanel
+                            if (openingPanel) {
+                                devicesPanelScrollNonce += 1
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        colors = if (devicesPanelExpanded) {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(if (devicesPanelExpanded) R.string.action_close_form else R.string.action_pair_add_ip),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("devices_toggle_pair_add_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (devicesPanelExpanded) Icons.Filled.ExpandLess else Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(if (devicesPanelExpanded) R.string.action_close_form else R.string.action_pair_add_ip),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Button(
                         onClick = {
@@ -1653,11 +1649,6 @@ fun DockScreen(
                     selected = connectionFilter,
                     onSelect = { nextFilter ->
                         connectionFilterName = nextFilter.name
-                        if (nextFilter == com.example.ui.components.ConnectionTypeFilter.BT_HID ||
-                            nextFilter == com.example.ui.components.ConnectionTypeFilter.RD
-                        ) {
-                            devicesPanelExpanded = false
-                        }
                     }
                 )
 
@@ -2268,7 +2259,7 @@ fun DockScreen(
                         discoveredRemoteHosts = discoveredRemoteHosts,
                         scanningRemoteServices = scanningRemoteServices,
                         onSelectHost = onSelectDiscoveredRemoteHost,
-                        showEmptyHint = connectionFilter == com.example.ui.components.ConnectionTypeFilter.RD,
+                        showEmptyHint = false,
                         modifier = Modifier.padding(top = 12.dp)
                     )
                 }

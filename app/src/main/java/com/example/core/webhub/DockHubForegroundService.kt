@@ -55,7 +55,7 @@ class DockHubForegroundService : Service() {
         )
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_docklink)
             .setContentTitle(getString(R.string.notification_hub_title))
             .setContentText(statusText)
             .setOngoing(true)

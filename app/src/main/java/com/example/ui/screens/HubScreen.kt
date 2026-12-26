@@ -7,7 +7,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,7 +53,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -60,6 +66,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -130,7 +137,6 @@ import com.example.ui.components.CastReceiverCard
 import com.example.ui.components.MoonlightHostServerCard
 import com.example.ui.components.hub.WebHubSharingCard
 import com.example.ui.components.ShizukuStatusCard
-import com.example.ui.components.TelemetryPill
 import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.ContentCopy
@@ -152,18 +158,22 @@ import com.example.ui.icons.filled.Terminal
 import com.example.ui.icons.filled.Watch
 import com.example.ui.icons.filled.WbSunny
 import com.example.ui.components.hub.HubDomainFilter
+import com.example.ui.components.hub.HubToysCard
 import com.example.ui.components.hub.HubTransportHeader
+import com.example.ui.components.hub.HubViewMode
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MonoTextStyle
 
 /**
- * Unified Hub screen organized into 5 functional domains in priority order:
- * 1. Shortcuts & Services (Unified Web Hub Bridge + Tailscale, Favorites, Self-Hosted Shortcuts, Custom Shortcuts, Home Server Dashboard)
- * 2. Remote Desktop (Moonlight, Embedded Host, Sunshine, Windows RD, VNC, Steam, etc.)
- * 3. Networking (WireGuard, Wake-on-LAN)
+ * Unified Hub screen organized into 6 functional domains:
+ * 1. Shortcuts & Services (Unified Web Hub Bridge, Favorites, Self-Hosted Shortcuts, Custom Shortcuts, Home Server Dashboard)
+ * 2. Remote Desktop (Moonlight, Embedded Host, Cast Receiver, Sunshine, Windows RD, VNC, Steam, etc.)
+ * 3. Networking (Tailscale, WireGuard, Wake-on-LAN)
  * 4. Files & Transfer (Syncthing, SFTP/FTP/WebDAV, File & APK Transfer)
- * 5. Admin & Routines (SSH Remote Shell, Local ADB / Shizuku Bridge, Automation Routines)
+ * 5. Toys & Quick Panel (Dice Roller, Coin Flip, Magic 8-Ball, Random Draw, Tally, Quick Panel Tiles)
+ * 6. Admin & Routines (SSH Remote Shell, Local ADB / Shizuku Bridge, Automation Routines)
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HubScreen(
     uiState: DockUiState,
@@ -338,13 +348,15 @@ fun HubScreen(
         }
     }
 
-    var activeFilter by rememberSaveable { mutableStateOf(HubDomainFilter.ALL) }
+    var viewMode by rememberSaveable { mutableStateOf(HubViewMode.DECKS) }
+    var activeTab by rememberSaveable { mutableStateOf(HubDomainFilter.SERVICES) }
     var headerDrawerExpanded by rememberSaveable { mutableStateOf(false) }
     var networkingExpanded by rememberSaveable { mutableStateOf(false) }
     var remoteDesktopExpanded by rememberSaveable { mutableStateOf(false) }
     var filesExpanded by rememberSaveable { mutableStateOf(false) }
     var servicesExpanded by rememberSaveable { mutableStateOf(true) }
     var adminExpanded by rememberSaveable { mutableStateOf(false) }
+    var toysExpanded by rememberSaveable { mutableStateOf(false) }
     var showWebHubDetails by rememberSaveable { mutableStateOf(false) }
     var webHubPortDraft by remember(settings.webHubPort) { mutableStateOf(settings.webHubPort.toString()) }
     var moonlightSettingsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -442,9 +454,12 @@ fun HubScreen(
                 .fillMaxSize()
                 .widthIn(max = hubMaxWidth)
         ) {
-            // 1. PINNED TOP BAR (Control / Link / Stream-matched chrome with domain cycle tile)
+            // 1. PINNED TOP BAR (Control / Link / Stream-matched chrome with Decks/Tabs switcher)
+            val tabEntries = HubDomainFilter.tabEntries
+            val resolvedActiveTab = if (activeTab in tabEntries) activeTab else HubDomainFilter.SERVICES
             HubTransportHeader(
-                activeFilter = activeFilter,
+                viewMode = viewMode,
+                activeTab = resolvedActiveTab,
                 drawerExpanded = headerDrawerExpanded,
                 onDrawerExpandedChange = { headerDrawerExpanded = it },
                 readyCount = readyCount,
@@ -452,10 +467,14 @@ fun HubScreen(
                 isWebHubRunning = isRunning,
                 activePort = activePort,
                 hiddenStreamModesCount = hiddenStreamModesCount,
-                onSelectFilter = { activeFilter = it },
-                onCycleFilter = {
-                    val entries = HubDomainFilter.entries
-                    activeFilter = entries[(entries.indexOf(activeFilter) + 1) % entries.size]
+                onSelectViewMode = { mode -> viewMode = mode },
+                onCycleRightTile = {
+                    if (viewMode == HubViewMode.DECKS) {
+                        viewMode = HubViewMode.TABS
+                    } else {
+                        val nextIdx = (tabEntries.indexOf(resolvedActiveTab) + 1) % tabEntries.size
+                        activeTab = tabEntries[nextIdx]
+                    }
                 },
                 onOpenBuiltInBrowser = { onOpenBuiltInBrowser(defaultBrowserUrl, "Built-in Browser") },
                 onRefreshHub = {
@@ -468,60 +487,106 @@ fun HubScreen(
                 onOpenSettings = onOpenSettings
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (viewMode == HubViewMode.TABS && !isWideHub) {
+                val selectedTabIndex = tabEntries.indexOf(resolvedActiveTab).coerceAtLeast(0)
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = selectedTabIndex,
+                    edgePadding = 12.dp,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    tabEntries.forEach { domain ->
+                        val selected = resolvedActiveTab == domain
+                        Tab(
+                            selected = selected,
+                            onClick = { activeTab = domain },
+                            icon = {
+                                Icon(
+                                    imageVector = domain.iconVector(),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = stringResource(domain.labelRes),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier.testTag("hub_tab_${domain.shortCode.lowercase()}")
+                        )
+                    }
+                }
+            }
 
-            // 2. SCROLLABLE STAGE (2-pane List-Detail rail on tablets/TV/wide landscape)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+            // 2. SCROLLABLE STAGE (Side tab rail on tablets/TV when Tabs mode is active)
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                if (isWideHub) {
+                if (isWideHub && viewMode == HubViewMode.TABS) {
                     Column(
                         modifier = Modifier
-                            .width(210.dp)
+                            .width(224.dp)
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 10.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        HubDomainFilter.entries.forEach { domain ->
-                            val selected = activeFilter == domain
+                        tabEntries.forEach { domain ->
+                            val selected = resolvedActiveTab == domain
+                            val accent = domain.accentColor()
                             Surface(
-                                onClick = { activeFilter = domain },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                onClick = { activeTab = domain },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) accent.copy(alpha = 0.14f)
                                 else MaterialTheme.colorScheme.surfaceContainerLow,
                                 border = BorderStroke(
                                     width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outlineVariant
+                                    color = if (selected) accent.copy(alpha = 0.75f)
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 50.dp)
                                     .testTag("hub_rail_domain_${domain.shortCode.lowercase()}")
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = domain.iconVector(),
-                                        contentDescription = null,
-                                        tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (selected) accent.copy(alpha = 0.22f)
+                                                else MaterialTheme.colorScheme.surfaceContainerHigh
+                                            )
+                                    ) {
+                                        Icon(
+                                            imageVector = domain.iconVector(),
+                                            contentDescription = null,
+                                            tint = if (selected) accent
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
                                     Text(
                                         text = stringResource(domain.labelRes),
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
@@ -530,17 +595,19 @@ fun HubScreen(
                             }
                         }
                     }
-                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                 }
 
                 AnimatedContent(
-                    targetState = activeFilter,
+                    targetState = if (viewMode == HubViewMode.DECKS) HubDomainFilter.ALL else resolvedActiveTab,
                     transitionSpec = { DockMotion.contentSwitch },
                     label = "hubDomainContent",
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                 ) { currentFilter ->
+                    val homeSnap = homeServerState.homeSnapshot
+                    val pcOnline = homeSnap != null && homeServerState.homeError == null
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = if (isWideHub) 16.dp else 12.dp, vertical = 12.dp),
@@ -549,8 +616,6 @@ fun HubScreen(
         // 1. SHORTCUTS & SERVICES: Unified Web Hub Bridge (+ Tailscale), Favorites, Self-Hosted Shortcuts, Custom Shortcuts & Home Server Dashboard
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.SERVICES) {
             item(key = "hub_section_services") {
-                val homeSnap = homeServerState.homeSnapshot
-                val pcOnline = homeSnap != null && homeServerState.homeError == null
                 val bridgeDetailsVisible = isRunning || showWebHubDetails
                 HubCollapsibleSection(
                     title = stringResource(R.string.hub_domain_services),
@@ -560,33 +625,11 @@ fun HubScreen(
                         else -> stringResource(R.string.hub_services_summary_default)
                     },
                     icon = Icons.Filled.Dns,
+                    accentColor = HubDomainFilter.SERVICES.accentColor(),
                     expanded = servicesExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.SERVICES,
                     onToggle = { servicesExpanded = !servicesExpanded },
-                    testTag = "hub_section_toggle_services",
-                    trailing = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TelemetryPill(
-                                label = when {
-                                    pcOnline -> "PC LIVE"
-                                    settings.homeServerUrl.isNotBlank() -> "PC SET"
-                                    else -> "PC OFF"
-                                },
-                                dotColor = when {
-                                    pcOnline -> MaterialTheme.colorScheme.secondary
-                                    settings.homeServerUrl.isNotBlank() -> MaterialTheme.colorScheme.tertiary
-                                    else -> MaterialTheme.colorScheme.outline
-                                }
-                            )
-                            TelemetryPill(
-                                label = if (isRunning) "$clientCount WEB" else "OFF",
-                                dotColor = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                            )
-                        }
-                    }
+                    testTag = "hub_section_toggle_services"
                 ) {
                     // Unified Web Hub Bridge (first) with Tailscale inside it
                     MachinedCard(
@@ -995,6 +1038,7 @@ fun HubScreen(
                     title = stringResource(R.string.hub_domain_remote_desktop),
                     summary = rdSummary,
                     icon = Icons.Filled.Monitor,
+                    accentColor = HubDomainFilter.REMOTE_DESKTOP.accentColor(),
                     expanded = remoteDesktopExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.REMOTE_DESKTOP,
                     onToggle = { remoteDesktopExpanded = !remoteDesktopExpanded },
@@ -1065,16 +1109,6 @@ fun HubScreen(
                                             moonlightMod.isReady && useEmbeddedMoonlight -> moonlightMod.statusDetail
                                             isMoonlightInstalled -> activeMoonlightPkg
                                             else -> stringResource(R.string.hub_addon_moonlight_subtitle)
-                                        },
-                                        trailingPill = {
-                                            TelemetryPill(
-                                                label = when {
-                                                    moonlightMod.isInstalling -> "BUSY"
-                                                    moonlightMod.isReady -> "ON"
-                                                    else -> "OFF"
-                                                },
-                                                dotColor = if (moonlightMod.isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
-                                            )
                                         }
                                     )
 
@@ -1187,24 +1221,18 @@ fun HubScreen(
                                             Column {
                                                 Text(sunshineShortcut.title, style = MaterialTheme.typography.titleMedium)
                                                 Text(
-                                                    text = "${settings.sunshineHost}:${settings.sunshinePort}",
+                                                    text = buildString {
+                                                        append("${settings.sunshineHost}:${settings.sunshinePort}")
+                                                        if (probed) {
+                                                            append(" · ")
+                                                            append(if (rtt != null) "${rtt}ms" else "Offline")
+                                                        }
+                                                    },
                                                     style = MonoTextStyle,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
-                                        TelemetryPill(
-                                            label = when {
-                                                !probed -> "WEB UI"
-                                                rtt != null -> "${rtt}ms"
-                                                else -> "OFFLINE"
-                                            },
-                                            dotColor = when {
-                                                !probed -> MaterialTheme.colorScheme.primary
-                                                rtt != null -> MaterialTheme.colorScheme.secondary
-                                                else -> MaterialTheme.colorScheme.error
-                                            }
-                                        )
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Row(
@@ -1264,6 +1292,7 @@ fun HubScreen(
                     title = stringResource(R.string.hub_domain_networking),
                     summary = stringResource(R.string.hub_networking_summary),
                     icon = Icons.Filled.Lan,
+                    accentColor = HubDomainFilter.NETWORKING.accentColor(),
                     expanded = networkingExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.NETWORKING,
                     onToggle = { networkingExpanded = !networkingExpanded },
@@ -1321,6 +1350,7 @@ fun HubScreen(
                     title = stringResource(R.string.hub_domain_files),
                     summary = stringResource(R.string.hub_files_summary),
                     icon = Icons.Filled.FolderOpen,
+                    accentColor = HubDomainFilter.FILES.accentColor(),
                     expanded = filesExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.FILES,
                     onToggle = { filesExpanded = !filesExpanded },
@@ -1379,20 +1409,42 @@ fun HubScreen(
                     HubFileTransferCard(
                         adbConnected = adbState == AdbConnectionState.CONNECTED,
                         onPickApkForAdb = onPickApkForAdb,
-                        onOpenFilesCategory = { activeFilter = HubDomainFilter.FILES },
+                        onOpenFilesCategory = {
+                            viewMode = HubViewMode.TABS
+                            activeTab = HubDomainFilter.FILES
+                        },
                         onNotify = onNotify
                     )
                 }
             }
         }
 
-        // 5. ADMIN & ROUTINES: SSH, Local ADB & Automation Routines
+        // 5. TOYS & QUICK PANEL TILES: Dice Roller, Coin Flip, Random Picker, Tally & 1-tap Add to Quick Panel
+        if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.TOYS) {
+            item(key = "hub_section_toys") {
+                HubCollapsibleSection(
+                    title = stringResource(R.string.hub_domain_toys),
+                    summary = stringResource(R.string.hub_toys_summary),
+                    icon = Icons.Filled.SportsEsports,
+                    accentColor = HubDomainFilter.TOYS.accentColor(),
+                    expanded = toysExpanded,
+                    alwaysExpanded = currentFilter == HubDomainFilter.TOYS,
+                    onToggle = { toysExpanded = !toysExpanded },
+                    testTag = "hub_section_toys_toggle"
+                ) {
+                    HubToysCard(onNotify = onNotify)
+                }
+            }
+        }
+
+        // 6. ADMIN & ROUTINES (bottom): SSH, Local ADB & Automation Routines
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.ADMINISTRATION) {
             item(key = "hub_section_administration") {
                 HubCollapsibleSection(
                     title = stringResource(R.string.hub_domain_admin),
                     summary = stringResource(R.string.hub_admin_summary),
                     icon = Icons.Filled.Terminal,
+                    accentColor = HubDomainFilter.ADMINISTRATION.accentColor(),
                     expanded = adminExpanded,
                     alwaysExpanded = currentFilter == HubDomainFilter.ADMINISTRATION,
                     onToggle = { adminExpanded = !adminExpanded },
@@ -1463,6 +1515,7 @@ private fun HubCollapsibleSection(
     title: String,
     summary: String,
     icon: ImageVector,
+    accentColor: Color,
     expanded: Boolean,
     alwaysExpanded: Boolean,
     onToggle: () -> Unit,
@@ -1485,76 +1538,103 @@ private fun HubCollapsibleSection(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         } else {
             Surface(
-                shape = MaterialTheme.shapes.medium,
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                    else MaterialTheme.colorScheme.outlineVariant
+                    color = if (expanded) accentColor.copy(alpha = 0.42f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable(onClick = onToggle)
-                    .testTag(testTag)
+                tonalElevation = if (expanded) 1.dp else 0.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title.uppercase(),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 58.dp)
+                            .background(
+                                if (expanded) accentColor.copy(alpha = 0.08f)
+                                else Color.Transparent
                             )
-                            Text(
-                                text = summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            .clickable(onClick = onToggle)
+                            .testTag(testTag)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(accentColor.copy(alpha = if (expanded) 0.2f else 0.12f))
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = title.uppercase(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (trailing != null) {
+                                trailing()
+                            }
+                            Icon(
+                                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                                tint = if (expanded) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                    AnimatedVisibility(
+                        visible = expanded,
+                        enter = DockMotion.panelEnter,
+                        exit = DockMotion.panelExit
                     ) {
-                        if (trailing != null) {
-                            trailing()
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = accentColor.copy(alpha = 0.18f))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                content = content
+                            )
                         }
-                        Icon(
-                            imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
-            }
-            AnimatedVisibility(
-                visible = expanded,
-                enter = DockMotion.panelEnter,
-                exit = DockMotion.panelExit
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
             }
         }
     }

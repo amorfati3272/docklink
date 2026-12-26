@@ -1017,13 +1017,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startWifiAudioReceiver(config: com.example.core.link.WifiAudioConfig) {
-        wifiAudioBridge.startReceiver(config)
+        com.example.core.link.WifiAudioForegroundService.startReceiver(app, config)
         logEvent("WIFI_AUDIO", "Listening on UDP :${config.port}")
         showBanner("Wi-Fi Audio receiver listening on :${config.port}")
     }
 
     fun startWifiAudioMicSender(config: com.example.core.link.WifiAudioConfig) {
-        wifiAudioBridge.startMicSender(config)
+        com.example.core.link.WifiAudioForegroundService.startMicSender(app, config)
         logEvent("WIFI_AUDIO", "Sending microphone → ${config.targetHost}:${config.port}")
     }
 

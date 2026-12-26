@@ -779,14 +779,33 @@ internal fun ControlMainDeckShell(
             )
         }
     }
+    val activeLayoutLabel = when (activePane) {
+        ControlPane.TRACKPAD -> stringResource(
+            if (airMouseMode) MouseLayoutVariant.AIR_MOUSE.labelRes else mouseLayout.labelRes
+        )
+        ControlPane.GAMEPAD -> activeGamepadQuickSlot.label
+        ControlPane.KEYBOARD -> when {
+            keyboardT9Mode -> stringResource(KeyboardLayoutVariant.T9.labelRes)
+            keyboardMechanicalMode && keyboardLayout == KeyboardLayoutVariant.LIVE ->
+                stringResource(KeyboardLayoutVariant.MECHANICAL.labelRes)
+            else -> stringResource(keyboardLayout.labelRes)
+        }
+        ControlPane.MEDIA -> if (mediaMultimediaMode && mediaLayout == MediaLayoutVariant.REMOTE) {
+            stringResource(MediaLayoutVariant.MULTIMEDIA.labelRes)
+        } else {
+            stringResource(mediaLayout.labelRes)
+        }
+    }
+    val activeModeSummary = activeLayoutLabel
+
     val compactConnectionTitle = when (transport) {
         ControlTransport.ALL -> when {
-            hidState.connectedHostName != null -> "All · BT LIVE (${hidState.connectedHostName})"
-            adbState == AdbConnectionState.CONNECTED -> "All · scrcpy LIVE (${connectedEndpoint ?: ""})"
-            moonlightSessionState.enetConnected -> "All · Moonlight LIVE"
-            vncSessionState.isConnected -> "All · VNC LIVE"
-            sharing || uhidShareActive -> "All · UHID Share LIVE"
-            else -> "All Solutions · Merged BT • SCRCPY • RD • SH"
+            hidState.connectedHostName != null -> "$activeModeSummary · BT (${hidState.connectedHostName})"
+            adbState == AdbConnectionState.CONNECTED -> "$activeModeSummary · scrcpy (${connectedEndpoint ?: ""})"
+            moonlightSessionState.enetConnected -> "$activeModeSummary · Moonlight"
+            vncSessionState.isConnected -> "$activeModeSummary · VNC"
+            sharing || uhidShareActive -> "$activeModeSummary · UHID Share"
+            else -> activeModeSummary
         }
         ControlTransport.SHARE_INPUT -> when {
             sharing && sharedPadName != null -> "Share · $sharedPadName → ${shareTarget.shortCode}"
