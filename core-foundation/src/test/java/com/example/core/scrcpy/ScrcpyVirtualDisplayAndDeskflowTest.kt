@@ -103,6 +103,37 @@ class ScrcpyVirtualDisplayAndDeskflowTest {
     }
 
     @Test
+    fun buildManagedServerArgs_singleAppModeHidesDecorationsAndStartAppPacketEncodes() {
+        val args = ScrcpySessionClient.buildManagedServerArgs(
+            config = StreamConfig(
+                mode = RemoteMode.VIRTUAL_DISPLAY,
+                vdSingleAppMode = true,
+                vdDesktopMode = true,
+                launchAppPackage = "com.retroarch.aarch64"
+            ),
+            controlOnly = false
+        )
+        assertTrue("vd_system_decorations=false" in args)
+        assertFalse("vd_desktop_mode=true" in args)
+
+        val cmd = StreamConfig(
+            mode = RemoteMode.VIRTUAL_DISPLAY,
+            vdSingleAppMode = true,
+            launchAppPackage = "com.retroarch.aarch64"
+        ).buildScrcpyCommand("127.0.0.1:5555")
+        assertTrue("--vd-system-decorations=false" in cmd)
+        assertTrue("--gamepad=uhid" in cmd)
+        assertTrue("--start-app=com.retroarch.aarch64" in cmd)
+
+        val pkg = "com.example.game"
+        val pkt = ScrcpyProtocolCodec.buildStartAppPacket(pkg)!!
+        assertEquals(ScrcpyProtocolCodec.SC_CONTROL_MSG_TYPE_START_APP, pkt[0])
+        assertEquals(pkg.length.toByte(), pkt[1])
+        assertEquals(pkg, pkt.copyOfRange(2, pkt.size).toString(Charsets.UTF_8))
+        assertEquals(null, ScrcpyProtocolCodec.buildStartAppPacket("bad pkg; rm -rf /"))
+    }
+
+    @Test
     fun buildManagedServerArgs_simultaneousVideoAudioAndControlOnlyNoMeta() {
         val comboArgs = ScrcpySessionClient.buildManagedServerArgs(
             config = StreamConfig(

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -15,8 +16,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,6 +106,7 @@ fun ExtraRemoteSetupSection(
     val clipboard = LocalClipboardManager.current
     var editingRoute by rememberSaveable(protocol.id) { mutableStateOf<String?>(null) }
     var hostDraft by rememberSaveable(protocol.id) { mutableStateOf("") }
+    var hasTappedFindHost by rememberSaveable(protocol.id) { mutableStateOf(false) }
 
     val effectiveLan = config.lanHost.ifBlank { fallbackLanIp }
     val effectiveTn = config.tailnetHost.ifBlank { fallbackTailnetIp }
@@ -132,106 +132,62 @@ fun ExtraRemoteSetupSection(
             .animateContentSize(animationSpec = DockMotion.sizeSpring),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        val hasEmbeddedClient = protocol.hasWebClient || protocol == ExtraRemoteProtocol.STEAM_REMOTE
+        val showRouteChips = !preferExternal || protocol == ExtraRemoteProtocol.DESKFLOW
+        // Single scrollable row: Find Host (+ Host after tap) + discovered hosts + optional routing + actions + Copy URI
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Row 1: Client Routing Chips (for hybrid App + Embed modes) + LAN/Tailnet/WireGuard route chips
-            val hasEmbeddedClient = protocol.hasWebClient || protocol == ExtraRemoteProtocol.STEAM_REMOTE
-            val showRouteChips = !preferExternal || protocol == ExtraRemoteProtocol.DESKFLOW
-            if (showRoutingChips || showRouteChips) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (showRoutingChips && (hasEmbeddedClient || protocol.hasExternalApp)) {
-                        PipelineRoutingChips(
-                            selected = config.routingFor(protocol),
-                            onSelect = { pref -> onUpdateConfig { it.withRoutingFor(protocol, pref) } },
-                            testTagPrefix = "extra_remote_routing",
-                            embeddedLabel = protocol.label,
-                            externalLabel = protocol.label,
-                            hasEmbedded = hasEmbeddedClient,
-                            hasExternal = protocol.hasExternalApp
-                        )
-                        if (showRouteChips) ChipGroupSeparator()
-                    }
-                    if (showRouteChips) {
-                        FindHostActionChip(
-                            isScanning = isScanningHosts,
-                            onScan = onScanHosts,
-                            testTag = "extra_remote_${protocol.id}_find_host_btn"
-                        )
-                        ExtraRemoteRoute.entries.forEach { route ->
-                            val chipIp = when (route) {
-                                ExtraRemoteRoute.AUTO -> ""
-                                ExtraRemoteRoute.LAN -> effectiveLan
-                                ExtraRemoteRoute.TAILNET -> effectiveTn
-                                ExtraRemoteRoute.WIREGUARD -> effectiveWg
-                            }
-                            val isEditingThis = editingRoute == route.id
-                            val selected = config.route == route || isEditingThis
-                            val labelText = if (chipIp.isNotBlank() && route != ExtraRemoteRoute.AUTO) {
-                                "${route.label} · $chipIp"
+            if (showRouteChips) {
+                FindHostActionChip(
+                    isScanning = isScanningHosts,
+                    onScan = {
+                        hasTappedFindHost = true
+                        onScanHosts()
+                    },
+                    testTag = "extra_remote_${protocol.id}_find_host_btn"
+                )
+                if (hasTappedFindHost || discoveredHosts.isNotEmpty()) {
+                    AddHostActionChip(
+                        selected = editingRoute != null,
+                        onClick = {
+                            if (editingRoute != null) {
+                                editingRoute = null
                             } else {
-                                route.label
+                                hostDraft = effectiveLan
+                                editingRoute = ExtraRemoteRoute.LAN.id
                             }
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    if (route == ExtraRemoteRoute.AUTO) {
-                                        onUpdateConfig { it.copy(route = route) }
-                                        editingRoute = null
-                                    } else {
-                                        val wasSelected = config.route == route
-                                        onUpdateConfig { it.copy(route = route) }
-                                        if (wasSelected || chipIp.isBlank()) {
-                                            if (editingRoute == route.id) {
-                                                editingRoute = null
-                                            } else {
-                                                hostDraft = chipIp
-                                                editingRoute = route.id
-                                            }
-                                        } else {
-                                            editingRoute = null
-                                        }
-                                    }
-                                },
-                                trailingIcon = if (route != ExtraRemoteRoute.AUTO) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Edit,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                } else null,
-                                label = {
-                                    Text(
-                                        text = labelText,
-                                        style = MonoTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier.testTag("extra_remote_stream_route_${route.id}")
-                            )
-                        }
-                    }
+                        },
+                        testTag = "extra_remote_${protocol.id}_add_host_chip"
+                    )
                 }
+                InlineDiscoveredHostChips(
+                    hosts = discoveredHosts,
+                    activeHost = effectiveLan,
+                    onSelectHost = onSelectDiscoveredHost,
+                    testTagPrefix = "extra_remote_${protocol.id}_discovered_host"
+                )
             }
-
-            // Row 2: Protocol-specific Action Chips + Copy URI + Ping/Probe + Disable/Remove
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (showRoutingChips && (hasEmbeddedClient || protocol.hasExternalApp)) {
+                if (showRouteChips) ChipGroupSeparator()
+                PipelineRoutingChips(
+                    selected = config.routingFor(protocol),
+                    onSelect = { pref -> onUpdateConfig { it.withRoutingFor(protocol, pref) } },
+                    testTagPrefix = "extra_remote_routing",
+                    embeddedLabel = protocol.label,
+                    externalLabel = protocol.label,
+                    hasEmbedded = hasEmbeddedClient,
+                    hasExternal = protocol.hasExternalApp
+                )
+            }
+            if (showRouteChips || (showRoutingChips && (hasEmbeddedClient || protocol.hasExternalApp))) {
+                ChipGroupSeparator()
+            }
                 if (isDisabled) {
                     PipelineActionChip(
                         label = "Enable ${protocol.label}",
@@ -256,7 +212,7 @@ fun ExtraRemoteSetupSection(
                         ExtraRemoteProtocol.NOMACHINE -> {
                             if (isInlineWebActive) {
                                 PipelineActionChip(
-                                    label = "Stop",
+                                    label = stringResource(R.string.action_stop),
                                     icon = Icons.Filled.LinkOff,
                                     emphasized = true,
                                     destructive = true,
@@ -266,7 +222,7 @@ fun ExtraRemoteSetupSection(
                             } else if (showRoutingChips) {
                                 if (preferExternal) {
                                     PipelineActionChip(
-                                        label = if (appInstalled) protocol.label else "Get ${protocol.label}",
+                                        label = if (appInstalled) protocol.label else stringResource(R.string.action_get_app),
                                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                                         emphasized = true,
                                         onClick = { onOpenExternalApp(protocol) },
@@ -281,7 +237,7 @@ fun ExtraRemoteSetupSection(
                                         testTag = "extra_remote_stream_embed_web_btn"
                                     )
                                     PipelineActionChip(
-                                        label = if (appInstalled) protocol.label else "Get App",
+                                        label = if (appInstalled) protocol.label else stringResource(R.string.action_get_app),
                                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                                         onClick = { onOpenExternalApp(protocol) },
                                         testTag = "extra_remote_stream_open_app_btn"
@@ -290,7 +246,7 @@ fun ExtraRemoteSetupSection(
                             }
                             if (!preferExternal) {
                                 PipelineActionChip(
-                                    label = "Browser",
+                                    label = stringResource(R.string.action_browser),
                                     icon = Icons.Filled.Language,
                                     onClick = { onOpenFullBrowser(protocol) },
                                     testTag = "extra_remote_stream_browser_btn"
@@ -301,7 +257,7 @@ fun ExtraRemoteSetupSection(
                         ExtraRemoteProtocol.SELKIES -> {
                             if (isInlineWebActive) {
                                 PipelineActionChip(
-                                    label = "Stop",
+                                    label = stringResource(R.string.action_stop),
                                     icon = Icons.Filled.LinkOff,
                                     emphasized = true,
                                     destructive = true,
@@ -400,56 +356,7 @@ fun ExtraRemoteSetupSection(
                         )
                     }
 
-                    if (protocol != ExtraRemoteProtocol.DESKFLOW && !preferExternal) {
-                        FilterChip(
-                            selected = false,
-                            enabled = !(state.isBusy && stateMatches) && resolvedHost.isNotBlank() &&
-                                (moduleState.isReady || protocol == ExtraRemoteProtocol.XPRA || protocol == ExtraRemoteProtocol.SELKIES),
-                            onClick = { onProbeOrConnect(protocol) },
-                            leadingIcon = {
-                                if (state.isBusy && stateMatches) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = stringResource(R.string.action_refresh),
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = "Ping :$activePort",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("extra_remote_stream_probe_btn")
-                        )
-                    }
                 }
-
-                if (!isDisabled) {
-                    ChipGroupSeparator()
-                    PipelineActionChip(
-                        label = "Disable",
-                        icon = Icons.Filled.PowerSettingsNew,
-                        onClick = { onToggleDisabled(protocol) },
-                        testTag = "extra_remote_stream_disable_btn"
-                    )
-                }
-                PipelineActionChip(
-                    label = "Remove",
-                    icon = Icons.Filled.Close,
-                    destructive = true,
-                    onClick = { onRemoveFromList(protocol) },
-                    testTag = "extra_remote_stream_remove_btn"
-                )
-            }
         }
 
         if (protocol == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.activePairPin != null) {
@@ -467,15 +374,6 @@ fun ExtraRemoteSetupSection(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
-        }
-
-        if (!preferExternal || protocol == ExtraRemoteProtocol.DESKFLOW) {
-            DiscoveredHostsStrip(
-                hosts = discoveredHosts,
-                activeHost = effectiveLan,
-                onSelectHost = onSelectDiscoveredHost,
-                testTagPrefix = "extra_remote_${protocol.id}_discovered_host"
-            )
         }
 
         // Inline host IP editor

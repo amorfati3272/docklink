@@ -193,6 +193,7 @@ internal fun FullScreenMousePad(
     accelCurve: TrackpadAccelCurve = TrackpadAccelCurve.BALANCED,
     onAdbTap: (Float, Float) -> Unit,
     onAdbSwipe: (Float, Float, Float, Float) -> Unit,
+    onFallbackRightClick: () -> Unit = { onHidClick(BluetoothHidController.MOUSE_RIGHT) },
     buttonLayout: TouchpadButtonLayout = TouchpadButtonLayout.NONE,
     onButtonLayoutChange: (TouchpadButtonLayout) -> Unit = {}
 ) {
@@ -375,7 +376,7 @@ internal fun FullScreenMousePad(
                     amoledBlack = amoledBlack,
                     onHidClick = onHidClick,
                     onSetHidButton = onSetHidButton,
-                    onFallbackTap = { onAdbTap(0.5f, 0.5f) },
+                    onFallbackTap = onFallbackRightClick,
                     modifier = Modifier.weight(1f)
                 )
             }

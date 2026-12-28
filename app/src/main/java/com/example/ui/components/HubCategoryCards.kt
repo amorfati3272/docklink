@@ -192,14 +192,10 @@ fun HubWakeOnLanCard(
 
 
 /**
- * Sharing -> File & APK Transfer card using real Android Share Sheet (ACTION_SEND),
- * Wireless ADB APK sideload, and quick jump to Syncthing / SFTP / WebDAV.
+ * Files -> Quick Share / Android Share Sheet card (ACTION_SEND).
  */
 @Composable
 fun HubFileTransferCard(
-    adbConnected: Boolean,
-    onPickApkForAdb: () -> Unit,
-    onOpenFilesCategory: () -> Unit,
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -240,9 +236,9 @@ fun HubFileTransferCard(
                     modifier = Modifier.size(22.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("File Transfer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Quick Share / Share Sheet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "Android Share Sheet (Quick Share / Nearby) or jump to Syncthing / SFTP / WebDAV",
+                        text = "Send any local file via Android Quick Share, Nearby Share, or installed apps",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -251,30 +247,16 @@ fun HubFileTransferCard(
                 }
             }
 
-            Row(
+            Button(
+                onClick = { shareFileLauncher.launch("*/*") },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("hub_share_file_button")
             ) {
-                Button(
-                    onClick = { shareFileLauncher.launch("*/*") },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("hub_share_file_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Share File", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onOpenFilesCategory,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("hub_transfer_open_files_button")
-                ) {
-                    Text("Syncthing / SFTP", maxLines = 1)
-                }
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share File", maxLines = 1)
             }
         }
     }

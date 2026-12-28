@@ -168,7 +168,7 @@ class FreeRdpSessionClient(private val context: Context) {
         if (needsPrompt) {
             _state.value = FreeRdpSessionState(
                 isConnecting = true,
-                isNativeAvailable = true,
+                isNativeAvailable = isNativeAvailable(),
                 endpoint = endpoint,
                 routeLabel = routeLabel,
                 needsCredentials = true,
@@ -244,7 +244,7 @@ class FreeRdpSessionClient(private val context: Context) {
         _state.value = FreeRdpSessionState(
             isConnecting = true,
             isConnected = false,
-            isNativeAvailable = true,
+            isNativeAvailable = isNativeAvailable(),
             endpoint = endpoint,
             routeLabel = routeLabel,
             needsCredentials = false,

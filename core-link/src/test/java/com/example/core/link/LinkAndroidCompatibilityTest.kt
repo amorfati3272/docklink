@@ -109,4 +109,29 @@ class LinkAndroidCompatibilityTest {
         )
         assertEquals(privileged14.features.size, privileged14.grantedReadyCount)
     }
+
+    @Test
+    fun remoteFlashlightIsDirectForPeerAppAndLimitedForRawAdb() {
+        val remotePeer = LinkAndroidCompatibilityResolver.resolveForDevice(
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            releaseLabel = "14",
+            privilegedShellActive = true,
+            isControllingLocalDevice = false,
+            isDirectPeerConnected = true
+        )
+        val peerTorch = remotePeer.features.first { it.id == "flashlight" }
+        assertEquals(LinkSupportTier.DIRECT_API, peerTorch.tier)
+        assertEquals(true, peerTorch.isGrantedReady)
+
+        val remoteRawAdb = LinkAndroidCompatibilityResolver.resolveForDevice(
+            sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+            releaseLabel = "14",
+            privilegedShellActive = true,
+            isControllingLocalDevice = false,
+            isDirectPeerConnected = false
+        )
+        val adbTorch = remoteRawAdb.features.first { it.id == "flashlight" }
+        assertEquals(LinkSupportTier.LIMITED, adbTorch.tier)
+        assertEquals(false, adbTorch.isGrantedReady)
+    }
 }

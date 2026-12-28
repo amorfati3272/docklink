@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ime.ImePersonalDictionary
 import java.util.Locale
 
 enum class T9Language(
@@ -218,35 +219,139 @@ internal object T9PredictiveEngine {
         )
     }
 
+    private val MID_WORD_CONTRACTIONS: Map<T9Language, Map<String, List<String>>> = mapOf(
+        T9Language.EN to mapOf(
+            "36618" to listOf("don't"),
+            "22618" to listOf("can't"),
+            "96618" to listOf("won't"),
+            "4817" to listOf("it's"),
+            "416" to listOf("I'm"),
+            "4155" to listOf("I'll"),
+            "4183" to listOf("I've"),
+            "413" to listOf("I'd"),
+            "968173" to listOf("you're"),
+            "968155" to listOf("you'll"),
+            "968183" to listOf("you've"),
+            "93173" to listOf("we're"),
+            "93155" to listOf("we'll"),
+            "93183" to listOf("we've"),
+            "8439173" to listOf("they're"),
+            "8439183" to listOf("they've"),
+            "842817" to listOf("that's"),
+            "942817" to listOf("what's"),
+            "8437317" to listOf("there's"),
+            "437317" to listOf("here's"),
+            "53817" to listOf("let's"),
+            "343618" to listOf("didn't"),
+            "3637618" to listOf("doesn't"),
+            "47618" to listOf("isn't"),
+            "273618" to listOf("aren't"),
+            "927618" to listOf("wasn't"),
+            "9373618" to listOf("weren't"),
+            "4283618" to listOf("haven't"),
+            "427618" to listOf("hasn't"),
+            "26853618" to listOf("couldn't"),
+            "96853618" to listOf("wouldn't"),
+            "746853618" to listOf("shouldn't"),
+            "4317" to listOf("he's"),
+            "74317" to listOf("she's"),
+            "94617" to listOf("who's"),
+            "9437317" to listOf("where's")
+        ),
+        T9Language.FR to mapOf(
+            "21378" to listOf("c'est"),
+            "5124" to listOf("j'ai"),
+            "3186" to listOf("d'un"),
+            "31863" to listOf("d'une"),
+            "5166" to listOf("l'on"),
+            "51328" to listOf("l'eau"),
+            "78145" to listOf("qu'il"),
+            "7813553" to listOf("qu'elle"),
+            "61378" to listOf("n'est"),
+            "7145" to listOf("s'il"),
+            "5143873" to listOf("l'heure"),
+            "5146663" to listOf("l'homme")
+        ),
+        T9Language.TR to mapOf(
+            "47826285132" to listOf("İstanbul'da"),
+            "4782628512" to listOf("İstanbul'a"),
+            "265272132" to listOf("Ankara'da"),
+            "265272192" to listOf("Ankara'ya"),
+            "49647133" to listOf("İzmir'de"),
+            "8875493133" to listOf("Türkiye'de"),
+            "8875493193" to listOf("Türkiye'ye")
+        )
+    )
+
+    fun hasMidWordMatch(digitsWithOne: String, language: T9Language, secondaryLanguage: T9Language? = null): Boolean {
+        if (!digitsWithOne.contains('1')) return false
+        val primary = MID_WORD_CONTRACTIONS[language]?.keys?.any { it.startsWith(digitsWithOne) } == true
+        if (primary) return true
+        val sec = secondaryLanguage?.let { secLang ->
+            MID_WORD_CONTRACTIONS[secLang]?.keys?.any { it.startsWith(digitsWithOne) } == true
+        } == true
+        return sec
+    }
+
     fun predict(
         digits: String,
         language: T9Language,
         shiftState: T9ShiftState,
-        maxResults: Int = 8
+        maxResults: Int = 8,
+        secondaryLanguage: T9Language? = null
     ): List<String> {
+        // Smart Mid-Word Key 1 handling (contractions, apostrophes, hyphenated compounds)
+        val rawMid = digits.filter { it in '1'..'9' }
+        if (rawMid.contains('1') && rawMid.first() != '1') {
+            return predictWithMidWordOne(rawMid, language, shiftState, maxResults, secondaryLanguage)
+        }
+
         val cleanDigits = digits.filter { it in '2'..'9' }
         if (cleanDigits.isEmpty()) return emptyList()
 
-        val index = INDICES[language] ?: return listOf(cleanDigits)
-        val exact = index.exactBySignature[cleanDigits]
+        val primaryIndex = INDICES[language] ?: return listOf(cleanDigits)
+        val secondaryIndex = secondaryLanguage?.takeIf { it != language }?.let { INDICES[it] }
+
+        val combined = LinkedHashSet<String>()
+        // Personal dictionary learned words always rank first!
+        combined.addAll(ImePersonalDictionary.predictT9(cleanDigits, language, shiftState, maxResults = 4))
+
+        val primaryExact = primaryIndex.exactBySignature[cleanDigits]
             .orEmpty()
             .map { applyT9WordCase(it.word, shiftState, language) }
 
-        val prefix = if (exact.size < maxResults) {
-            index.allEntries
+        val secondaryExact = if (secondaryIndex != null && combined.size + primaryExact.size < maxResults) {
+            secondaryIndex.exactBySignature[cleanDigits]
+                .orEmpty()
+                .map { applyT9WordCase(it.word, shiftState, secondaryLanguage) }
+        } else {
+            emptyList()
+        }
+
+        combined.addAll(primaryExact)
+        combined.addAll(secondaryExact)
+
+        if (combined.size < maxResults) {
+            val primaryPrefix = primaryIndex.allEntries
                 .asSequence()
                 .filter { it.signature.length > cleanDigits.length && it.signature.startsWith(cleanDigits) }
                 .sortedWith(compareBy<WordEntry> { it.signature.length }.thenBy { it.rank })
                 .map { applyT9WordCase(it.word, shiftState, language) }
                 .take(maxResults)
                 .toList()
-        } else {
-            emptyList()
+            combined.addAll(primaryPrefix)
         }
 
-        val combined = LinkedHashSet<String>()
-        combined.addAll(exact)
-        combined.addAll(prefix)
+        if (secondaryIndex != null && combined.size < maxResults) {
+            val secondaryPrefix = secondaryIndex.allEntries
+                .asSequence()
+                .filter { it.signature.length > cleanDigits.length && it.signature.startsWith(cleanDigits) }
+                .sortedWith(compareBy<WordEntry> { it.signature.length }.thenBy { it.rank })
+                .map { applyT9WordCase(it.word, shiftState, secondaryLanguage) }
+                .take(maxResults)
+                .toList()
+            combined.addAll(secondaryPrefix)
+        }
 
         if (combined.isEmpty()) {
             val fallback = buildString {
@@ -271,6 +376,57 @@ internal object T9PredictiveEngine {
 
         if (combined.size < maxResults) {
             combined.add(cleanDigits)
+        }
+        return combined.take(maxResults)
+    }
+
+    internal fun predictWithMidWordOne(
+        rawMid: String,
+        language: T9Language,
+        shiftState: T9ShiftState,
+        maxResults: Int = 8,
+        secondaryLanguage: T9Language? = null
+    ): List<String> {
+        val combined = LinkedHashSet<String>()
+
+        fun collectContractions(lang: T9Language) {
+            val map = MID_WORD_CONTRACTIONS[lang] ?: return
+            map[rawMid]?.forEach { combined.add(applyT9WordCase(it, shiftState, lang)) }
+            map.entries
+                .asSequence()
+                .filter { it.key.length > rawMid.length && it.key.startsWith(rawMid) }
+                .sortedBy { it.key.length }
+                .take(maxResults)
+                .forEach { entry ->
+                    entry.value.forEach { combined.add(applyT9WordCase(it, shiftState, lang)) }
+                }
+        }
+
+        collectContractions(language)
+        secondaryLanguage?.takeIf { it != language }?.let { collectContractions(it) }
+
+        // Dynamic fallback: split at '1' and compose apostrophe & hyphen variants (e.g. Ankara'da, well-known)
+        val splitIdx = rawMid.indexOf('1')
+        val leftDigits = rawMid.substring(0, splitIdx)
+        val rightDigits = rawMid.substring(splitIdx + 1).filter { it in '2'..'9' }
+        val leftWords = predict(leftDigits, language, shiftState, maxResults = 3, secondaryLanguage = secondaryLanguage)
+            .filter { it.any { c -> c.isLetter() } }
+        if (rightDigits.isEmpty()) {
+            leftWords.forEach { lw ->
+                combined.add("$lw'")
+                combined.add("$lw-")
+            }
+        } else {
+            val rightWords = predict(rightDigits, language, T9ShiftState.OFF, maxResults = 3, secondaryLanguage = secondaryLanguage)
+                .filter { it.any { c -> c.isLetter() } }
+            for (lw in leftWords.take(2)) {
+                for (rw in rightWords.take(2)) {
+                    combined.add("$lw'$rw")
+                }
+            }
+            if (leftWords.isNotEmpty() && rightWords.isNotEmpty()) {
+                combined.add("${leftWords.first()}-${rightWords.first()}")
+            }
         }
         return combined.take(maxResults)
     }

@@ -1,5 +1,6 @@
 package com.example.ui.components.link
 
+import android.os.Build
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -78,7 +79,8 @@ import com.example.core.model.AdbConnectionState
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChip
-import com.example.ui.components.ShizukuStatusCard
+import com.example.ui.components.TelemetryPill
+import com.example.ui.icons.automirrored.filled.OpenInNew
 import com.example.ui.icons.filled.Security
 import com.example.ui.theme.MonoTextStyle
 
@@ -114,11 +116,9 @@ fun LinkPowerSystemSection(
     onRunRemoteAdbShell: suspend (String) -> Result<String> = {
         Result.failure(IllegalStateException("Remote ADB is not connected"))
     },
-    onRequestShizukuPermission: () -> Unit = {},
+    isPrivilegedShellActive: Boolean = false,
     onRefreshShizukuStatus: () -> Unit = {},
-    onPairEmbeddedLocalAdb: (Int, String) -> Unit = { _, _ -> },
-    onConnectEmbeddedLocalAdb: (Int) -> Unit = {},
-    onDisconnectEmbeddedLocalAdb: () -> Unit = {},
+    onOpenHubAdmin: () -> Unit = {},
     connectedEndpoint: String? = null,
     isWatchTarget: Boolean = false,
     modifier: Modifier = Modifier
@@ -534,6 +534,7 @@ fun LinkPowerSystemSection(
         RunningServicesCard(
             services = state.runningServices,
             isLoading = state.isLoadingServices,
+            isPrivilegedShellActive = isPrivilegedShellActive,
             onLoadServices = onLoadRunningServices,
             onForceStopPackage = onForceStopApp
         )
@@ -554,28 +555,81 @@ fun LinkPowerSystemSection(
             )
         }
 
-        // 6b. Local ADB / Shizuku bridge controls when controlling This Device inside Link
+        // 6b. Compact Local ADB / Shizuku status strip (full setup & APK install live in Hub -> Admin)
         if (isControllingLocalDevice) {
-            CollapsibleLinkCard(
-                title = stringResource(R.string.section_embedded_shizuku),
-                icon = Icons.Filled.Security,
-                testTag = "link_card_local_adb_bridge",
-                initiallyExpanded = !shizukuStatus.isReady,
-                collapsedSummary = shizukuStatus.activeBackendLabel
+            val bridgeStateColor = when {
+                shizukuStatus.isReady -> MaterialTheme.colorScheme.secondary
+                shizukuStatus.isBinderAlive || shizukuStatus.embeddedAdbBusy -> MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.outline
+            }
+            MachinedCard(
+                borderColor = if (shizukuStatus.isReady) {
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                modifier = Modifier.testTag("link_card_local_adb_bridge")
             ) {
-                ShizukuStatusCard(
-                    status = shizukuStatus,
-                    onRequestPermission = onRequestShizukuPermission,
-                    onRefresh = onRefreshShizukuStatus,
-                    onPairEmbeddedLocalAdb = onPairEmbeddedLocalAdb,
-                    onConnectEmbeddedLocalAdb = onConnectEmbeddedLocalAdb,
-                    onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb,
-                    installStatus = shizukuApkInstallStatus,
-                    isInstallingApk = isInstallingSelf,
-                    onPickApkToInstallViaShizuku = onPickApkForLocalDevice,
-                    onRunLocalAdbShell = onRunLocalAdbShell,
-                    showExperimentalToolbox = false
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Security,
+                            contentDescription = null,
+                            tint = if (shizukuStatus.isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.section_embedded_shizuku),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = stringResource(R.string.link_local_adb_managed_in_hub_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    TelemetryPill(
+                        label = shizukuStatus.activeBackendLabel,
+                        dotColor = bridgeStateColor
+                    )
+                    IconButton(
+                        onClick = onRefreshShizukuStatus,
+                        modifier = Modifier.testTag("link_shizuku_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.action_refresh),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(
+                    onClick = onOpenHubAdmin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("link_manage_shizuku_in_hub_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.link_manage_in_hub), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
             }
         }
 
@@ -939,11 +993,40 @@ private fun ApplicationManagementCard(
 private fun RunningServicesCard(
     services: List<RunningServiceInfo>,
     isLoading: Boolean,
+    isPrivilegedShellActive: Boolean = false,
     onLoadServices: () -> Unit,
     onForceStopPackage: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(false) }
+    var pendingForceStopPkg by remember { mutableStateOf<String?>(null) }
+
+    pendingForceStopPkg?.let { pkg ->
+        AlertDialog(
+            onDismissRequest = { pendingForceStopPkg = null },
+            title = { Text("Force Stop App?") },
+            text = { Text("Force-stopping $pkg will immediately terminate its running services and background tasks.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingForceStopPkg = null
+                        onForceStopPackage(pkg)
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("link_confirm_force_stop_service_btn")
+                ) {
+                    Text("Force Stop")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingForceStopPkg = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     val filtered = remember(services, query) {
         val q = query.trim().lowercase()
@@ -972,6 +1055,15 @@ private fun RunningServicesCard(
             }
         }
     ) {
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isPrivilegedShellActive) {
+            Text(
+                text = "Android 8+ limits service inspection to this app unless Local ADB or Shizuku is active.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
 
         if (services.isEmpty() && !isLoading) {
             FilledTonalButton(
@@ -1050,7 +1142,7 @@ private fun RunningServicesCard(
                             )
                         }
                     } else {
-                        IconButton(onClick = { onForceStopPackage(svc.packageName) }) {
+                        IconButton(onClick = { pendingForceStopPkg = svc.packageName }) {
                             Icon(
                                 Icons.Filled.StopCircle,
                                 contentDescription = "Force stop ${svc.packageName}",

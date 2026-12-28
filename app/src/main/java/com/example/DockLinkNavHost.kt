@@ -335,6 +335,7 @@ internal fun DockLinkNavHost(
     val moonlightHostState by viewModel.moonlightHostState.collectAsStateWithLifecycle()
     val castReceiverState by viewModel.castReceiverState.collectAsStateWithLifecycle()
     val wifiAudioState by viewModel.wifiAudioState.collectAsStateWithLifecycle()
+    val remoteSndcpyAudioState by viewModel.remoteSndcpyAudioState.collectAsStateWithLifecycle()
     val builtInBrowserSession by viewModel.builtInBrowserSession.collectAsStateWithLifecycle()
     val sndcpyRemoteStatus by viewModel.sndcpyRemoteStatus.collectAsStateWithLifecycle()
     val hostVolumeState by viewModel.hostVolumeState.collectAsStateWithLifecycle()
@@ -1082,7 +1083,7 @@ internal fun DockLinkNavHost(
                         "stop_cast" -> viewModel.castReceiverDelegate.stopActiveMedia()
                     }
                 },
-                isWifiAudioActive = wifiAudioState.isActive,
+                isWifiAudioActive = wifiAudioState.isActive || remoteSndcpyAudioState.isActive,
                 isWebHubRunning = isWebHubRunning,
                 isBuiltInBrowserOpen = builtInBrowserSession != null
             )
@@ -1143,8 +1144,12 @@ internal fun DockLinkNavHost(
                 onStopScan = viewModel.deviceLink::stopScan,
                 onConnectPeer = viewModel.deviceLink::connectPeer,
                 onConnectDevice = viewModel::connectAdb,
-                onSelectLocalDevice = viewModel.deviceLink::selectLocalDevice,
+                onSelectLocalDevice = {
+                    viewModel.stopConnectedDeviceSoundToHere()
+                    viewModel.deviceLink.selectLocalDevice()
+                },
                 onDisconnectLink = {
+                    viewModel.stopConnectedDeviceSoundToHere()
                     if (linkTransportState.isControllingLocalDevice || linkTransportState.isDirectPeerConnected) {
                         viewModel.deviceLink.disconnectDirectPeer()
                     } else {
@@ -1155,6 +1160,12 @@ internal fun DockLinkNavHost(
                 onOpenSettings = {
                     navController.navigate(ROUTE_SETTINGS) {
                         launchSingleTop = true
+                    }
+                },
+                onOpenHubAdmin = {
+                    navController.navigate(DockDestination.WEB_HUB.route) {
+                        launchSingleTop = true
+                        restoreState = true
                     }
                 },
                 autoConnectLinkEnabled = settings.autoConnectLinkPeer,
@@ -1205,24 +1216,17 @@ internal fun DockLinkNavHost(
                 },
                 onSetAppVolume = viewModel.deviceLink::setAppVolume,
                 onToggleAppMute = viewModel.deviceLink::toggleAppMute,
-                onSelectAudioOutput = viewModel.deviceLink::selectAudioOutput,
+                onSelectAudioOutput = viewModel::selectLinkAudioOutput,
                 onOpenAudioOutputSwitcher = viewModel.deviceLink::openAudioOutputSwitcher,
                 onToggleFindDevice = viewModel.deviceLink::toggleFindDeviceRinging,
-                wifiAudioState = wifiAudioState,
-                onStartWifiAudioReceiver = viewModel::startWifiAudioReceiver,
-                onStartWifiAudioSender = onRequestStartWifiAudioSend,
-                onStopWifiAudio = viewModel::stopWifiAudio,
-                onSetWifiAudioMuted = viewModel::setWifiAudioMuted,
-                onSetWifiAudioGain = viewModel::setWifiAudioGain,
-                onSetWifiAudioDelay = viewModel::setWifiAudioDelay,
-                onRefreshWifiAudioIp = viewModel::refreshWifiAudioIp,
-                sndcpyRemoteStatus = sndcpyRemoteStatus,
-                onRefreshSndcpyStatus = viewModel::refreshRemoteSndcpyStatus,
-                onDownloadAndInstallSndcpy = viewModel::downloadAndInstallSndcpyOnTarget,
-                onOpenSndcpyGitHub = viewModel::openSndcpyGitHubReleases,
-                onToggleSndcpyHiddenOnTv = viewModel::setSndcpyHiddenOnTarget,
-                onToggleSndcpyAutoHide = viewModel::setSndcpyAutoHideWhenIdle,
-                onUninstallSndcpyFromTv = viewModel::uninstallSndcpyFromTarget,
+                remoteSndcpyAudioState = remoteSndcpyAudioState,
+                onStartConnectedDeviceSound = {
+                    viewModel.startConnectedDeviceSoundToHere(activeDeviceName.orEmpty())
+                },
+                onStopConnectedDeviceSound = viewModel::stopConnectedDeviceSoundToHere,
+                onSetRemoteSndcpyMuted = viewModel::setRemoteSndcpyMuted,
+                onSetRemoteSndcpyGain = viewModel::setRemoteSndcpyGain,
+                onSetRemoteSndcpyDelay = viewModel::setRemoteSndcpyDelay,
                 onSetBrightness = viewModel.deviceLink::setBrightness,
                 onSetAutoBrightness = viewModel.deviceLink::setAutoBrightness,
                 onSetScreenTimeout = viewModel.deviceLink::setScreenTimeout,
@@ -1268,11 +1272,7 @@ internal fun DockLinkNavHost(
                 },
                 onRunLocalAdbShell = viewModel::runLocalAdbShell,
                 onRunRemoteAdbShell = viewModel::runRemoteAdbShell,
-                onRequestShizukuPermission = viewModel::requestShizukuPermission,
                 onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
-                onPairEmbeddedLocalAdb = viewModel::pairEmbeddedLocalAdb,
-                onConnectEmbeddedLocalAdb = viewModel::connectEmbeddedLocalAdb,
-                onDisconnectEmbeddedLocalAdb = viewModel::disconnectEmbeddedLocalAdb,
                 clipboardAllowedForTarget = remember(
                     settings.savedDeviceProfiles,
                     linkTransportState.connectedPeer,
@@ -1284,7 +1284,10 @@ internal fun DockLinkNavHost(
                 onToggleQuickSetting = { key, enabled -> viewModel.deviceLink.toggleQuickSetting(key, enabled) },
                 onPushClipboard = { viewModel.pushLinkClipboard() },
                 onPullClipboard = viewModel::pullLinkClipboard,
-                onOpenUrlOnTarget = viewModel.deviceLink::openUrlOnTarget,
+                onOpenUrlOnTarget = { url -> viewModel.deviceLink.openUrlOnTarget(url) },
+                onOpenUrlOnTargetWithResult = { url, onSuccess ->
+                    viewModel.deviceLink.openUrlOnTarget(url, onSuccess)
+                },
                 onTakeRemoteScreenshot = viewModel.deviceLink::takeRemoteScreenshot,
                 latestScreenshot = latestScreenshot,
                 onDismissScreenshot = viewModel.deviceLink::dismissScreenshotPreview,
@@ -1305,6 +1308,7 @@ internal fun DockLinkNavHost(
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetAccentPreset = viewModel::setAccentPreset,
                 onSetUseDynamicColor = viewModel::setUseDynamicColor,
+                onSetBeautifulLoadingBars = viewModel::setBeautifulLoadingBars,
                 onSetKeepScreenOn = viewModel::setKeepScreenOn,
                 onSetAutoReconnectAdb = viewModel::setAutoReconnectAdbOnLaunch,
                 onSetAutoReconnectHid = viewModel::setAutoReconnectHidOnResume,
@@ -1371,6 +1375,9 @@ internal fun DockLinkNavHost(
                 moonlightSessionState = moonlightSessionState,
                 moonlightVPlusConfig = settings.moonlightVPlusConfig,
                 vncSessionState = vncSessionState,
+                freeRdpSessionState = freeRdpSessionState,
+                deskflowConnected = extraRemoteState.isKvmConnected,
+                deskflowStatusDetail = extraRemoteState.statusDetail,
                 sunshineHost = settings.sunshineHost,
                 enabledRemoteDesktopModes = enabledRemoteDesktopModes,
                 openSharePaneInitially = false,
@@ -1416,14 +1423,14 @@ internal fun DockLinkNavHost(
                     onUpdateDsuGamepadState = viewModel::updateDsuGamepadState,
                     onResetHidGamepad = viewModel::resetHidGamepad,
                     onAdbTap = { x, y ->
-                        viewModel.sendRemoteTouch(MotionEvent.ACTION_DOWN, x, y)
-                        viewModel.sendRemoteTouch(MotionEvent.ACTION_UP, x, y)
+                        viewModel.sendControlScrcpyTouch(MotionEvent.ACTION_DOWN, x, y)
+                        viewModel.sendControlScrcpyTouch(MotionEvent.ACTION_UP, x, y)
                     },
-                    onAdbSwipe = viewModel::sendRemoteSwipe,
-                    onAdbKey = viewModel::sendRemoteKey,
-                    onAdbKeyWithMeta = viewModel::sendRemoteKeyWithMeta,
-                    onAdbKeyAction = viewModel::sendRemoteKeyAction,
-                    onAdbText = viewModel::sendRemoteText,
+                    onAdbSwipe = viewModel::sendControlScrcpySwipe,
+                    onAdbKey = viewModel::sendControlScrcpyKey,
+                    onAdbKeyWithMeta = viewModel::sendControlScrcpyKeyWithMeta,
+                    onAdbKeyAction = viewModel::sendControlScrcpyKeyAction,
+                    onAdbText = viewModel::sendControlScrcpyText,
                     onSetGamepadAppearance = viewModel::setGamepadAppearance,
                     onSetGamepadVibrationIntensity = viewModel::setGamepadVibrationIntensity,
                     onTestGamepadVibration = viewModel::testGamepadVibration,
@@ -1453,7 +1460,7 @@ internal fun DockLinkNavHost(
                     onUpdateMoonlightVPlusConfig = viewModel::updateMoonlightVPlusConfig,
                     onDispatchGameStreamInput = viewModel::dispatchGameStreamInput,
                     onDispatchRemoteDesktopInput = viewModel::dispatchRemoteDesktopInput,
-                    onOpenRemoteDesktopTab = { onNavigateTo(DockDestination.WEB_HUB.route) },
+                    onOpenRemoteDesktopTab = { onNavigateTo(DockDestination.STREAM.route) },
                     onResetGamepadCustomization = viewModel::resetGamepadCustomization,
                     onConnectScrcpyControl = viewModel::startScrcpyControlOnly,
                     onScrcpyMouseMove = viewModel::sendScrcpyRelativeMouse,
@@ -1463,7 +1470,6 @@ internal fun DockLinkNavHost(
                     onScrcpyRotate = viewModel::scrcpyRotateDevice,
                     onScrcpyBackOrWake = viewModel::scrcpyBackOrWake,
                     onAutoReconnectHid = viewModel::autoReconnectHidIfIdle,
-                    onOpenBluetoothSettings = { viewModel.launchExternalAppFromTerminal("bt") },
                     onExecuteMediaMacro = viewModel::executeMediaMacro,
                     onAddMediaMacro = viewModel::addMediaMacro,
                     onUpdateMediaMacro = viewModel::updateMediaMacro,
@@ -1472,7 +1478,6 @@ internal fun DockLinkNavHost(
                     onSetShowKeyboardModifiers = viewModel::setShowKeyboardModifiers,
                     onSetVolumeKeyClickMode = viewModel::setVolumeKeyClickMode,
                     onSetTrackpadAccelCurve = viewModel::setTrackpadAccelCurve,
-                    onConsumedInitialPane = {},
                     onConsumedInitialControlMode = onConsumePendingControlMode,
                     onVolumeMouseHandlerChanged = onVolumeMouseHandlerChanged,
                     onFullScreenChanged = { fullScreen, landscape ->
@@ -1489,6 +1494,18 @@ internal fun DockLinkNavHost(
             StreamScreen(
                 onMoonlightPad = { pad ->
                     dockApp?.moonlightSessionClient?.sendPad(pad)
+                },
+                onScrcpyGamepad = { buttonsMask, hat, lx, ly, rx, ry, lt, rt ->
+                    dockApp?.scrcpyClient?.forwardHardwareGamepadReport(
+                        buttonsMask = buttonsMask,
+                        hat = hat,
+                        leftX = lx,
+                        leftY = ly,
+                        rightX = rx,
+                        rightY = ry,
+                        leftTrigger = lt,
+                        rightTrigger = rt
+                    )
                 },
                 uiState = uiState,
                 streamTelemetry = effectiveStreamTelemetry,
@@ -1896,6 +1913,41 @@ internal fun DockLinkNavHost(
                     viewModel.castReceiverDelegate.castManualUrl(url = url, title = title, openStage = true)
                 },
                 onUpdateCastReceiverConfig = viewModel.castReceiverDelegate::updateConfig,
+                wifiAudioState = wifiAudioState,
+                suggestedWifiAudioPeerIp = remember(
+                    linkTransportState.connectedPeer?.address,
+                    linkTransportState.connectedPeer?.transport,
+                    adbState,
+                    connectedEndpoint
+                ) {
+                    val mdnsHost = if (linkTransportState.connectedPeer?.transport == LinkTransportType.WIFI_MDNS) {
+                        linkTransportState.connectedPeer?.address?.trim().orEmpty()
+                    } else ""
+                    val candidate = when {
+                        mdnsHost.isNotBlank() -> mdnsHost
+                        adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank() ->
+                            connectedEndpoint.substringBefore(':').trim()
+                        else -> ""
+                    }
+                    val looksLikeMac = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$").matches(candidate)
+                    val hostPart = if (candidate.count { it == ':' } == 1) candidate.substringBefore(':') else candidate
+                    if (looksLikeMac || hostPart.isBlank() || (!hostPart.contains('.') && !hostPart.contains(':'))) ""
+                    else hostPart
+                },
+                onStartWifiAudioReceiver = viewModel::startWifiAudioReceiver,
+                onStartWifiAudioSender = onRequestStartWifiAudioSend,
+                onStopWifiAudio = viewModel::stopWifiAudio,
+                onSetWifiAudioMuted = viewModel::setWifiAudioMuted,
+                onSetWifiAudioGain = viewModel::setWifiAudioGain,
+                onSetWifiAudioDelay = viewModel::setWifiAudioDelay,
+                onRefreshWifiAudioIp = viewModel::refreshWifiAudioIp,
+                sndcpyRemoteStatus = sndcpyRemoteStatus,
+                onRefreshSndcpyStatus = viewModel::refreshRemoteSndcpyStatus,
+                onDownloadAndInstallSndcpy = viewModel::downloadAndInstallSndcpyOnTarget,
+                onOpenSndcpyGitHub = viewModel::openSndcpyGitHubReleases,
+                onToggleSndcpyHiddenOnTv = viewModel::setSndcpyHiddenOnTarget,
+                onToggleSndcpyAutoHide = viewModel::setSndcpyAutoHideWhenIdle,
+                onUninstallSndcpyFromTv = viewModel::uninstallSndcpyFromTarget,
                 onSendClipboardToTarget = viewModel::sendRemoteText,
                 onUpdateWebHubPort = viewModel::updateWebHubPort,
                 onSetAllowRemoteAdbShell = viewModel::setAllowRemoteAdbShell,

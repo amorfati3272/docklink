@@ -162,6 +162,19 @@ internal fun ControlMediaPane(
                 )
                 return@Column
             }
+            com.example.ui.components.MediaLayoutVariant.JOG_WHEEL -> {
+                MediaJogWheelDeck(
+                    transport = transport,
+                    activeRdMode = activeRdMode,
+                    onHidConsumerKey = onHidConsumerKey,
+                    onHidKeyTap = onHidKeyTap,
+                    onHidMouseMove = onHidMouseMove,
+                    onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
+                    onAdbKey = onAdbKey,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+                return@Column
+            }
             else -> Unit
         }
         if (mediaLayout == com.example.ui.components.MediaLayoutVariant.MULTIMEDIA || multimediaMode) {
@@ -173,51 +186,58 @@ internal fun ControlMediaPane(
                     modifier = Modifier.fillMaxWidth().testTag("multimedia_tune_panel")
                 ) {
                     val speedSteps = listOf(0.75f, 1.0f, 1.5f, 2.0f)
+                    val formatSpeed: (Float) -> String = { speed ->
+                        if (kotlin.math.abs(speed * 10f - kotlin.math.round(speed * 10f)) < 0.01f) {
+                            "${"%.1f".format(speed)}x"
+                        } else {
+                            "${"%.2f".format(speed)}x"
+                        }
+                    }
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Pointer", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(R.string.tune_media_pointer),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 speedSteps.forEach { speed ->
                                     val selected = kotlin.math.abs(pointerSpeed - speed) < 0.05f
                                     androidx.compose.material3.FilterChip(
                                         selected = selected,
                                         onClick = { onPointerSpeedChange(speed) },
-                                        label = { Text("${speed}x", maxLines = 1, softWrap = false) },
+                                        label = { Text(formatSpeed(speed), maxLines = 1, softWrap = false) },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     )
                                 }
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Scroll", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(R.string.tune_media_scroll),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 speedSteps.forEach { speed ->
                                     val selected = kotlin.math.abs(scrollSpeed - speed) < 0.05f
                                     androidx.compose.material3.FilterChip(
                                         selected = selected,
                                         onClick = { onScrollSpeedChange(speed) },
-                                        label = { Text("${speed}x", maxLines = 1, softWrap = false) },
+                                        label = { Text(formatSpeed(speed), maxLines = 1, softWrap = false) },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     )
                                 }
@@ -254,7 +274,7 @@ internal fun ControlMediaPane(
                     when (transport) {
                         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_PREV_TRACK)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media PrevTrack")
-                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(88)
+                        else -> onAdbKey(88)
                     }
                 },
                 shape = RoundedCornerShape(24.dp),
@@ -278,7 +298,7 @@ internal fun ControlMediaPane(
                     when (transport) {
                         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_PLAY_PAUSE)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media PlayPause")
-                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(85)
+                        else -> onAdbKey(85)
                     }
                 },
                 shape = RoundedCornerShape(24.dp),
@@ -308,7 +328,7 @@ internal fun ControlMediaPane(
                     when (transport) {
                         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_NEXT_TRACK)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media NextTrack")
-                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(87)
+                        else -> onAdbKey(87)
                     }
                 },
                 shape = RoundedCornerShape(24.dp),
@@ -473,7 +493,7 @@ internal fun ControlMediaPane(
                     // Custom Media Macros Row (placed directly on top of Volume keys) + Tune button
                     // In BT HID & RS modes only Media Key macros are shown; ADB mode shows TV app launchers & URLs too.
                     val visibleMediaMacros = remember(settings.mediaMacros, transport) {
-                        if (transport != ControlTransport.SCRCPY && transport != ControlTransport.ALL) {
+                        if (transport != ControlTransport.SCRCPY) {
                             settings.mediaMacros.filter { it.actionType == MediaMacroActionType.MEDIA_KEY }
                         } else {
                             settings.mediaMacros
@@ -629,7 +649,7 @@ internal fun ControlMediaPane(
                                         when (transport) {
                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_DOWN)
                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media VolDown")
-                                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(25)
+                                            else -> onAdbKey(25)
                                         }
                                     },
                                     shape = RoundedCornerShape(20.dp),
@@ -676,7 +696,7 @@ internal fun ControlMediaPane(
                                                 when (transport) {
                                                     ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_MUTE)
                                                     ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Mute")
-                                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(164)
+                                                    else -> onAdbKey(164)
                                                 }
                                             },
                                             onLongClick = {
@@ -720,7 +740,7 @@ internal fun ControlMediaPane(
                                         when (transport) {
                                             ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_VOL_UP)
                                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media VolUp")
-                                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(24)
+                                            else -> onAdbKey(24)
                                         }
                                     },
                                     shape = RoundedCornerShape(20.dp),
@@ -787,7 +807,7 @@ internal fun ControlMediaPane(
                     when (transport) {
                         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_BACK)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Back")
-                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(4)
+                        else -> onAdbKey(4)
                     }
                 },
                 shape = RoundedCornerShape(26.dp),
@@ -813,7 +833,7 @@ internal fun ControlMediaPane(
                             when (transport) {
                                 ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(BluetoothHidController.CONSUMER_HOME)
                                 ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Media Home")
-                                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(3)
+                                else -> onAdbKey(3)
                             }
                         },
                         onLongClick = {

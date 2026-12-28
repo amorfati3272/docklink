@@ -263,7 +263,7 @@ private fun sendMediaConsumerAction(
     when (transport) {
         ControlTransport.BLUETOOTH_HID -> onHidConsumerKey(hidUsage)
         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, rdAction)
-        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(adbKey)
+        else -> onAdbKey(adbKey)
     }
 }
 
@@ -280,7 +280,7 @@ private fun sendMediaNavAction(
     when (transport) {
         ControlTransport.BLUETOOTH_HID -> onHidKeyTap(hidUsage, hidMods)
         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Key adb=$adbKey")
-        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbKey(adbKey)
+        else -> onAdbKey(adbKey)
     }
 }
 

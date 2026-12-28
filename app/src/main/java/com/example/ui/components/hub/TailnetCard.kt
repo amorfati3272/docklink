@@ -6,6 +6,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,6 +72,7 @@ import com.example.ui.theme.MonoTextStyle
  * (Control URL / Headscale, Auth Key, SOCKS5 Proxy, Exit Node, Subnet Routes, MagicDNS, MTU,
  * Local LAN bypass), and 1-tap Built-in Browser access.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EmbeddedTailnetCard(
     tailscaleAppInstalled: Boolean,
@@ -172,11 +175,10 @@ fun EmbeddedTailnetCard(
 
         Spacer(Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             PipelineRoutingChips(
                 selected = routingPreference,
@@ -223,17 +225,16 @@ fun EmbeddedTailnetCard(
             ) {
                 Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Complete Tailscale / Headscale Login", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(stringResource(R.string.tailnet_complete_login), fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
 
         if (tailnetState.tailnetPeers.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 tailnetState.tailnetPeers.take(6).forEach { peer ->
                     Surface(

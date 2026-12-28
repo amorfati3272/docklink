@@ -328,24 +328,6 @@ fun HomeServerDashboardSection(
                         }
                     }
                 }
-                if (settings.homePcMacAddress.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = onWakePc,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("wake_home_pc_button")
-                    ) {
-                        Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Wake PC (${settings.homePcMacAddress})", fontWeight = FontWeight.Bold)
-                    }
-                }
             }
         }
 

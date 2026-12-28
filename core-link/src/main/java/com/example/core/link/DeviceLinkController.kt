@@ -804,13 +804,17 @@ class DeviceLinkController(
         )
     }
 
-    suspend fun setQuickToggle(key: String, enabled: Boolean): Result<Pair<QuickTogglesState, String>> {
+    suspend fun setQuickToggle(
+        key: String,
+        enabled: Boolean,
+        previous: QuickTogglesState = QuickTogglesState()
+    ): Result<Pair<QuickTogglesState, String>> {
         directRouterOrNull()?.let { router ->
             return router.sendRpc(
                 "set_quick_toggle",
                 JSONObject().put("key", key).put("enabled", enabled)
             ).map { resp ->
-                val state = LinkRpcCodec.decodeQuickToggles(resp.data, QuickTogglesState())
+                val state = LinkRpcCodec.decodeQuickToggles(resp.data, previous)
                 val msg = resp.data.optString("output", if (enabled) "ON" else "OFF")
                 state to msg
             }
@@ -823,28 +827,44 @@ class DeviceLinkController(
             "bt" -> "svc bluetooth ${if (enabled) "enable" else "disable"}"
             "mobile_data" -> "svc data ${if (enabled) "enable" else "disable"}"
             "tether" -> if (enabled) {
-                "cmd wifi start-softap DockLink wpa2 $hotspotPass 2>/dev/null || am start -n com.android.settings/.TetherSettings"
+                "cmd wifi start-softap DockLink wpa2 $hotspotPass 2>&1 && echo __SOFTAP_OK__ || am start -n com.android.settings/.TetherSettings"
             } else {
                 "cmd wifi stop-softap 2>/dev/null || am start -n com.android.settings/.TetherSettings"
             }
             "flashlight" -> "am start -a android.settings.QUICK_LAUNCH_SETTINGS 2>/dev/null || true"
             else -> return Result.failure(IllegalArgumentException("Unsupported toggle: $key"))
         }
-        return runShell(cmd, 4_500L).mapCatching {
-            val state = fetchQuickTogglesState(QuickTogglesState()).getOrDefault(
-                QuickTogglesState(
-                    wifiEnabled = if (key == "wifi") enabled else false,
-                    bluetoothEnabled = if (key == "bt") enabled else false,
-                    mobileDataEnabled = if (key == "mobile_data") enabled else false,
-                    flashlightEnabled = false,
-                    tetherEnabled = if (key == "tether") enabled else false
+        return runShell(cmd, 4_500L).mapCatching { rawOut ->
+            val lower = rawOut.lowercase()
+            val softApStarted = rawOut.contains("__SOFTAP_OK__") &&
+                !lower.contains("error") &&
+                !lower.contains("failed") &&
+                !lower.contains("unknown")
+            val state = fetchQuickTogglesState(previous).getOrDefault(
+                previous.copy(
+                    wifiEnabled = if (key == "wifi") enabled else previous.wifiEnabled,
+                    bluetoothEnabled = if (key == "bt") enabled else previous.bluetoothEnabled,
+                    mobileDataEnabled = if (key == "mobile_data") enabled else previous.mobileDataEnabled,
+                    tetherEnabled = if (key == "tether") {
+                        if (enabled) softApStarted else false
+                    } else {
+                        previous.tetherEnabled
+                    }
                 )
             )
             val label = when (key) {
                 "wifi" -> "Wi-Fi ${if (state.wifiEnabled) "ON" else "OFF"}"
                 "bt" -> "BT ${if (state.bluetoothEnabled) "ON" else "OFF"}"
                 "mobile_data" -> "Data ${if (state.mobileDataEnabled) "ON" else "OFF"}"
-                "tether" -> "Tether ${if (state.tetherEnabled) "ON" else "OFF"}"
+                "tether" -> if (enabled) {
+                    if (softApStarted || state.tetherEnabled) {
+                        "Hotspot ON • SSID: DockLink • Pass: $hotspotPass"
+                    } else {
+                        "SoftAP blocked — opened Hotspot Settings"
+                    }
+                } else {
+                    "Tether ${if (state.tetherEnabled) "ON" else "OFF"}"
+                }
                 else -> "Wireless ADB cannot toggle camera torch directly — opened Quick Settings"
             }
             state to label

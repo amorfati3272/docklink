@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.annotation.StringRes
+import com.example.R
+import com.example.ime.ImePersonalDictionary
 import java.util.Locale
 
 /**
@@ -10,14 +13,15 @@ enum class KeypadInputSystem(
     val id: String,
     val label: String,
     val shortLabel: String,
-    val description: String
+    val description: String,
+    @param:StringRes val descRes: Int
 ) {
-    T9("t9", "T9 Predictive", "T9", "Dictionary word match from 1 tap per letter"),
-    ABC("abc", "Multi-Tap ABC", "ABC", "Classic tap-to-cycle letters & accents"),
-    ITAP("itap", "iTap", "iTap", "Inline prefix auto-completion (Space accepts)"),
-    LETTERWISE("letterwise", "LetterWise", "LW", "Contextual letter probability without word lock-in"),
-    EZITEXT("ezitext", "eZiText", "eZi", "Greedy word completion + next-word prediction"),
-    SURETYPE("suretype", "SureType", "Sure", "BlackBerry-style 5-column reduced QWERTY");
+    T9("t9", "T9 Predictive", "T9", "Dictionary word match from 1 tap per letter", R.string.kbd_sys_desc_t9),
+    ABC("abc", "Multi-Tap ABC", "ABC", "Classic tap-to-cycle letters & accents", R.string.kbd_sys_desc_abc),
+    ITAP("itap", "iTap", "iTap", "Inline prefix auto-completion (Space accepts)", R.string.kbd_sys_desc_itap),
+    LETTERWISE("letterwise", "LetterWise", "LW", "Contextual letter probability without word lock-in", R.string.kbd_sys_desc_letterwise),
+    EZITEXT("ezitext", "eZiText", "eZi", "Greedy word completion + next-word prediction", R.string.kbd_sys_desc_ezitext),
+    SURETYPE("suretype", "SureType", "Sure", "BlackBerry-style 5-column reduced QWERTY", R.string.kbd_sys_desc_suretype);
 
     companion object {
         fun fromId(id: String?): KeypadInputSystem =
@@ -79,16 +83,35 @@ internal fun sureTypeKeyForChar(ch: Char): String? = when (ch.lowercaseChar()) {
     else -> null
 }
 
+internal fun foldToQwertyAscii(ch: Char): Char? = when (ch.lowercaseChar()) {
+    in 'a'..'z' -> ch.lowercaseChar()
+    'ä', 'á', 'à', 'â', 'ã' -> 'a'
+    'ç' -> 'c'
+    'é', 'è', 'ê', 'ë' -> 'e'
+    'ğ' -> 'g'
+    'ı', 'İ', 'í', 'î', 'ï' -> 'i'
+    'ñ' -> 'n'
+    'ö', 'ó', 'ò', 'ô', 'õ', 'œ' -> 'o'
+    'ş', 'ß' -> 's'
+    'ü', 'ú', 'ù', 'û' -> 'u'
+    'ÿ' -> 'y'
+    else -> null
+}
+
 /**
- * Unified offline prediction facade for T9, iTap, LetterWise, eZiText, and SureType.
- * Uses only the bundled [T9Dictionaries] for all 5 supported languages (EN, TR, DE, ES, FR).
+ * Unified offline prediction facade for T9, iTap, LetterWise, eZiText, SureType,
+ * QWERTY inline suggestions, and Glide / Swipe-to-Write typing.
+ * Supports combined bilingual dictionaries with primary-language priority across EN, TR, DE, ES, FR.
  */
 internal object KeypadSystemEngine {
 
     private data class WordEntry(
         val word: String,
+        val ascii: String,
+        val asciiCollapsed: String,
         val t9Sig: String,
         val sureSig: String,
+        val sureCollapsed: String,
         val rank: Int
     )
 
@@ -96,6 +119,8 @@ internal object KeypadSystemEngine {
         val entries: List<WordEntry>,
         val t9Exact: Map<String, List<WordEntry>>,
         val sureExact: Map<String, List<WordEntry>>,
+        val byFirstAscii: Map<Char, List<WordEntry>>,
+        val byFirstSure: Map<Char, List<WordEntry>>,
         val unigram: Map<Char, Int>,
         val bigram: Map<String, Int>,
         val trigram: Map<String, Int>
@@ -109,10 +134,27 @@ internal object KeypadSystemEngine {
         T9Language.FR -> T9Dictionaries.FR_WORDS
     }
 
-    private fun wordToSureTypeSignature(word: String): String = buildString {
+    private fun wordToSureTypeSignature(word: String): String = buildString(word.length) {
         for (ch in word) {
             val k = sureTypeKeyForChar(ch) ?: continue
             append(k)
+        }
+    }
+
+    private fun wordToAscii(word: String): String = buildString(word.length) {
+        for (ch in word) {
+            val a = foldToQwertyAscii(ch) ?: continue
+            append(a)
+        }
+    }
+
+    private fun collapseConsecutive(s: String): String = buildString(s.length) {
+        var prev = '\u0000'
+        for (ch in s) {
+            if (ch != prev) {
+                append(ch)
+                prev = ch
+            }
         }
     }
 
@@ -129,15 +171,26 @@ internal object KeypadSystemEngine {
             if (clean.isEmpty()) return@forEachIndexed
             val t9Sig = T9PredictiveEngine.wordToDigits(clean)
             val sureSig = wordToSureTypeSignature(clean)
-            if (t9Sig.isNotEmpty() && sureSig.isNotEmpty()) {
-                entries.add(WordEntry(clean, t9Sig, sureSig, idx))
+            val ascii = wordToAscii(clean)
+            if (t9Sig.isNotEmpty() && sureSig.isNotEmpty() && ascii.isNotEmpty()) {
+                entries.add(
+                    WordEntry(
+                        word = clean,
+                        ascii = ascii,
+                        asciiCollapsed = collapseConsecutive(ascii),
+                        t9Sig = t9Sig,
+                        sureSig = sureSig,
+                        sureCollapsed = collapseConsecutive(sureSig),
+                        rank = idx
+                    )
+                )
             }
 
             // Higher-priority conversational words carry more weight in LetterWise n-gram stats.
             val weight = when {
-                idx < 80 -> 14
-                idx < 250 -> 8
-                idx < 600 -> 4
+                idx < 100 -> 14
+                idx < 400 -> 8
+                idx < 1200 -> 4
                 else -> 2
             }
             val padded = "^${clean.lowercase(loc)}$"
@@ -159,6 +212,8 @@ internal object KeypadSystemEngine {
             entries = entries,
             t9Exact = entries.groupBy { it.t9Sig },
             sureExact = entries.groupBy { it.sureSig },
+            byFirstAscii = entries.groupBy { it.asciiCollapsed.first() },
+            byFirstSure = entries.groupBy { it.sureCollapsed.first() },
             unigram = unigram,
             bigram = bigram,
             trigram = trigram
@@ -168,6 +223,15 @@ internal object KeypadSystemEngine {
     private val MODELS: Map<T9Language, LanguageModel> by lazy {
         T9Language.entries.associateWith { buildModel(it) }
     }
+
+    private val QWERTY_NEIGHBORS: Map<Char, String> = mapOf(
+        'q' to "wa", 'w' to "qeas", 'e' to "wrsd", 'r' to "etdf", 't' to "ryfg",
+        'y' to "tugh", 'u' to "yihj", 'i' to "uojk", 'o' to "ipkl", 'p' to "ol",
+        'a' to "qwsz", 's' to "qweadz", 'd' to "wersfx", 'f' to "ertdgc", 'g' to "rtyfhv",
+        'h' to "tyugjb", 'j' to "yuihkn", 'k' to "uiojlm", 'l' to "iopk",
+        'z' to "asx", 'x' to "zsdc", 'c' to "xdfv", 'v' to "cfgb", 'b' to "vghn",
+        'n' to "bhjm", 'm' to "njk"
+    )
 
     private val NEXT_WORD_MAP: Map<T9Language, Map<String, List<String>>> = mapOf(
         T9Language.EN to mapOf(
@@ -188,7 +252,9 @@ internal object KeypadSystemEngine {
             "good" to listOf("morning", "night", "idea", "job", "time", "to"),
             "see" to listOf("you", "it", "the", "that", "what"),
             "please" to listOf("send", "check", "open", "wait", "let", "help"),
-            "hello" to listOf("how", "world", "everyone", "there")
+            "hello" to listOf("how", "world", "everyone", "there"),
+            "can" to listOf("you", "i", "we", "help", "do"),
+            "let" to listOf("me", "us", "you", "it")
         ),
         T9Language.TR to mapOf(
             "ben" to listOf("de", "bir", "şimdi", "bunu", "iyiyim"),
@@ -200,7 +266,11 @@ internal object KeypadSystemEngine {
             "teşekkür" to listOf("ederim", "ediyorum", "ler"),
             "tamam" to listOf("olur", "hemen", "şimdi", "teşekkürler"),
             "bir" to listOf("şey", "saniye", "dakika", "tane", "az"),
-            "bu" to listOf("çok", "kadar", "güzel", "yüzden", "arada")
+            "bu" to listOf("çok", "kadar", "güzel", "yüzden", "arada"),
+            "kolay" to listOf("gelsin", "olur", "değil"),
+            "sorun" to listOf("değil", "yok", "var"),
+            "merak" to listOf("etme", "ediyorum", "ettim"),
+            "görüşmek" to listOf("üzere", "için")
         ),
         T9Language.DE to mapOf(
             "ich" to listOf("bin", "habe", "kann", "will", "denke", "brauche"),
@@ -242,42 +312,37 @@ internal object KeypadSystemEngine {
         T9Language.FR to listOf("bonjour", "oui", "merci", "bien", "je", "le")
     )
 
-    /**
-     * Predicts words for [KeypadInputSystem.T9], [KeypadInputSystem.ITAP], and
-     * [KeypadInputSystem.EZITEXT].
-     * - T9 prioritizes exact matches then shortest completions.
-     * - iTap ranks the most frequent prefix completion strongly so Space accepts inline text.
-     * - eZiText greedily favors the highest-priority word starting with [digits].
-     */
     fun predictDigits(
         digits: String,
         system: KeypadInputSystem,
         language: T9Language,
         shiftState: T9ShiftState,
-        maxResults: Int = 8
+        maxResults: Int = 8,
+        secondaryLanguage: T9Language? = null
     ): List<String> = when (system) {
-        KeypadInputSystem.T9 -> T9PredictiveEngine.predict(digits, language, shiftState, maxResults)
-        KeypadInputSystem.ITAP -> predictITap(digits, language, shiftState, maxResults)
-        KeypadInputSystem.EZITEXT -> predictEZiText(digits, language, shiftState, maxResults)
-        else -> T9PredictiveEngine.predict(digits, language, shiftState, maxResults)
+        KeypadInputSystem.T9 -> T9PredictiveEngine.predict(digits, language, shiftState, maxResults, secondaryLanguage)
+        KeypadInputSystem.ITAP -> predictITap(digits, language, shiftState, maxResults, secondaryLanguage)
+        KeypadInputSystem.EZITEXT -> predictEZiText(digits, language, shiftState, maxResults, secondaryLanguage)
+        else -> T9PredictiveEngine.predict(digits, language, shiftState, maxResults, secondaryLanguage)
     }
 
-    /**
-     * iTap style: exact matches first, then highest-priority completions (even longer ones)
-     * so common words auto-complete quickly from just 2-3 taps.
-     */
     fun predictITap(
         digits: String,
         language: T9Language,
         shiftState: T9ShiftState,
-        maxResults: Int = 8
+        maxResults: Int = 8,
+        secondaryLanguage: T9Language? = null
     ): List<String> {
+        if (digits.contains('1') && digits.first() != '1') {
+            return T9PredictiveEngine.predict(digits, language, shiftState, maxResults, secondaryLanguage)
+        }
         val cleanDigits = digits.filter { it in '2'..'9' }
         if (cleanDigits.isEmpty()) return emptyList()
-        val model = MODELS[language] ?: return listOf(cleanDigits)
+        val primary = MODELS[language] ?: return listOf(cleanDigits)
+        val secondary = secondaryLanguage?.takeIf { it != language }?.let { MODELS[it] }
 
-        val exact = model.t9Exact[cleanDigits].orEmpty()
-        val completions = model.entries
+        val pExact = primary.t9Exact[cleanDigits].orEmpty()
+        val pCompletions = primary.entries
             .asSequence()
             .filter { it.t9Sig.length > cleanDigits.length && it.t9Sig.startsWith(cleanDigits) }
             .sortedWith(compareBy<WordEntry> { it.rank }.thenBy { it.t9Sig.length })
@@ -285,18 +350,33 @@ internal object KeypadSystemEngine {
             .toList()
 
         val combined = LinkedHashSet<String>()
-        // iTap keeps the best exact match first, followed immediately by top completion(s).
-        if (exact.isNotEmpty()) {
-            combined.add(applyT9WordCase(exact.first().word, shiftState, language))
+        combined.addAll(ImePersonalDictionary.predictT9(cleanDigits, language, shiftState, maxResults = 3))
+        if (pExact.isNotEmpty()) {
+            combined.add(applyT9WordCase(pExact.first().word, shiftState, language))
         }
-        if (completions.isNotEmpty()) {
-            combined.add(applyT9WordCase(completions.first().word, shiftState, language))
+        if (pCompletions.isNotEmpty()) {
+            combined.add(applyT9WordCase(pCompletions.first().word, shiftState, language))
         }
-        exact.drop(1).forEach { combined.add(applyT9WordCase(it.word, shiftState, language)) }
-        completions.drop(1).forEach { combined.add(applyT9WordCase(it.word, shiftState, language)) }
+        pExact.drop(1).forEach { combined.add(applyT9WordCase(it.word, shiftState, language)) }
+
+        if (secondary != null && combined.size < maxResults) {
+            val sExact = secondary.t9Exact[cleanDigits].orEmpty()
+            sExact.forEach { combined.add(applyT9WordCase(it.word, shiftState, secondaryLanguage)) }
+        }
+
+        pCompletions.drop(1).forEach { combined.add(applyT9WordCase(it.word, shiftState, language)) }
+
+        if (secondary != null && combined.size < maxResults) {
+            secondary.entries
+                .asSequence()
+                .filter { it.t9Sig.length > cleanDigits.length && it.t9Sig.startsWith(cleanDigits) }
+                .sortedWith(compareBy<WordEntry> { it.rank }.thenBy { it.t9Sig.length })
+                .take(maxResults)
+                .forEach { combined.add(applyT9WordCase(it.word, shiftState, secondaryLanguage)) }
+        }
 
         if (combined.isEmpty()) {
-            return T9PredictiveEngine.predict(cleanDigits, language, shiftState, maxResults)
+            return T9PredictiveEngine.predict(cleanDigits, language, shiftState, maxResults, secondaryLanguage)
         }
         if (combined.size < maxResults) {
             combined.add(cleanDigits)
@@ -304,21 +384,24 @@ internal object KeypadSystemEngine {
         return combined.take(maxResults)
     }
 
-    /**
-     * eZiText style: greedy word-completion ranking where top frequency prefix matches
-     * surface first alongside exact matches.
-     */
     fun predictEZiText(
         digits: String,
         language: T9Language,
         shiftState: T9ShiftState,
-        maxResults: Int = 8
+        maxResults: Int = 8,
+        secondaryLanguage: T9Language? = null
     ): List<String> {
+        if (digits.contains('1') && digits.first() != '1') {
+            return T9PredictiveEngine.predict(digits, language, shiftState, maxResults, secondaryLanguage)
+        }
         val cleanDigits = digits.filter { it in '2'..'9' }
         if (cleanDigits.isEmpty()) return emptyList()
-        val model = MODELS[language] ?: return listOf(cleanDigits)
+        val primary = MODELS[language] ?: return listOf(cleanDigits)
+        val secondary = secondaryLanguage?.takeIf { it != language }?.let { MODELS[it] }
 
-        val greedy = model.entries
+        val combined = LinkedHashSet<String>()
+        combined.addAll(ImePersonalDictionary.predictT9(cleanDigits, language, shiftState, maxResults = 3))
+        primary.entries
             .asSequence()
             .filter { it.t9Sig.startsWith(cleanDigits) }
             .sortedWith(
@@ -327,23 +410,30 @@ internal object KeypadSystemEngine {
                     .thenBy { it.t9Sig.length }
             )
             .take(maxResults)
-            .map { applyT9WordCase(it.word, shiftState, language) }
-            .toList()
+            .forEach { combined.add(applyT9WordCase(it.word, shiftState, language)) }
 
-        if (greedy.isEmpty()) {
-            return T9PredictiveEngine.predict(cleanDigits, language, shiftState, maxResults)
+        if (secondary != null && combined.size < maxResults) {
+            secondary.entries
+                .asSequence()
+                .filter { it.t9Sig.startsWith(cleanDigits) }
+                .sortedWith(
+                    compareBy<WordEntry> { if (it.t9Sig == cleanDigits) 0 else 1 }
+                        .thenBy { it.rank }
+                        .thenBy { it.t9Sig.length }
+                )
+                .take(maxResults)
+                .forEach { combined.add(applyT9WordCase(it.word, shiftState, secondaryLanguage)) }
         }
-        val combined = LinkedHashSet<String>(greedy)
+
+        if (combined.isEmpty()) {
+            return T9PredictiveEngine.predict(cleanDigits, language, shiftState, maxResults, secondaryLanguage)
+        }
         if (combined.size < maxResults) {
             combined.add(cleanDigits)
         }
         return combined.take(maxResults)
     }
 
-    /**
-     * LetterWise style: ranks every character assigned to [digit] using trigram, bigram,
-     * and unigram probabilities conditioned on the trailing characters in [prefix].
-     */
     fun predictLetterWiseChoices(
         prefix: String,
         digit: String,
@@ -376,7 +466,6 @@ internal object KeypadSystemEngine {
                 val ugCount = if (model != null) {
                     model.unigram[lower] ?: 0
                 } else 0
-                // Prefer ASCII base letters on exact ties.
                 val asciiBonus = if (lower.code in 'a'.code..'z'.code) 1 else 0
                 val totalScore = (tgCount * 100_000L) + (bgCount * 1_000L) + ugCount + asciiBonus
                 Triple(ch, totalScore, idx)
@@ -387,40 +476,50 @@ internal object KeypadSystemEngine {
         return rankedLetters + nonLetters.map { it.toString() }
     }
 
-    /**
-     * SureType 5-column reduced-QWERTY prediction from a sequence of key IDs
-     * (each char mapped via [sureTypeKeyForChar]).
-     */
     fun predictSureType(
         keySequence: String,
         language: T9Language,
         shiftState: T9ShiftState,
-        maxResults: Int = 8
+        maxResults: Int = 8,
+        secondaryLanguage: T9Language? = null
     ): List<String> {
         val cleanSig = keySequence.lowercase(Locale.ROOT).filter { it in 'a'..'z' }
         if (cleanSig.isEmpty()) return emptyList()
-        val model = MODELS[language] ?: return listOf(cleanSig)
+        val primary = MODELS[language] ?: return listOf(cleanSig)
+        val secondary = secondaryLanguage?.takeIf { it != language }?.let { MODELS[it] }
 
-        val exact = model.sureExact[cleanSig]
+        val combined = LinkedHashSet<String>()
+        combined.addAll(ImePersonalDictionary.predictSureType(cleanSig, language, shiftState, maxResults = 3))
+        primary.sureExact[cleanSig]
             .orEmpty()
             .sortedBy { it.rank }
-            .map { applyT9WordCase(it.word, shiftState, language) }
+            .forEach { combined.add(applyT9WordCase(it.word, shiftState, language)) }
 
-        val prefix = if (exact.size < maxResults) {
-            model.entries
+        if (secondary != null && combined.size < maxResults) {
+            secondary.sureExact[cleanSig]
+                .orEmpty()
+                .sortedBy { it.rank }
+                .forEach { combined.add(applyT9WordCase(it.word, shiftState, secondaryLanguage)) }
+        }
+
+        if (combined.size < maxResults) {
+            primary.entries
                 .asSequence()
                 .filter { it.sureSig.length > cleanSig.length && it.sureSig.startsWith(cleanSig) }
                 .sortedWith(compareBy<WordEntry> { it.sureSig.length }.thenBy { it.rank })
-                .map { applyT9WordCase(it.word, shiftState, language) }
                 .take(maxResults)
-                .toList()
-        } else {
-            emptyList()
+                .forEach { combined.add(applyT9WordCase(it.word, shiftState, language)) }
         }
 
-        val combined = LinkedHashSet<String>()
-        combined.addAll(exact)
-        combined.addAll(prefix)
+        if (secondary != null && combined.size < maxResults) {
+            secondary.entries
+                .asSequence()
+                .filter { it.sureSig.length > cleanSig.length && it.sureSig.startsWith(cleanSig) }
+                .sortedWith(compareBy<WordEntry> { it.sureSig.length }.thenBy { it.rank })
+                .take(maxResults)
+                .forEach { combined.add(applyT9WordCase(it.word, shiftState, secondaryLanguage)) }
+        }
+
         if (combined.isEmpty()) {
             combined.add(applyT9WordCase(cleanSig, shiftState, language))
         }
@@ -428,17 +527,177 @@ internal object KeypadSystemEngine {
     }
 
     /**
-     * Next-word suggestions shown after committing a word in eZiText (and optionally in SureType/IME).
+     * Inline QWERTY prefix/accent suggestions as the user types letters on Mech QWERTY.
+     * Ranks primary language first, then optional secondary language.
      */
+    fun predictQwertyPrefix(
+        prefix: String,
+        language: T9Language,
+        shiftState: T9ShiftState,
+        maxResults: Int = 6,
+        secondaryLanguage: T9Language? = null
+    ): List<String> {
+        val cleanAscii = wordToAscii(prefix)
+        if (cleanAscii.isEmpty()) return emptyList()
+        val primary = MODELS[language] ?: return emptyList()
+        val secondary = secondaryLanguage?.takeIf { it != language }?.let { MODELS[it] }
+
+        val combined = LinkedHashSet<String>()
+        combined.addAll(ImePersonalDictionary.predictQwertyPrefix(cleanAscii, language, shiftState, maxResults = 4))
+        fun collect(model: LanguageModel, lang: T9Language) {
+            val bucket = model.byFirstAscii[cleanAscii.first()].orEmpty()
+            bucket.asSequence()
+                .filter { it.ascii.startsWith(cleanAscii) }
+                .sortedWith(
+                    compareBy<WordEntry> { if (it.ascii == cleanAscii) 0 else 1 }
+                        .thenBy { it.rank }
+                        .thenBy { it.ascii.length }
+                )
+                .take(maxResults)
+                .forEach { combined.add(applyT9WordCase(it.word, shiftState, lang)) }
+        }
+
+        collect(primary, language)
+        if (secondary != null && combined.size < maxResults) {
+            collect(secondary, secondaryLanguage)
+        }
+        return combined.take(maxResults)
+    }
+
+    /**
+     * Swipe-to-Write (glide typing) matcher for both Mech QWERTY and 5-column SureType.
+     * Matches the collapsed sequence of visited keys against primary (priority) and secondary dictionaries.
+     */
+    fun predictGlide(
+        tracedPath: String,
+        language: T9Language,
+        shiftState: T9ShiftState,
+        isSureType: Boolean = false,
+        maxResults: Int = 6,
+        secondaryLanguage: T9Language? = null
+    ): List<String> {
+        val path = collapseConsecutive(tracedPath.lowercase(Locale.ROOT).filter { it in 'a'..'z' })
+        if (path.length < 2) return emptyList()
+
+        val firstKey = path.first()
+        val lastKey = path.last()
+        val startCandidates = if (isSureType) {
+            listOf(firstKey)
+        } else {
+            buildList {
+                add(firstKey)
+                QWERTY_NEIGHBORS[firstKey]?.forEach { add(it) }
+            }
+        }
+        val endNeighbors = if (isSureType) "" else QWERTY_NEIGHBORS[lastKey].orEmpty()
+
+        data class Scored(val word: String, val score: Int)
+        val scored = ArrayList<Scored>(24)
+
+        fun scoreModel(model: LanguageModel, lang: T9Language, langPenalty: Int) {
+            val map = if (isSureType) model.byFirstSure else model.byFirstAscii
+            for (startCh in startCandidates) {
+                val exactStart = startCh == firstKey
+                val bucket = map[startCh] ?: continue
+                for (entry in bucket) {
+                    val target = if (isSureType) entry.sureCollapsed else entry.asciiCollapsed
+                    if (target.length < 2 || target.length > path.length + 2) continue
+                    val targetLast = target.last()
+                    val exactEnd = targetLast == lastKey
+                    if (!exactEnd && targetLast !in endNeighbors) continue
+
+                    // Check ordered subsequence with 1-key neighbor tolerance on non-SureType
+                    var pIdx = 0
+                    var exactHits = 0
+                    var matched = true
+                    for (tIdx in target.indices) {
+                        val needed = target[tIdx]
+                        var found = -1
+                        var isExact = false
+                        var scan = pIdx
+                        while (scan < path.length) {
+                            val pc = path[scan]
+                            if (pc == needed) {
+                                found = scan
+                                isExact = true
+                                break
+                            }
+                            scan++
+                        }
+                        if (found < 0 && !isSureType && tIdx in 1 until target.lastIndex) {
+                            val nbrs = QWERTY_NEIGHBORS[needed].orEmpty()
+                            scan = pIdx
+                            while (scan < path.length) {
+                                if (path[scan] in nbrs) {
+                                    found = scan
+                                    break
+                                }
+                                scan++
+                            }
+                        }
+                        if (found < 0) {
+                            matched = false
+                            break
+                        }
+                        if (isExact) exactHits++
+                        pIdx = found + 1
+                    }
+                    if (!matched) continue
+
+                    val lenDelta = kotlin.math.abs(path.length - target.length)
+                    val missCount = target.length - exactHits
+                    val score = langPenalty +
+                        (if (exactStart) 0 else 450) +
+                        (if (exactEnd) 0 else 450) +
+                        (missCount * 320) +
+                        (lenDelta * 75) +
+                        (entry.rank / 8)
+                    scored.add(Scored(applyT9WordCase(entry.word, shiftState, lang), score))
+                }
+            }
+        }
+
+        MODELS[language]?.let { scoreModel(it, language, langPenalty = 0) }
+        secondaryLanguage?.takeIf { it != language }?.let { sec ->
+            MODELS[sec]?.let { scoreModel(it, sec, langPenalty = 280) }
+        }
+
+        val result = LinkedHashSet<String>()
+        result.addAll(ImePersonalDictionary.predictGlide(path, isSureType, language, shiftState, maxResults = 3))
+        if (scored.isNotEmpty()) {
+            scored.sortBy { it.score }
+            for (item in scored) {
+                result.add(item.word)
+                if (result.size >= maxResults) break
+            }
+        }
+        return result.take(maxResults)
+    }
+
     fun predictNextWord(
         previousWord: String,
         language: T9Language,
         shiftState: T9ShiftState,
-        maxResults: Int = 6
+        maxResults: Int = 6,
+        secondaryLanguage: T9Language? = null
     ): List<String> {
         val key = previousWord.trim().lowercase(language.locale())
-        val mapped = NEXT_WORD_MAP[language]?.get(key)
-        val raw = if (!mapped.isNullOrEmpty()) mapped else DEFAULT_STARTERS[language].orEmpty()
-        return raw.take(maxResults).map { applyT9WordCase(it, shiftState, language) }
+        val combined = LinkedHashSet<String>()
+        val primaryMapped = NEXT_WORD_MAP[language]?.get(key)
+        if (!primaryMapped.isNullOrEmpty()) {
+            primaryMapped.forEach { combined.add(applyT9WordCase(it, shiftState, language)) }
+        }
+        if (secondaryLanguage != null && secondaryLanguage != language && combined.size < maxResults) {
+            val secKey = previousWord.trim().lowercase(secondaryLanguage.locale())
+            NEXT_WORD_MAP[secondaryLanguage]?.get(secKey)?.forEach {
+                combined.add(applyT9WordCase(it, shiftState, secondaryLanguage))
+            }
+        }
+        if (combined.isEmpty()) {
+            DEFAULT_STARTERS[language].orEmpty().forEach {
+                combined.add(applyT9WordCase(it, shiftState, language))
+            }
+        }
+        return combined.take(maxResults)
     }
 }

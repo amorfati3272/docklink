@@ -90,12 +90,23 @@ fun ImeSetupDialog(
 
     var status by remember { mutableStateOf(queryDockLinkImeStatus(context)) }
     var imeMode by remember { mutableStateOf(loadImeKeyboardMode(context)) }
+    var imeSize by remember { mutableStateOf(loadImeKeyboardSize(context)) }
     var keypadSystem by remember { mutableStateOf(loadKeypadInputSystem(context)) }
     var language by remember { mutableStateOf(loadT9Language(context)) }
+    var secondaryLanguage by remember { mutableStateOf(loadT9SecondaryLanguage(context)) }
     var switchSound by remember { mutableStateOf(loadMechSwitchSound(context)) }
     var keycapTheme by remember { mutableStateOf(loadMechKeycapTheme(context)) }
     var showNumberRow by remember { mutableStateOf(loadImeNumberRow(context)) }
     var hapticsEnabled by remember { mutableStateOf(loadImeHapticsEnabled(context)) }
+    var showCursorBar by remember { mutableStateOf(loadImeShowCursorBar(context)) }
+    var swipeToWrite by remember { mutableStateOf(loadImeSwipeToWrite(context)) }
+    var swipeToControl by remember { mutableStateOf(loadImeSwipeToControl(context)) }
+    var swipeCursor by remember { mutableStateOf(loadImeSwipeCursor(context)) }
+    var qwertyLayout by remember { mutableStateOf(loadImeQwertyLayout(context)) }
+    var handedMode by remember { mutableStateOf(loadImeHandedMode(context)) }
+    var autoCapEnabled by remember { mutableStateOf(loadImeAutoCap(context)) }
+    var smartPunctuation by remember { mutableStateOf(loadImeSmartPunctuation(context)) }
+    var swapStarHash by remember { mutableStateOf(loadImeSwapStarHash(context)) }
     var sandboxText by remember { mutableStateOf("") }
 
     DisposableEffect(lifecycleOwner) {
@@ -197,20 +208,41 @@ fun ImeSetupDialog(
                     }
                 }
 
-                // Mode selector
+                // Layout & Dynamic Size selectors
+                Text(
+                    text = stringResource(R.string.ime_settings_layout_size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ImeKeyboardMode.entries.forEach { mode ->
+                        val labelRes = when (mode) {
+                            ImeKeyboardMode.MECH_QWERTY -> R.string.ime_mode_mech
+                            ImeKeyboardMode.KEYPAD_3X4 -> R.string.ime_mode_keypad
+                            ImeKeyboardMode.SURETYPE -> R.string.ime_mode_suretype
+                        }
                         FilterChip(
                             selected = imeMode == mode,
                             onClick = {
                                 imeMode = mode
                                 saveImeKeyboardMode(context, mode)
                             },
-                            label = { Text(mode.label, maxLines = 1) },
+                            label = { Text(stringResource(labelRes), maxLines = 1) },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_mode_${mode.id}")
+                        )
+                    }
+                    ImeKeyboardSize.entries.forEach { sz ->
+                        FilterChip(
+                            selected = imeSize == sz,
+                            onClick = {
+                                imeSize = sz
+                                saveImeKeyboardSize(context, sz)
+                            },
+                            label = { Text(sz.shortLabel, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_size_${sz.id}")
                         )
                     }
                 }
@@ -234,7 +266,12 @@ fun ImeSetupDialog(
                     }
                 }
 
-                // Language selector
+                // Primary Language (1st priority)
+                Text(
+                    text = stringResource(R.string.ime_lang_primary),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -245,10 +282,46 @@ fun ImeSetupDialog(
                             onClick = {
                                 language = lang
                                 saveT9Language(context, lang)
+                                if (secondaryLanguage == lang) {
+                                    secondaryLanguage = null
+                                    saveT9SecondaryLanguage(context, null)
+                                }
                                 onLanguageChanged?.invoke(lang)
                             },
                             label = { Text("${lang.code} · ${lang.nativeLabel}", maxLines = 1) },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_lang_${lang.code.lowercase()}")
+                        )
+                    }
+                }
+
+                // Secondary Language (2nd priority bilingual combined dictionary)
+                Text(
+                    text = stringResource(R.string.ime_lang_secondary),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = secondaryLanguage == null,
+                        onClick = {
+                            secondaryLanguage = null
+                            saveT9SecondaryLanguage(context, null)
+                        },
+                        label = { Text(stringResource(R.string.ime_lang_none), maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_lang2_none")
+                    )
+                    T9Language.entries.filter { it != language }.forEach { lang ->
+                        FilterChip(
+                            selected = secondaryLanguage == lang,
+                            onClick = {
+                                secondaryLanguage = lang
+                                saveT9SecondaryLanguage(context, lang)
+                            },
+                            label = { Text("${lang.code} · ${lang.nativeLabel}", maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_lang2_${lang.code.lowercase()}")
                         )
                     }
                 }
@@ -259,11 +332,15 @@ fun ImeSetupDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     MechSwitchSound.entries.forEach { opt ->
-                        val shortLabel = opt.label
-                            .removePrefix("MX ")
-                            .replace("Buckling Spring", "Spring")
-                            .replace("Holy Pandas", "Pandas")
-                            .replace("Blue Alps", "Alps")
+                        val shortLabel = if (opt == MechSwitchSound.OFF) {
+                            stringResource(R.string.ime_sound_off)
+                        } else {
+                            opt.label
+                                .removePrefix("MX ")
+                                .replace("Buckling Spring", "Spring")
+                                .replace("Holy Pandas", "Pandas")
+                                .replace("Blue Alps", "Alps")
+                        }
                         FilterChip(
                             selected = switchSound == opt,
                             onClick = {
@@ -313,8 +390,46 @@ fun ImeSetupDialog(
                     }
                 }
 
-                // Toggles
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Swipe & Typing toggles
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = swipeToWrite,
+                        onClick = {
+                            val next = !swipeToWrite
+                            swipeToWrite = next
+                            saveImeSwipeToWrite(context, next)
+                        },
+                        label = { Text(stringResource(R.string.ime_swipe_write)) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_swipe_write")
+                    )
+                    FilterChip(
+                        selected = swipeToControl,
+                        onClick = {
+                            val next = !swipeToControl
+                            swipeToControl = next
+                            saveImeSwipeToControl(context, next)
+                        },
+                        label = { Text(stringResource(R.string.ime_swipe_control)) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_swipe_control")
+                    )
+                    FilterChip(
+                        selected = swipeCursor,
+                        onClick = {
+                            val next = !swipeCursor
+                            swipeCursor = next
+                            saveImeSwipeCursor(context, next)
+                        },
+                        label = { Text(stringResource(R.string.ime_swipe_cursor)) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_swipe_cursor")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     FilterChip(
                         selected = showNumberRow,
                         onClick = {
@@ -326,6 +441,16 @@ fun ImeSetupDialog(
                         modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_numrow_chip")
                     )
                     FilterChip(
+                        selected = showCursorBar,
+                        onClick = {
+                            val next = !showCursorBar
+                            showCursorBar = next
+                            saveImeShowCursorBar(context, next)
+                        },
+                        label = { Text(stringResource(R.string.ime_cursor_bar)) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_cursorbar_chip")
+                    )
+                    FilterChip(
                         selected = hapticsEnabled,
                         onClick = {
                             val next = !hapticsEnabled
@@ -334,6 +459,95 @@ fun ImeSetupDialog(
                         },
                         label = { Text(stringResource(R.string.ime_haptics)) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_haptics_chip")
+                    )
+                }
+
+                // Regional QWERTY layout & One-Handed mode
+                Text(
+                    text = stringResource(R.string.ime_settings_qwerty_layout),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ImeQwertyLayout.entries.forEach { layout ->
+                        val lbl = if (layout == ImeQwertyLayout.AUTO) {
+                            stringResource(R.string.ime_layout_auto)
+                        } else {
+                            layout.shortLabel
+                        }
+                        FilterChip(
+                            selected = qwertyLayout == layout,
+                            onClick = {
+                                qwertyLayout = layout
+                                saveImeQwertyLayout(context, layout)
+                            },
+                            label = { Text(lbl, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_qwerty_${layout.id}")
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.ime_settings_onehanded),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ImeHandedMode.entries.forEach { hm ->
+                        val lbl = when (hm) {
+                            ImeHandedMode.FULL -> stringResource(R.string.ime_handed_full)
+                            ImeHandedMode.LEFT -> stringResource(R.string.ime_handed_left)
+                            ImeHandedMode.RIGHT -> stringResource(R.string.ime_handed_right)
+                        }
+                        FilterChip(
+                            selected = handedMode == hm,
+                            onClick = {
+                                handedMode = hm
+                                saveImeHandedMode(context, hm)
+                            },
+                            label = { Text(lbl, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_handed_${hm.id}")
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = autoCapEnabled,
+                        onClick = {
+                            val next = !autoCapEnabled
+                            autoCapEnabled = next
+                            saveImeAutoCap(context, next)
+                        },
+                        label = { Text(stringResource(R.string.ime_auto_cap)) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_autocap_chip")
+                    )
+                    FilterChip(
+                        selected = smartPunctuation,
+                        onClick = {
+                            val next = !smartPunctuation
+                            smartPunctuation = next
+                            saveImeSmartPunctuation(context, next)
+                        },
+                        label = { Text(stringResource(R.string.ime_smart_punct)) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_smartpunct_chip")
+                    )
+                    FilterChip(
+                        selected = swapStarHash,
+                        onClick = {
+                            val next = !swapStarHash
+                            swapStarHash = next
+                            saveImeSwapStarHash(context, next)
+                        },
+                        label = { Text(stringResource(R.string.ime_swap_star_hash)) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("ime_dialog_swap_starhash_chip")
                     )
                 }
 

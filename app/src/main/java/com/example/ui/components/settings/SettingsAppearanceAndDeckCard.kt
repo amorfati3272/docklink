@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -45,12 +46,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.DeckHeroBannerStyle
@@ -79,7 +82,8 @@ internal fun SettingsAppearanceCard(
     settings: DockSettings,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetAccentPreset: (AppAccentPreset) -> Unit,
-    onSetUseDynamicColor: (Boolean) -> Unit
+    onSetUseDynamicColor: (Boolean) -> Unit,
+    onSetBeautifulLoadingBars: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val activeControllerSkin = ControllerSkinState.current(context)
@@ -199,6 +203,54 @@ internal fun SettingsAppearanceCard(
                 onToggle = onSetUseDynamicColor,
                 testTag = "settings_dynamic_color_switch"
             )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(10.dp))
+
+        Text(
+            text = stringResource(R.string.settings_beautiful_loading_title),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = stringResource(R.string.settings_beautiful_loading_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        SettingToggleChip(
+            label = stringResource(R.string.settings_beautiful_loading_toggle),
+            selected = settings.beautifulLoadingBars,
+            onToggle = onSetBeautifulLoadingBars,
+            testTag = "settings_beautiful_loading_bars_switch"
+        )
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                com.example.ui.components.common.DockStepProgressBar(
+                    steps = listOf(
+                        stringResource(R.string.progress_step_connect),
+                        stringResource(R.string.progress_step_server),
+                        stringResource(R.string.progress_step_video),
+                        stringResource(R.string.progress_step_live)
+                    ),
+                    activeStepIndex = 2,
+                    compact = true
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))

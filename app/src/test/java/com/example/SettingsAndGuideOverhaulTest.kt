@@ -121,6 +121,10 @@ class SettingsAndGuideOverhaulTest {
             }
         }
 
+        // Starts in Hub-style Decks view (all sections collapsed until tapped)
+        composeRule.onNodeWithTag("settings_section_toggle_decks").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_view_mode_cycle_btn").performClick()
+
         // Switch to Dock Decks tab: Hero Banner selector must be hidden when Touch Grid is active
         composeRule.onNodeWithTag("settings_tab_decks").performClick()
         assertEquals(0, composeRule.onAllNodesWithTag("hero_banner_style_custom_image").fetchSemanticsNodes().size)
@@ -171,6 +175,7 @@ class SettingsAndGuideOverhaulTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_view_mode_cycle_btn").performClick()
         composeRule.onNodeWithTag("settings_tab_decks").performClick()
         composeRule.onNodeWithTag("hero_banner_style_custom_image").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_toggle_artworks_btn").assertIsDisplayed()

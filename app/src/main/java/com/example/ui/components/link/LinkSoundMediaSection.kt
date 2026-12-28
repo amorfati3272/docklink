@@ -3,13 +3,16 @@ package com.example.ui.components.link
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.LruCache
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -62,8 +65,10 @@ import com.example.ui.icons.filled.Usb
 import com.example.ui.icons.filled.Vibration
 import com.example.ui.icons.filled.VolumeOff
 import com.example.ui.icons.filled.VolumeUp
+import com.example.ui.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -71,6 +76,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -85,6 +91,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -102,13 +111,12 @@ import com.example.core.link.AppAudioState
 import com.example.core.link.AudioOutputRoute
 import com.example.core.link.DndMode
 import com.example.core.link.MediaSessionInfo
+import com.example.core.link.RemoteSndcpyAudioReceiver
+import com.example.core.link.RemoteSndcpyAudioState
 import com.example.core.link.RingerMode
 import com.example.core.link.SoundMediaState
 import com.example.core.link.VolumeStreamType
-import com.example.core.link.WifiAudioConfig
-import com.example.core.link.WifiAudioState
 import com.example.core.network.DockHttpClients
-import com.example.ui.SndcpyRemoteStatus
 import com.example.ui.components.MachinedCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.MonoTextStyle
@@ -180,52 +188,21 @@ fun LinkSoundMediaSection(
     onSelectAudioOutput: (AudioOutputRoute) -> Unit,
     onOpenAudioOutputSwitcher: () -> Unit,
     onToggleFindDevice: () -> Unit,
-    wifiAudioState: WifiAudioState = WifiAudioState(),
-    wifiAudioPeerIp: String = "",
-    onStartWifiAudioReceiver: (WifiAudioConfig) -> Unit = {},
-    onStartWifiAudioSender: (WifiAudioConfig) -> Unit = {},
-    onStopWifiAudio: () -> Unit = {},
-    onSetWifiAudioMuted: (Boolean) -> Unit = {},
-    onSetWifiAudioGain: (Int) -> Unit = {},
-    onSetWifiAudioDelay: (Int) -> Unit = {},
-    onRefreshWifiAudioIp: () -> Unit = {},
-    isAdbConnected: Boolean = false,
-    sndcpyRemoteStatus: SndcpyRemoteStatus = SndcpyRemoteStatus(),
-    onRefreshSndcpyStatus: () -> Unit = {},
-    onDownloadAndInstallSndcpy: () -> Unit = {},
-    onOpenSndcpyGitHub: () -> Unit = {},
-    onPickSndcpyApk: () -> Unit = {},
-    onToggleSndcpyHiddenOnTv: (Boolean) -> Unit = {},
-    onToggleSndcpyAutoHide: (Boolean) -> Unit = {},
-    onUninstallSndcpyFromTv: () -> Unit = {},
-    showSndcpySection: Boolean = true,
+    isControllingLocalDevice: Boolean = false,
+    targetDeviceName: String = "",
+    remoteSndcpyAudioState: RemoteSndcpyAudioState = RemoteSndcpyAudioState(),
+    onStartConnectedDeviceSound: () -> Unit = {},
+    onStopConnectedDeviceSound: () -> Unit = {},
+    onSetRemoteSndcpyMuted: (Boolean) -> Unit = {},
+    onSetRemoteSndcpyGain: (Int) -> Unit = {},
+    onSetRemoteSndcpyDelay: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Now Playing & Media Deck
-        NowPlayingCard(
-            media = state.activeMedia,
-            availableMediaApps = state.availableMediaApps,
-            pinnedMediaApps = pinnedMediaApps,
-            onMediaAction = onMediaAction,
-            onSeekMedia = onSeekMedia,
-            onToggleShuffle = onToggleShuffle,
-            onCycleRepeat = onCycleRepeat,
-            onSelectMediaApp = onSelectMediaApp,
-            onTogglePinMediaApp = onTogglePinMediaApp
-        )
-
-        // 1b. Media Sleep Timer
-        MediaSleepTimerCard(
-            endEpochMs = state.sleepTimerEndEpochMs,
-            onStartTimer = onStartSleepTimer,
-            onCancelTimer = onCancelSleepTimer
-        )
-
-        // 2. Five-Channel Volume Mixer
+        // 1. Five-Channel Volume Mixer (top of Sound & Media)
         val volumeSummary = buildList {
             state.volumes[VolumeStreamType.MEDIA]?.let { v ->
                 val pct = if (v.max > 0) (v.current * 100 / v.max) else 0
@@ -257,12 +234,19 @@ fun LinkSoundMediaSection(
             }
         }
 
-        // 2b. Per-App Volume (active when Shizuku or ADB shell is available)
+        // 2. Per-App Volume (active when Shizuku or ADB shell is available)
         PerAppVolumeCard(
             appVolumes = state.appVolumes,
             isShellActive = isPrivilegedShellActive || state.perAppVolumeSupported,
             onSetAppVolume = onSetAppVolume,
             onToggleAppMute = onToggleAppMute
+        )
+
+        // 2b. Media Sleep Timer
+        MediaSleepTimerCard(
+            endEpochMs = state.sleepTimerEndEpochMs,
+            onStartTimer = onStartSleepTimer,
+            onCancelTimer = onCancelSleepTimer
         )
 
         // 3. Ringer Modes & Do Not Disturb
@@ -338,14 +322,32 @@ fun LinkSoundMediaSection(
             }
         }
 
-        // 4. Audio Output Selection
-        val activeOutputLabel = state.audioOutputs.firstOrNull { it.isActive }?.label
+        // 4. Audio Output Selection (with integrated auto-sndcpy "This Device (Wi-Fi Sound)")
+        val sndcpySelected = remoteSndcpyAudioState.isActive || remoteSndcpyAudioState.isStarting
+        val activeOutputLabel = when {
+            remoteSndcpyAudioState.isActive -> stringResource(R.string.link_audio_this_device_chip)
+            remoteSndcpyAudioState.isStarting -> stringResource(R.string.link_audio_this_device_starting)
+            else -> state.audioOutputs.firstOrNull { it.isActive }?.label
+        }
+        val displayTargetName = targetDeviceName.ifBlank {
+            remoteSndcpyAudioState.targetLabel.ifBlank { stringResource(R.string.link_audio_connected_device_fallback) }
+        }
+        val animatedSndcpyLevel by animateFloatAsState(
+            targetValue = remoteSndcpyAudioState.levelFraction.coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 120),
+            label = "remoteSndcpyLevel"
+        )
         CollapsibleLinkCard(
             title = stringResource(R.string.link_audio_output),
             icon = Icons.Filled.SpeakerGroup,
             testTag = "link_card_audio_output",
             initiallyExpanded = true,
             collapsedSummary = activeOutputLabel,
+            borderColor = if (remoteSndcpyAudioState.isActive) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
             trailing = {
                 FilledTonalButton(
                     onClick = onOpenAudioOutputSwitcher,
@@ -363,7 +365,7 @@ fun LinkSoundMediaSection(
                 }
             }
         ) {
-            if (state.audioOutputs.isEmpty()) {
+            if (state.audioOutputs.isEmpty() && isControllingLocalDevice) {
                 Text(
                     text = stringResource(R.string.link_audio_output_unavailable),
                     style = MaterialTheme.typography.bodySmall,
@@ -374,6 +376,32 @@ fun LinkSoundMediaSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    if (!isControllingLocalDevice) {
+                        FilterChip(
+                            selected = sndcpySelected,
+                            onClick = {
+                                if (sndcpySelected) {
+                                    onStopConnectedDeviceSound()
+                                } else {
+                                    onStartConnectedDeviceSound()
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.link_audio_this_device_chip),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("link_audio_route_this_device_sndcpy")
+                        )
+                    }
                     state.audioOutputs.forEach { route ->
                         val icon = when (route.type) {
                             "BLUETOOTH" -> Icons.Filled.BluetoothAudio
@@ -382,7 +410,7 @@ fun LinkSoundMediaSection(
                             else -> Icons.Filled.Speaker
                         }
                         FilterChip(
-                            selected = route.isActive,
+                            selected = route.isActive && !sndcpySelected,
                             onClick = { onSelectAudioOutput(route) },
                             label = { Text(route.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = {
@@ -394,32 +422,238 @@ fun LinkSoundMediaSection(
                         )
                     }
                 }
+
+                if (state.audioOutputs.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Route chips switch call/system audio. Use the switcher button for Media Output.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (!isControllingLocalDevice && !sndcpySelected && remoteSndcpyAudioState.error.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.link_audio_this_device_hint, displayTargetName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = !isControllingLocalDevice && (sndcpySelected || !remoteSndcpyAudioState.error.isNullOrBlank())
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                !remoteSndcpyAudioState.error.isNullOrBlank() -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                remoteSndcpyAudioState.isActive -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .testTag("link_audio_sndcpy_live_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (remoteSndcpyAudioState.isStarting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Speaker,
+                                        contentDescription = null,
+                                        tint = if (!remoteSndcpyAudioState.error.isNullOrBlank()) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.link_audio_direction_fmt, displayTargetName),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("link_audio_sndcpy_direction")
+                                    )
+                                    val sub = when {
+                                        !remoteSndcpyAudioState.error.isNullOrBlank() -> remoteSndcpyAudioState.error.orEmpty()
+                                        remoteSndcpyAudioState.statusDetail.isNotBlank() -> remoteSndcpyAudioState.statusDetail
+                                        else -> stringResource(R.string.link_audio_this_device_starting)
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (!remoteSndcpyAudioState.error.isNullOrBlank()) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("link_audio_sndcpy_status")
+                                    )
+                                }
+                                if (sndcpySelected) {
+                                    OutlinedButton(
+                                        onClick = onStopConnectedDeviceSound,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("link_audio_sndcpy_stop_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Stop,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.action_stop),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (remoteSndcpyAudioState.isStarting) {
+                                val detailLower = remoteSndcpyAudioState.statusDetail.lowercase()
+                                val sndcpyStepIdx = when {
+                                    detailLower.contains("connect") || detailLower.contains("audio") || detailLower.contains("stream") -> 3
+                                    detailLower.contains("launch") || detailLower.contains("capture") || detailLower.contains("permission") -> 2
+                                    detailLower.contains("sndcpy") || detailLower.contains("install") || detailLower.contains("download") -> 1
+                                    else -> 0
+                                }
+                                com.example.ui.components.common.DockStepProgressBar(
+                                    steps = listOf(
+                                        stringResource(R.string.progress_step_adb),
+                                        "sndcpy",
+                                        stringResource(R.string.progress_step_capture),
+                                        stringResource(R.string.progress_step_audio)
+                                    ),
+                                    activeStepIndex = sndcpyStepIdx,
+                                    compact = true
+                                )
+                            }
+
+                            if (remoteSndcpyAudioState.isActive) {
+                                val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                val lowColor = MaterialTheme.colorScheme.primary
+                                val midColor = MaterialTheme.colorScheme.secondary
+                                val peakColor = MaterialTheme.colorScheme.error
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .testTag("link_audio_sndcpy_meter")
+                                ) {
+                                    val r = CornerRadius(size.height / 2f, size.height / 2f)
+                                    drawRoundRect(color = trackColor, cornerRadius = r)
+                                    val fillW = (size.width * animatedSndcpyLevel).coerceIn(0f, size.width)
+                                    if (fillW > 2f) {
+                                        val barColor = when {
+                                            animatedSndcpyLevel > 0.85f -> peakColor
+                                            animatedSndcpyLevel > 0.6f -> midColor
+                                            else -> lowColor
+                                        }
+                                        drawRoundRect(
+                                            color = barColor,
+                                            topLeft = Offset.Zero,
+                                            size = Size(fillW, size.height),
+                                            cornerRadius = r
+                                        )
+                                    }
+                                }
+
+                                val hostModeLabel = if (remoteSndcpyAudioState.usingEmbeddedHost) "DockLink" else "sndcpy"
+                                Text(
+                                    text = "${remoteSndcpyAudioState.kbps} kbps · 48 kHz PCM · $hostModeLabel · ${remoteSndcpyAudioState.delayMs} ms",
+                                    style = MonoTextStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { onSetRemoteSndcpyMuted(!remoteSndcpyAudioState.isMuted) },
+                                        modifier = Modifier.testTag("link_audio_sndcpy_mute_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (remoteSndcpyAudioState.isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                            contentDescription = stringResource(R.string.wifi_audio_mute),
+                                            tint = if (remoteSndcpyAudioState.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Slider(
+                                        value = remoteSndcpyAudioState.gainPct.toFloat(),
+                                        onValueChange = { onSetRemoteSndcpyGain(it.roundToInt()) },
+                                        valueRange = 0f..200f,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("link_audio_sndcpy_gain_slider")
+                                    )
+                                    Text(
+                                        text = "${remoteSndcpyAudioState.gainPct}%",
+                                        style = MonoTextStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    RemoteSndcpyAudioReceiver.DELAY_PRESETS_MS.forEach { presetMs ->
+                                        FilterChip(
+                                            selected = remoteSndcpyAudioState.delayMs == presetMs,
+                                            onClick = { onSetRemoteSndcpyDelay(presetMs) },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(R.string.audio_delay_ms_fmt, presetMs),
+                                                    style = MonoTextStyle,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("link_audio_sndcpy_delay_$presetMs")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-
-        // 4b. Android-to-Android Wi-Fi Audio Bridge
-        WifiAudioCard(
-            state = wifiAudioState,
-            suggestedPeerIp = wifiAudioPeerIp,
-            initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
-            onStartReceiver = onStartWifiAudioReceiver,
-            onStartSender = onStartWifiAudioSender,
-            onStop = onStopWifiAudio,
-            onSetMuted = onSetWifiAudioMuted,
-            onSetGainPct = onSetWifiAudioGain,
-            onSetDelayMs = onSetWifiAudioDelay,
-            onRefreshIp = onRefreshWifiAudioIp,
-            isAdbConnected = isAdbConnected,
-            sndcpyRemoteStatus = sndcpyRemoteStatus,
-            onRefreshSndcpyStatus = onRefreshSndcpyStatus,
-            onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
-            onOpenSndcpyGitHub = onOpenSndcpyGitHub,
-            onPickSndcpyApk = onPickSndcpyApk,
-            onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
-            onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
-            onUninstallSndcpyFromTv = onUninstallSndcpyFromTv,
-            showSndcpySection = showSndcpySection
-        )
 
         // 5. Find Device (Audible Ringing)
         FindDeviceCard(
@@ -439,7 +673,8 @@ internal fun NowPlayingCard(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectMediaApp: (String) -> Unit,
-    onTogglePinMediaApp: (String, String) -> Unit = { _, _ -> }
+    onTogglePinMediaApp: (String, String) -> Unit = { _, _ -> },
+    showQuantizedSeekHint: Boolean = false
 ) {
     val artworkBitmap = rememberRemoteArtworkBitmap(media.artworkUri)
     var livePositionMs by remember(media.positionMs, media.capturedAtElapsedMs, media.isPlaying) {
@@ -600,6 +835,13 @@ internal fun NowPlayingCard(
                 style = MonoTextStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (canSeek && showQuantizedSeekHint) {
+                Text(
+                    text = "±10s steps via ADB",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+            }
             Text(
                 text = if (media.durationMs > 0L) formatPlaybackTime(media.durationMs) else "--:--",
                 style = MonoTextStyle,

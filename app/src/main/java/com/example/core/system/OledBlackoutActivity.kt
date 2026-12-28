@@ -69,6 +69,8 @@ import java.util.Locale
  */
 class OledBlackoutActivity : ComponentActivity() {
 
+    private var currentDimPercent: Int = 100
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.action == ACTION_CLOSE) {
@@ -77,26 +79,49 @@ class OledBlackoutActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         isActive = true
+        val savedCfg = OledBlackoutPrefs.current(this)
+        currentDimPercent = intent?.getIntExtra(EXTRA_DIM_PERCENT, savedCfg.dimPercent)?.coerceIn(10, 100)
+            ?: savedCfg.dimPercent
+        activeDimPercent = currentDimPercent
         requestTileRefresh(this)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val lp = window.attributes
-        lp.screenBrightness = 0.01f
-        window.attributes = lp
-
+        applyBrightnessForDim(currentDimPercent)
         hideSystemBars()
 
         val app = application as? DockLinkApplication
         setContent {
+            var dimPercent by remember { mutableIntStateOf(currentDimPercent) }
             OledBlackoutScreen(
+                dimPercent = dimPercent,
+                onCycleDimPercent = {
+                    val next = when {
+                        dimPercent >= 100 -> 90
+                        dimPercent >= 80 -> 50
+                        dimPercent >= 30 -> 10
+                        else -> 100
+                    }
+                    dimPercent = next
+                    currentDimPercent = next
+                    activeDimPercent = next
+                    applyBrightnessForDim(next)
+                    val updated = OledBlackoutPrefs.current(this).copy(dimPercent = next)
+                    OledBlackoutPrefs.save(this, updated)
+                    requestTileRefresh(this)
+                },
                 statusLineProvider = {
                     val audioActive = app?.wifiAudioBridge?.state?.value?.isActive == true
                     val castActive = app?.castReceiverEngine?.state?.value?.running == true
+                    val modeTag = if (dimPercent >= 100) {
+                        getString(R.string.oled_mode_full_black)
+                    } else {
+                        getString(R.string.oled_mode_lcd_dim_fmt, dimPercent)
+                    }
                     when {
-                        audioActive && castActive -> "Wi-Fi Audio & Cast Active"
-                        audioActive -> "Wi-Fi Audio Streaming"
-                        castActive -> "Cast Receiver Active"
-                        else -> "OLED Touch Lock Active"
+                        audioActive && castActive -> "Wi-Fi Audio & Cast · $modeTag"
+                        audioActive -> "Wi-Fi Audio · $modeTag"
+                        castActive -> "Cast Receiver · $modeTag"
+                        else -> modeTag
                     }
                 },
                 onUnlock = { finish() }
@@ -108,6 +133,13 @@ class OledBlackoutActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.action == ACTION_CLOSE) {
             finish()
+            return
+        }
+        if (intent.hasExtra(EXTRA_DIM_PERCENT)) {
+            currentDimPercent = intent.getIntExtra(EXTRA_DIM_PERCENT, currentDimPercent).coerceIn(10, 100)
+            activeDimPercent = currentDimPercent
+            applyBrightnessForDim(currentDimPercent)
+            requestTileRefresh(this)
         }
     }
 
@@ -120,6 +152,15 @@ class OledBlackoutActivity : ComponentActivity() {
         isActive = false
         requestTileRefresh(this)
         super.onDestroy()
+    }
+
+    private fun applyBrightnessForDim(dimPercent: Int) {
+        // 100% full blackout = 0.01f (minimum hardware backlight); 10% light dim = 0.14f for LCD visibility.
+        val normalized = (100 - dimPercent.coerceIn(10, 100)) / 90f
+        val brightness = (0.01f + normalized * 0.13f).coerceIn(0.01f, 0.14f)
+        val lp = window.attributes
+        lp.screenBrightness = brightness
+        window.attributes = lp
     }
 
     private fun hideSystemBars() {
@@ -135,11 +176,21 @@ class OledBlackoutActivity : ComponentActivity() {
         var isActive: Boolean = false
             private set
 
-        const val ACTION_CLOSE = "com.example.action.CLOSE_OLED_BLACKOUT"
+        @Volatile
+        var activeDimPercent: Int = 100
+            private set
 
-        fun createLaunchIntent(context: Context): Intent =
+        const val ACTION_CLOSE = "com.example.action.CLOSE_OLED_BLACKOUT"
+        const val EXTRA_DIM_PERCENT = "extra_dim_percent"
+
+        fun createLaunchIntent(context: Context, dimPercent: Int = OledBlackoutPrefs.current(context).dimPercent): Intent =
             Intent(context, OledBlackoutActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(EXTRA_DIM_PERCENT, dimPercent.coerceIn(10, 100))
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
             }
 
         fun close(context: Context) {
@@ -148,7 +199,11 @@ class OledBlackoutActivity : ComponentActivity() {
                 context.startActivity(
                     Intent(context, OledBlackoutActivity::class.java).apply {
                         action = ACTION_CLOSE
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                        )
                     }
                 )
             }
@@ -167,6 +222,8 @@ class OledBlackoutActivity : ComponentActivity() {
 
 @Composable
 private fun OledBlackoutScreen(
+    dimPercent: Int,
+    onCycleDimPercent: () -> Unit,
     statusLineProvider: () -> String,
     onUnlock: () -> Unit
 ) {
@@ -179,7 +236,7 @@ private fun OledBlackoutScreen(
     var pixelShiftStep by remember { mutableIntStateOf(0) }
 
     // Auto-hide the dim lock hint after 2.4 seconds so the OLED screen goes 100% pure black.
-    LaunchedEffect(hintTick) {
+    LaunchedEffect(hintTick, dimPercent) {
         showHint = true
         clockText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         statusText = statusLineProvider()
@@ -260,6 +317,23 @@ private fun OledBlackoutScreen(
                         color = Color(0xFF666666),
                         fontSize = 13.sp
                     )
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCycleDimPercent()
+                            hintTick++
+                        },
+                        color = Color(0xFF222222),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("oled_blackout_dim_cycle_chip")
+                    ) {
+                        Text(
+                            text = if (dimPercent >= 100) "100% OLED · Tap to adjust" else "$dimPercent% Dim · Tap to adjust",
+                            color = Color(0xFF9A9A9A),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = stringResource(R.string.oled_blackout_unlock_hint),

@@ -47,11 +47,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.cast.CastProtocol
 import com.example.core.cast.CastReceiverConfig
 import com.example.core.cast.CastReceiverState
@@ -95,9 +97,9 @@ fun CastReceiverCard(
         else -> MaterialTheme.colorScheme.outline
     }
     val statusBadge = when {
-        state.activeMedia != null -> "RECEIVING"
-        state.running -> "${state.activeProtocolCount} ACTIVE"
-        else -> "STANDBY"
+        state.activeMedia != null -> stringResource(R.string.status_receiving)
+        state.running -> stringResource(R.string.status_active_count_fmt, state.activeProtocolCount)
+        else -> stringResource(R.string.status_standby)
     }
 
     MachinedCard(
@@ -123,7 +125,7 @@ fun CastReceiverCard(
                     )
                     Column {
                         Text(
-                            text = "Cast Receiver",
+                            text = stringResource(R.string.cast_receiver_title),
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

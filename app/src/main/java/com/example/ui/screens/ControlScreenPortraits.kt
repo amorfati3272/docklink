@@ -53,6 +53,7 @@ import com.example.core.model.StreamConfig
 import com.example.core.model.StreamTelemetry
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.core.rdp.FreeRdpSessionState
 import com.example.core.terminal.DockTerminalContext
 import com.example.core.vnc.VncSessionState
 import com.example.data.DockSettings
@@ -98,6 +99,9 @@ internal fun ControlMainDeckShell(
     moonlightVPlusConfig: MoonlightVPlusConfig,
     moonlightSessionState: MoonlightSessionState,
     vncSessionState: VncSessionState,
+    freeRdpSessionState: FreeRdpSessionState = FreeRdpSessionState(),
+    deskflowConnected: Boolean = false,
+    deskflowStatusDetail: String = "",
     sunshineHost: String,
     dsuServerStatus: DsuServerStatus,
     hidState: BluetoothHidState,
@@ -105,17 +109,11 @@ internal fun ControlMainDeckShell(
     connectedEndpoint: String?,
     availableShareTargets: List<ShareInputTarget>,
     shareTarget: ShareInputTarget,
-    onSelectShareTarget: (ShareInputTarget) -> Unit,
     selectedTarget: String?,
     sharing: Boolean,
     padDevices: List<Pair<Int, String>>,
     source: Int?,
-    onToggleSharedPad: (Int) -> Unit,
-    streamConfig: StreamConfig,
     streamTelemetry: StreamTelemetry,
-    onUpdateStreamConfig: ((StreamConfig) -> StreamConfig) -> Unit,
-    onStartInputPassthrough: () -> Unit,
-    onStopInputPassthrough: () -> Unit,
     gamepadState: VirtualGamepadControllerState,
     octagonalStickGate: Boolean,
     editGamepadLayoutMode: Boolean,
@@ -188,7 +186,6 @@ internal fun ControlMainDeckShell(
     onOpenRadialMenu: () -> Unit,
     keyboardMechanicalMode: Boolean,
     keyboardT9Mode: Boolean,
-    onToggleKeyboardMode: () -> Unit,
     onSelectKeyboardMode: (DockKeyboardMode) -> Unit,
     t9Language: T9Language,
     onSelectT9Language: (T9Language) -> Unit,
@@ -205,11 +202,10 @@ internal fun ControlMainDeckShell(
     onDispatchRemoteDesktopInput: (RemoteMode, String) -> Unit,
     onEnableHid: () -> Unit,
     onDisconnectHost: () -> Unit,
-    onMakeDiscoverable: () -> Unit,
     onRefreshHosts: () -> Unit,
-    onOpenBluetoothSettings: () -> Unit,
     onOpenConnectionHub: () -> Unit = {},
     onConnectHost: (String) -> Unit,
+    scrcpyControlConnected: Boolean = false,
     onConnectScrcpyControl: () -> Unit,
     onScrcpyExpandNotifs: () -> Unit,
     onScrcpyRotate: () -> Unit,
@@ -221,7 +217,6 @@ internal fun ControlMainDeckShell(
     onShowMediaMacrosDialog: () -> Unit,
     onShowMediaQuickKeyboard: () -> Unit,
     mediaMultimediaMode: Boolean,
-    onSetMediaMode: (Boolean) -> Unit,
     multimediaPointerSpeed: Float,
     onMultimediaPointerSpeedChange: (Float) -> Unit,
     multimediaScrollSpeed: Float,
@@ -236,6 +231,9 @@ internal fun ControlMainDeckShell(
     onOpenTermux: () -> Unit,
     onOpenShareInput: () -> Unit,
     mouseLayout: MouseLayoutVariant = MouseLayoutVariant.TRACKPAD,
+    mouseQuickSlots: List<MouseLayoutVariant> = MouseLayoutVariant.DEFAULT_SLOTS,
+    onCycleMouseSlot: () -> Unit = {},
+    onOpenMouseSlots: () -> Unit = {},
     onSelectMouseLayout: (MouseLayoutVariant) -> Unit = {},
     onToggleMouseMode: () -> Unit = {},
     keyboardLayout: KeyboardLayoutVariant = KeyboardLayoutVariant.LIVE,
@@ -253,14 +251,23 @@ internal fun ControlMainDeckShell(
 ) {
     val uhidShareActive = streamTelemetry.isStreaming && streamTelemetry.transportLabel.startsWith("UHID")
     val isLiveConnected = when (transport) {
-        ControlTransport.ALL -> (hidState.connectedHostName != null) || (adbState == AdbConnectionState.CONNECTED) || moonlightSessionState.enetConnected || (vncSessionState.isConnected && vncSessionState.inputReady) || sharing || uhidShareActive
+        ControlTransport.ALL -> (hidState.connectedHostName != null) ||
+            (adbState == AdbConnectionState.CONNECTED && scrcpyControlConnected) ||
+            moonlightSessionState.enetConnected ||
+            (vncSessionState.isConnected && vncSessionState.inputReady) ||
+            freeRdpSessionState.isConnected ||
+            deskflowConnected ||
+            sharing ||
+            uhidShareActive
         ControlTransport.REMOTE_DESKTOP -> when (effectiveRdMode) {
             RemoteMode.VNC -> vncSessionState.isConnected && vncSessionState.inputReady
             RemoteMode.MOONLIGHT -> moonlightSessionState.enetConnected
-            else -> true
+            RemoteMode.RDP -> freeRdpSessionState.isConnected
+            RemoteMode.DESKFLOW -> deskflowConnected
+            else -> false
         }
         ControlTransport.BLUETOOTH_HID -> hidState.connectedHostName != null
-        ControlTransport.SCRCPY -> adbState == AdbConnectionState.CONNECTED
+        ControlTransport.SCRCPY -> adbState == AdbConnectionState.CONNECTED && scrcpyControlConnected
         ControlTransport.SHARE_INPUT -> sharing || uhidShareActive || selectedTarget != null
     }
     val statusDotColor = when {
@@ -271,11 +278,16 @@ internal fun ControlMainDeckShell(
         transport == ControlTransport.SHARE_INPUT -> MaterialTheme.colorScheme.tertiary
         transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC && vncSessionState.inputReady -> MaterialTheme.colorScheme.secondary
         transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC -> MaterialTheme.colorScheme.tertiary
+        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.RDP && freeRdpSessionState.isConnected -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.RDP -> MaterialTheme.colorScheme.tertiary
+        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.DESKFLOW && deskflowConnected -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.DESKFLOW -> MaterialTheme.colorScheme.tertiary
         transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.enetConnected -> MaterialTheme.colorScheme.secondary
         transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.hostInfo?.isPaired == true -> MaterialTheme.colorScheme.primary
         transport == ControlTransport.REMOTE_DESKTOP -> MaterialTheme.colorScheme.tertiary
         transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> MaterialTheme.colorScheme.secondary
-        transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
+        transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED && scrcpyControlConnected -> MaterialTheme.colorScheme.secondary
+        transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED -> MaterialTheme.colorScheme.tertiary
         transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.outline
     }
@@ -325,6 +337,8 @@ internal fun ControlMainDeckShell(
             adbState == AdbConnectionState.CONNECTED -> "$activeModeSummary · scrcpy (${connectedEndpoint ?: ""})"
             moonlightSessionState.enetConnected -> "$activeModeSummary · Moonlight"
             vncSessionState.isConnected -> "$activeModeSummary · VNC"
+            freeRdpSessionState.isConnected -> "$activeModeSummary · RDP"
+            deskflowConnected -> "$activeModeSummary · Deskflow"
             sharing || uhidShareActive -> "$activeModeSummary · UHID Share"
             else -> activeModeSummary
         }
@@ -335,6 +349,8 @@ internal fun ControlMainDeckShell(
         }
         ControlTransport.REMOTE_DESKTOP -> when (effectiveRdMode) {
             RemoteMode.VNC -> "${vncSessionState.endpoint.ifBlank { "VNC" }} · RFB"
+            RemoteMode.RDP -> "${freeRdpSessionState.endpoint.ifBlank { "Windows RD" }} · RDP"
+            RemoteMode.DESKFLOW -> "Deskflow · KVM"
             RemoteMode.MOONLIGHT -> {
                 val target = moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
                     ?: sunshineHost.ifBlank { "Moonlight" }
@@ -435,22 +451,33 @@ internal fun ControlMainDeckShell(
                                 Text(
                                     text = when {
                                         transport == ControlTransport.SHARE_INPUT && sharing ->
-                                            "SHARING PAD LIVE • tap to configure"
+                                            stringResource(R.string.control_share_pad_live)
                                         transport == ControlTransport.SHARE_INPUT && uhidShareActive ->
-                                            "UHID SHARE LIVE • ${padDevices.size} USB/BT"
+                                            stringResource(R.string.control_uhid_share_live_fmt, padDevices.size)
                                         transport == ControlTransport.SHARE_INPUT ->
-                                            "SHARE TRANSPORT • tap to select pad or start UHID"
+                                            stringResource(R.string.control_share_transport_hint)
                                         transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC && vncSessionState.inputReady ->
-                                            "RFB INPUT ON"
+                                            stringResource(R.string.control_rfb_input_on)
                                         transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC ->
-                                            "VNC STANDBY"
+                                            stringResource(R.string.control_vnc_standby)
+                                        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.RDP && freeRdpSessionState.isConnected ->
+                                            "RDP live · ${freeRdpSessionState.routeLabel.ifBlank { "input ready" }}"
+                                        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.RDP ->
+                                            "RDP standby"
+                                        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.DESKFLOW && deskflowConnected ->
+                                            "Deskflow KVM live"
+                                        transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.DESKFLOW ->
+                                            "Deskflow standby"
                                         transport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.MOONLIGHT && moonlightSessionState.enetConnected ->
                                             stringResource(R.string.control_gs_live)
                                         transport == ControlTransport.REMOTE_DESKTOP ->
                                             stringResource(R.string.control_gs_ready)
-                                        transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null -> "HID LIVE"
-                                        transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered -> "HID READY"
-                                        transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED -> "SCRCPY / ADB LIVE"
+                                        transport == ControlTransport.BLUETOOTH_HID && hidState.connectedHostName != null ->
+                                            stringResource(R.string.control_hid_live)
+                                        transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered ->
+                                            stringResource(R.string.control_hid_ready)
+                                        transport == ControlTransport.SCRCPY && adbState == AdbConnectionState.CONNECTED ->
+                                            stringResource(R.string.control_scrcpy_adb_live)
                                         else -> stringResource(R.string.control_tap_pairing_hosts)
                                     },
                                     style = MaterialTheme.typography.labelSmall,
@@ -468,49 +495,71 @@ internal fun ControlMainDeckShell(
                         }
                     }
 
-                    val tuneActive = (activePane == ControlPane.TRACKPAD && speedPanelExpanded) ||
-                        (activePane == ControlPane.KEYBOARD && keyboardTuneExpanded) ||
-                        (activePane == ControlPane.MEDIA && mediaMultimediaMode && mediaTuneExpanded)
-                    Surface(
-                        onClick = {
-                            onConnectionExpandedChange(false)
-                            when (activePane) {
-                                ControlPane.TRACKPAD -> onSpeedPanelExpandedChange(!speedPanelExpanded)
-                                ControlPane.GAMEPAD -> onShowGamepadCustomize()
-                                ControlPane.KEYBOARD -> onToggleKeyboardTuneExpanded()
-                                ControlPane.MEDIA -> if (mediaMultimediaMode) {
-                                    onToggleMediaTuneExpanded()
-                                } else {
-                                    onShowMediaMacrosDialog()
+                    val isMultimediaActive = mediaLayout == MediaLayoutVariant.MULTIMEDIA || mediaMultimediaMode
+                    val isKeyboardTuneSupported = keyboardLayout == KeyboardLayoutVariant.LIVE ||
+                        keyboardLayout == KeyboardLayoutVariant.MECHANICAL ||
+                        keyboardLayout == KeyboardLayoutVariant.T9 ||
+                        keyboardLayout == KeyboardLayoutVariant.STREAM_DECK
+                    val showHeaderTuneButton = activePane != ControlPane.KEYBOARD || isKeyboardTuneSupported
+                    if (showHeaderTuneButton) {
+                        val tuneActive = (activePane == ControlPane.TRACKPAD && speedPanelExpanded) ||
+                            (activePane == ControlPane.KEYBOARD &&
+                                keyboardLayout != KeyboardLayoutVariant.STREAM_DECK &&
+                                keyboardTuneExpanded) ||
+                            (activePane == ControlPane.MEDIA && isMultimediaActive && mediaTuneExpanded)
+                        Surface(
+                            onClick = {
+                                onConnectionExpandedChange(false)
+                                when (activePane) {
+                                    ControlPane.TRACKPAD -> onSpeedPanelExpandedChange(!speedPanelExpanded)
+                                    ControlPane.GAMEPAD -> onShowGamepadCustomize()
+                                    ControlPane.KEYBOARD -> if (keyboardLayout == KeyboardLayoutVariant.STREAM_DECK) {
+                                        onShowMediaMacrosDialog()
+                                    } else {
+                                        onToggleKeyboardTuneExpanded()
+                                    }
+                                    ControlPane.MEDIA -> if (isMultimediaActive) {
+                                        onToggleMediaTuneExpanded()
+                                    } else {
+                                        onShowMediaMacrosDialog()
+                                    }
                                 }
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (tuneActive) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            1.dp,
-                            if (tuneActive) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .widthIn(min = 48.dp)
-                            .heightIn(min = 48.dp)
-                            .testTag("control_header_tune_btn")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (tuneActive) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                if (tuneActive) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .widthIn(min = 48.dp)
+                                .heightIn(min = 48.dp)
+                                .testTag("control_header_tune_btn")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = when (activePane) {
-                                    ControlPane.TRACKPAD -> "Tune mouse and trackpad"
-                                    ControlPane.GAMEPAD -> stringResource(R.string.cd_customize_gamepad)
-                                    ControlPane.KEYBOARD -> "Tune keyboard options"
-                                    ControlPane.MEDIA -> if (mediaMultimediaMode) "Tune pointer and scroll speed" else "Open media macros"
-                                },
-                                tint = if (tuneActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = when (activePane) {
+                                        ControlPane.TRACKPAD -> "Tune mouse and trackpad"
+                                        ControlPane.GAMEPAD -> stringResource(R.string.cd_customize_gamepad)
+                                        ControlPane.KEYBOARD -> if (keyboardLayout == KeyboardLayoutVariant.STREAM_DECK) {
+                                            stringResource(R.string.tune_open_macros_cd)
+                                        } else {
+                                            "Tune keyboard options"
+                                        }
+                                        ControlPane.MEDIA -> if (isMultimediaActive) {
+                                            "Tune pointer and scroll speed"
+                                        } else {
+                                            "Open media macros"
+                                        }
+                                    },
+                                    tint = if (tuneActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
@@ -560,6 +609,9 @@ internal fun ControlMainDeckShell(
                     moonlightVPlusConfig = moonlightVPlusConfig,
                     moonlightSessionState = moonlightSessionState,
                     vncSessionState = vncSessionState,
+                    freeRdpSessionState = freeRdpSessionState,
+                    deskflowConnected = deskflowConnected,
+                    deskflowStatusDetail = deskflowStatusDetail,
                     dsuServerStatus = dsuServerStatus,
                     settings = settings,
                     hidState = hidState,
@@ -570,27 +622,14 @@ internal fun ControlMainDeckShell(
                     onDispatchRemoteDesktopInput = onDispatchRemoteDesktopInput,
                     onEnableHid = onEnableHid,
                     onDisconnectHost = onDisconnectHost,
-                    onMakeDiscoverable = onMakeDiscoverable,
                     onRefreshHosts = onRefreshHosts,
-                    onOpenBluetoothSettings = onOpenBluetoothSettings,
                     onOpenConnectionHub = onOpenConnectionHub,
                     onConnectHost = onConnectHost,
+                    scrcpyControlConnected = scrcpyControlConnected,
                     onConnectScrcpyControl = onConnectScrcpyControl,
                     onScrcpyExpandNotifs = onScrcpyExpandNotifs,
                     onScrcpyRotate = onScrcpyRotate,
                     onScrcpyBackOrWake = onScrcpyBackOrWake,
-                    availableShareTargets = availableShareTargets,
-                    shareTarget = shareTarget,
-                    onSelectShareTarget = onSelectShareTarget,
-                    shareTargetConnected = selectedTarget != null,
-                    padDevices = padDevices,
-                    sharedPadId = source,
-                    onToggleSharedPad = onToggleSharedPad,
-                    streamConfig = streamConfig,
-                    streamTelemetry = streamTelemetry,
-                    onUpdateStreamConfig = onUpdateStreamConfig,
-                    onStartInputPassthrough = onStartInputPassthrough,
-                    onStopInputPassthrough = onStopInputPassthrough,
                     activePane = activePane,
                     airMouseMode = airMouseMode,
                     onSetAirMouseMode = onAirMouseModeChange,
@@ -630,19 +669,11 @@ internal fun ControlMainDeckShell(
                         onConnectionExpandedChange(false)
                     },
                     onOpenGamepadSlots = { onOpenGamepadSlots(); onConnectionExpandedChange(false) },
-                    onToggleKeyboardMode = {
-                        onToggleKeyboardMode()
-                        onConnectionExpandedChange(false)
-                    },
-                    onSetKeyboardMode = { mode ->
-                        onSelectPane(ControlPane.KEYBOARD)
-                        onSelectKeyboardMode(mode)
-                        onConnectionExpandedChange(false)
-                    },
-                    onToggleMediaMode = { onSetMediaMode(!mediaMultimediaMode); onConnectionExpandedChange(false) },
-                    onSetMediaMode = { onSelectPane(ControlPane.MEDIA); onSetMediaMode(it); onConnectionExpandedChange(false) },
                     onEnterFullScreen = onEnterFullScreen,
                     mouseLayout = mouseLayout,
+                    mouseQuickSlots = mouseQuickSlots,
+                    onCycleMouseSlot = { onCycleMouseSlot(); onConnectionExpandedChange(false) },
+                    onOpenMouseSlots = { onOpenMouseSlots(); onConnectionExpandedChange(false) },
                     onSelectMouseLayout = { variant ->
                         onSelectPane(ControlPane.TRACKPAD)
                         onSelectMouseLayout(variant)
@@ -650,7 +681,6 @@ internal fun ControlMainDeckShell(
                     },
                     onOpenTouchpadOptions = {
                         onSelectPane(ControlPane.TRACKPAD)
-                        if (airMouseMode) onToggleMouseMode()
                         onSpeedPanelExpandedChange(true)
                         onConnectionExpandedChange(false)
                     },

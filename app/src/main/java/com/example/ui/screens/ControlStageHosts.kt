@@ -175,18 +175,15 @@ internal fun ControlFullScreenStage(
                     onTouchpadMove = { dx, dy ->
                         when (effectiveTransport) {
                             ControlTransport.BLUETOOTH_HID -> onHidMouseMove(dx, dy, 0)
-                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseMove(dx, dy, 0)
                             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse ($dx,$dy)")
+                            else -> onScrcpyMouseMove(dx, dy, 0)
                         }
                     },
                     onTouchpadClick = {
                         when (effectiveTransport) {
                             ControlTransport.BLUETOOTH_HID -> onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
-                            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
-                            ControlTransport.REMOTE_DESKTOP -> {
-                                gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
-                                gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
-                            }
+                            ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse left click")
+                            else -> onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
                         }
                     },
                     macros = settings.gamepadMacros,
@@ -237,6 +234,7 @@ internal fun ControlFullScreenStage(
                     accelCurve = settings.trackpadAccelCurve,
                     onAdbTap = onAdbTap,
                     onAdbSwipe = onAdbSwipe,
+                    onFallbackRightClick = { effectiveMouseClick(BluetoothHidController.MOUSE_RIGHT) },
                     buttonLayout = buttonLayout,
                     onButtonLayoutChange = onButtonLayoutChange
                 )
@@ -256,7 +254,7 @@ internal fun ControlFullScreenStage(
                     when (effectiveTransport) {
                         ControlTransport.BLUETOOTH_HID -> onHidText(payload)
                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
-                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
+                        else -> onAdbText(payload)
                     }
                 },
                 onSendKey = { hidUsage, hidMods, adbKey ->
@@ -267,7 +265,7 @@ internal fun ControlFullScreenStage(
                         } else if (adbKey != null) {
                             onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
                         }
-                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
+                        else -> if (adbKey != null) onAdbKey(adbKey)
                     }
                 },
                 mechanicalMode = keyboardMechanicalMode,
@@ -484,6 +482,7 @@ internal fun ControlPinnedActiveStage(
                     onToggleShift = onToggleShift,
                     onToggleMeta = onToggleMeta,
                     onSendKeyWithStickyMods = onSendKeyWithStickyMods,
+                    onHidKeyTap = onHidKeyTap,
                     onOpenRadialMenu = onOpenRadialMenu,
                     mouseLayout = mouseLayout,
                     onSelectMouseLayout = onSelectMouseLayout,
@@ -552,18 +551,15 @@ internal fun ControlPinnedActiveStage(
                             onTouchpadMove = { dx, dy ->
                                 when (effectiveTransport) {
                                     ControlTransport.BLUETOOTH_HID -> onHidMouseMove(dx, dy, 0)
-                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseMove(dx, dy, 0)
                                     ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse ($dx,$dy)")
+                                    else -> onScrcpyMouseMove(dx, dy, 0)
                                 }
                             },
                             onTouchpadClick = {
                                 when (effectiveTransport) {
                                     ControlTransport.BLUETOOTH_HID -> onHidMouseClick(BluetoothHidController.MOUSE_LEFT)
-                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
-                                    ControlTransport.REMOTE_DESKTOP -> {
-                                        gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, true)
-                                        gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, false)
-                                    }
+                                    ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse left click")
+                                    else -> onScrcpyMouseClick(BluetoothHidController.MOUSE_LEFT)
                                 }
                             },
                             macros = settings.gamepadMacros,
@@ -587,7 +583,7 @@ internal fun ControlPinnedActiveStage(
                         } else if (adbKey != null) {
                             onDispatchRemoteDesktopInput(effectiveRdMode, "Key adb=$adbKey")
                         }
-                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> if (adbKey != null) onAdbKey(adbKey)
+                        else -> if (adbKey != null) onAdbKey(adbKey)
                     }
                 }
                 when (keyboardLayout) {
@@ -599,6 +595,15 @@ internal fun ControlPinnedActiveStage(
                     }
                     com.example.ui.components.KeyboardLayoutVariant.NUMPAD -> {
                         KeyboardStandaloneNumpadDeck(onSendKey = kbKeyDispatch)
+                    }
+                    com.example.ui.components.KeyboardLayoutVariant.STREAM_DECK -> {
+                        StreamDeckMacroGrid(
+                            macros = settings.mediaMacros,
+                            isBluetoothHid = effectiveTransport == ControlTransport.BLUETOOTH_HID,
+                            onSendKey = kbKeyDispatch,
+                            onExecuteMacro = onExecuteMediaMacro,
+                            onOpenMacrosDialog = onShowMediaMacrosDialog
+                        )
                     }
                     else -> {
                         ControlKeyboardPane(
@@ -620,7 +625,7 @@ internal fun ControlPinnedActiveStage(
                                 when (effectiveTransport) {
                                     ControlTransport.BLUETOOTH_HID -> onHidText(payload)
                                     ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Text: $payload")
-                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(payload)
+                                    else -> onAdbText(payload)
                                 }
                             },
                             onRequestLandscape = onRequestLandscape,

@@ -562,7 +562,7 @@ internal fun FullScreenMediaStage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (multimediaMode) {
+                if (multimediaMode || mediaLayout == com.example.ui.components.MediaLayoutVariant.MULTIMEDIA) {
                     IconButton(
                         onClick = onToggleTuneExpanded,
                         modifier = Modifier.testTag("fullscreen_media_tune_btn")

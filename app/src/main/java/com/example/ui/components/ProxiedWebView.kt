@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.view.View
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -63,7 +64,10 @@ fun ProxiedWebView(
     onPageStarted: ((url: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit)? = null,
     onPageFinished: ((url: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit)? = null,
     onMediaUrlIntercepted: ((url: String, headers: Map<String, String>) -> Unit)? = null,
-    onPopupBlocked: ((url: String) -> Unit)? = null
+    onPopupBlocked: ((url: String) -> Unit)? = null,
+    onEnterFullscreenVideo: ((view: View, callback: WebChromeClient.CustomViewCallback) -> Unit)? = null,
+    onExitFullscreenVideo: (() -> Unit)? = null,
+    onDownloadRequested: ((url: String, userAgent: String, contentDisposition: String, mimeType: String) -> Unit)? = null
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pendingSsl by remember { mutableStateOf<PendingWebViewSslPrompt?>(null) }
@@ -77,6 +81,9 @@ fun ProxiedWebView(
     val latestBlockPopups by rememberUpdatedState(blockPopups)
     val latestOnMediaUrlIntercepted by rememberUpdatedState(onMediaUrlIntercepted)
     val latestOnPopupBlocked by rememberUpdatedState(onPopupBlocked)
+    val latestOnEnterFullscreenVideo by rememberUpdatedState(onEnterFullscreenVideo)
+    val latestOnExitFullscreenVideo by rememberUpdatedState(onExitFullscreenVideo)
+    val latestOnDownloadRequested by rememberUpdatedState(onDownloadRequested)
 
     LaunchedEffect(proxyRule) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
@@ -172,6 +179,30 @@ fun ProxiedWebView(
                         if (!title.isNullOrBlank()) {
                             latestOnTitleChanged?.invoke(title)
                         }
+                    }
+
+                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                        if (view != null && callback != null) {
+                            latestOnEnterFullscreenVideo?.invoke(view, callback)
+                        } else {
+                            super.onShowCustomView(view, callback)
+                        }
+                    }
+
+                    override fun onHideCustomView() {
+                        latestOnExitFullscreenVideo?.invoke()
+                        super.onHideCustomView()
+                    }
+                }
+
+                setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                    if (!url.isNullOrBlank()) {
+                        latestOnDownloadRequested?.invoke(
+                            url,
+                            userAgent.orEmpty(),
+                            contentDisposition.orEmpty(),
+                            mimeType.orEmpty()
+                        )
                     }
                 }
 

@@ -64,6 +64,9 @@ class DockPreferences(private val context: Context) {
             themeMode = AppThemeMode.fromId(prefs[KEY_THEME_MODE]),
             accentPreset = AppAccentPreset.fromId(prefs[KEY_ACCENT_PRESET]),
             useDynamicColor = prefs[KEY_USE_DYNAMIC_COLOR] ?: false,
+            beautifulLoadingBars = prefs[KEY_BEAUTIFUL_LOADING_BARS] ?: true,
+            browserToolbarAtTop = prefs[KEY_BROWSER_TOOLBAR_AT_TOP] ?: true,
+            browserCustomBookmarksRaw = prefs[KEY_BROWSER_CUSTOM_BOOKMARKS] ?: "",
             defaultResolutionTierId = prefs[KEY_DEFAULT_RES_TIER] ?: "1080p",
             defaultMaxFps = prefs[KEY_DEFAULT_MAX_FPS] ?: 60,
             defaultScrcpyPort = prefs[KEY_DEFAULT_SCRCPY_PORT] ?: 27183,
@@ -331,6 +334,18 @@ class DockPreferences(private val context: Context) {
 
     suspend fun setUseDynamicColor(enabled: Boolean) {
         context.dockDataStore.edit { it[KEY_USE_DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setBeautifulLoadingBars(enabled: Boolean) {
+        context.dockDataStore.edit { it[KEY_BEAUTIFUL_LOADING_BARS] = enabled }
+    }
+
+    suspend fun setBrowserToolbarAtTop(atTop: Boolean) {
+        context.dockDataStore.edit { it[KEY_BROWSER_TOOLBAR_AT_TOP] = atTop }
+    }
+
+    suspend fun setBrowserCustomBookmarksRaw(raw: String) {
+        context.dockDataStore.edit { it[KEY_BROWSER_CUSTOM_BOOKMARKS] = raw }
     }
 
     suspend fun setDefaultStreamResolution(tierId: String) {
@@ -1002,6 +1017,7 @@ class DockPreferences(private val context: Context) {
             prefs[KEY_THEME_MODE] = AppThemeMode.DARK.id
             prefs[KEY_ACCENT_PRESET] = AppAccentPreset.DUCKLING.id
             prefs[KEY_USE_DYNAMIC_COLOR] = false
+            prefs[KEY_BEAUTIFUL_LOADING_BARS] = true
             prefs[KEY_DEFAULT_RES_TIER] = "1080p"
             prefs[KEY_DEFAULT_MAX_FPS] = 60
             prefs[KEY_DEFAULT_SCRCPY_PORT] = 27183
@@ -1397,6 +1413,9 @@ class DockPreferences(private val context: Context) {
         private val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
         private val KEY_ACCENT_PRESET = stringPreferencesKey("app_accent_preset")
         private val KEY_USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
+        private val KEY_BEAUTIFUL_LOADING_BARS = booleanPreferencesKey("beautiful_loading_bars")
+        private val KEY_BROWSER_TOOLBAR_AT_TOP = booleanPreferencesKey("browser_toolbar_at_top")
+        private val KEY_BROWSER_CUSTOM_BOOKMARKS = stringPreferencesKey("browser_custom_bookmarks")
         private val KEY_DEFAULT_RES_TIER = stringPreferencesKey("default_res_tier")
         private val KEY_DEFAULT_MAX_FPS = intPreferencesKey("default_max_fps")
         private val KEY_DEFAULT_SCRCPY_PORT = intPreferencesKey("default_scrcpy_port")

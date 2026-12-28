@@ -259,7 +259,7 @@ class DeviceLinkDelegate(
                         preferences.setLastLinkedPeerKey(peer.id)
                         logEvent("LINK", "Auto-linked to ${peer.name} via ${peer.transport.shortLabel}")
                         refreshWatchQuickStatus()
-                        refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
+                        refreshCategory(LinkCategory.QUICK_TOOLS, force = true)
                     }
                     .onFailure {
                         failedAutoConnectPeerIds.add(peer.id)
@@ -391,7 +391,7 @@ class DeviceLinkDelegate(
                     logEvent("LINK", "Linked to ${peer.name} via ${peer.transport.title}")
                     showBanner("Linked ${peer.name} (${peer.transport.shortLabel})")
                     refreshWatchQuickStatus()
-                    refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
+                    refreshCategory(LinkCategory.QUICK_TOOLS, force = true)
                 }
                 .onFailure { err ->
                     showBanner(err.message ?: "Could not connect to ${peer.name}")
@@ -418,7 +418,7 @@ class DeviceLinkDelegate(
                     preferences.setLastLinkedPeerKey(peer.id)
                     logEvent("LINK", "Direct TLS linked to $host")
                     showBanner("Linked (TLS): ${label.ifBlank { host }}")
-                    refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
+                    refreshCategory(LinkCategory.QUICK_TOOLS, force = true)
                 }
                 .onFailure { err ->
                     showBanner(err.message ?: "Peer $host did not respond on DockLink Link port")
@@ -438,7 +438,7 @@ class DeviceLinkDelegate(
                         rememberConnectedLinkPeer(peer)
                     }
                     refreshWatchQuickStatus()
-                    refreshCategory(LinkCategory.SOUND_MEDIA, force = true)
+                    refreshCategory(LinkCategory.QUICK_TOOLS, force = true)
                 }
                 .onFailure { err ->
                     showBanner(err.message ?: "Paired watch is not reachable")
@@ -648,7 +648,9 @@ class DeviceLinkDelegate(
                     onResultFeedback(message)
                     if (message.contains("blocks", ignoreCase = true) ||
                         message.contains("opened", ignoreCase = true) ||
-                        message.contains("requires", ignoreCase = true)
+                        message.contains("requires", ignoreCase = true) ||
+                        message.contains("SSID:", ignoreCase = true) ||
+                        message.contains("Pass:", ignoreCase = true)
                     ) {
                         showBanner(message)
                     }
@@ -665,7 +667,8 @@ class DeviceLinkDelegate(
         if (!hasControlBackend()) {
             return Result.failure(IllegalStateException("Connect Link peer or local ADB first"))
         }
-        return controller.setQuickToggle(key, enabled).map { (updated, message) ->
+        val previous = _state.value.quickToggles
+        return controller.setQuickToggle(key, enabled, previous = previous).map { (updated, message) ->
             _state.update { it.copy(quickToggles = updated) }
             logEvent("LINK", "Quick toggle $key -> $message")
             message
@@ -737,7 +740,7 @@ class DeviceLinkDelegate(
         }
     }
 
-    fun openUrlOnTarget(rawUrl: String) {
+    fun openUrlOnTarget(rawUrl: String, onSuccess: () -> Unit = {}) {
         if (!hasControlBackend()) {
             showBanner("Connect a device in Link first")
             return
@@ -752,6 +755,9 @@ class DeviceLinkDelegate(
                 .onSuccess { msg ->
                     logEvent("LINK", msg)
                     showBanner(msg)
+                    withContext(Dispatchers.Main) {
+                        onSuccess()
+                    }
                 }
                 .onFailure { err ->
                     showBanner(err.message ?: "Failed to open URL on target")
@@ -976,12 +982,21 @@ class DeviceLinkDelegate(
 
     fun seekMediaTo(targetMs: Long) {
         val media = _state.value.soundMedia.activeMedia
-        val clamped = targetMs.coerceIn(0L, media.durationMs.coerceAtLeast(targetMs))
+        val maxDuration = media.durationMs.coerceAtLeast(targetMs)
+        val clamped = targetMs.coerceIn(0L, maxDuration)
         val delta = clamped - media.positionMs
+        val absDelta = kotlin.math.abs(delta)
+        val appliedPosition = if (transportRouter.state.value.isDirectPeerConnected || absDelta < 1_000L) {
+            clamped
+        } else {
+            val steps = (absDelta / 10_000L).toInt().coerceIn(1, 6)
+            val quantizedDelta = (if (delta >= 0L) 1L else -1L) * steps * 10_000L
+            (media.positionMs + quantizedDelta).coerceIn(0L, maxDuration)
+        }
         _state.update { cur ->
             cur.copy(
                 soundMedia = cur.soundMedia.copy(
-                    activeMedia = cur.soundMedia.activeMedia.copy(positionMs = clamped)
+                    activeMedia = cur.soundMedia.activeMedia.copy(positionMs = appliedPosition)
                 )
             )
         }
@@ -996,27 +1011,19 @@ class DeviceLinkDelegate(
 
     fun toggleShuffle() {
         val media = _state.value.soundMedia.activeMedia
-        val next = !media.shuffleEnabled
-        _state.update { cur ->
-            cur.copy(soundMedia = cur.soundMedia.copy(activeMedia = media.copy(shuffleEnabled = next)))
-        }
         scope.launch(Dispatchers.IO) {
             controller.toggleShuffle(media.packageName)
-            logEvent("LINK", "Media shuffle -> ${if (next) "ON" else "OFF"}")
-            showBanner("Sent shuffle broadcast (supported players only)")
+            logEvent("LINK", "Sent shuffle broadcast to ${media.packageName.ifBlank { "active player" }}")
+            showBanner("Sent shuffle command (supported players only)")
         }
     }
 
     fun cycleRepeat() {
         val media = _state.value.soundMedia.activeMedia
-        val next = (media.repeatMode + 1) % 3
-        _state.update { cur ->
-            cur.copy(soundMedia = cur.soundMedia.copy(activeMedia = media.copy(repeatMode = next)))
-        }
         scope.launch(Dispatchers.IO) {
             controller.cycleRepeat(media.packageName)
-            logEvent("LINK", "Media repeat -> ${when (next) { 1 -> "One"; 2 -> "All"; else -> "Off" }}")
-            showBanner("Sent repeat broadcast (supported players only)")
+            logEvent("LINK", "Sent repeat broadcast to ${media.packageName.ifBlank { "active player" }}")
+            showBanner("Sent repeat command (supported players only)")
         }
     }
 
@@ -1074,6 +1081,7 @@ class DeviceLinkDelegate(
 
     fun setAppVolume(packageName: String, volumePercent: Int) {
         val clamped = volumePercent.coerceIn(0, 100)
+        val prevApps = _state.value.soundMedia.appVolumes
         _state.update { cur ->
             cur.copy(
                 soundMedia = cur.soundMedia.copy(
@@ -1100,6 +1108,9 @@ class DeviceLinkDelegate(
                     }
                 }
                 .onFailure { err ->
+                    _state.update { cur ->
+                        cur.copy(soundMedia = cur.soundMedia.copy(appVolumes = prevApps))
+                    }
                     showBanner(err.message ?: "Could not adjust app volume")
                 }
         }
@@ -1287,9 +1298,14 @@ class DeviceLinkDelegate(
         }
     }
 
+    private fun resolveDisplayRecoveryEndpoint(): String? =
+        adbClient.connectedEndpoint.value
+            ?: transportRouter.state.value.connectedPeer?.id
+            ?: if (transportRouter.state.value.isControllingLocalDevice) "local" else null
+
     fun setResolution(resolution: String?) {
         scope.launch(Dispatchers.IO) {
-            val endpoint = adbClient.connectedEndpoint.value
+            val endpoint = resolveDisplayRecoveryEndpoint()
             displayRecovery.markDisplayDirtyBeforeModification(endpoint)
             controller.setResolution(resolution)
                 .onSuccess {
@@ -1307,7 +1323,7 @@ class DeviceLinkDelegate(
 
     fun setDensity(dpi: Int?) {
         scope.launch(Dispatchers.IO) {
-            val endpoint = adbClient.connectedEndpoint.value
+            val endpoint = resolveDisplayRecoveryEndpoint()
             displayRecovery.markDisplayDirtyBeforeModification(endpoint)
             controller.setDensity(dpi)
                 .onSuccess {

@@ -64,9 +64,12 @@ class EnetUdpInputClient {
     private val ackCount = AtomicLong(0L)
     private val failedCount = AtomicLong(0L)
     private var handshakeTimeoutJob: Job? = null
+    private val connectGen = AtomicInteger(0)
+    private val pendingPingSeq = AtomicInteger(-1)
+    private val pendingPingSentNs = AtomicLong(0L)
     private val connectId: Int = SecureRandom().nextInt().let { if (it == 0) 0x454E4554 else it }
     @Volatile private var peerId: Short = UNASSIGNED_PEER_ID
-    @Volatile private var lastPingSentNs: Long = 0L
+    @Volatile private var lastConnectSentNs: Long = 0L
 
     fun connect(
         host: String,
@@ -80,6 +83,7 @@ class EnetUdpInputClient {
             return
         }
         disconnect()
+        val gen = connectGen.incrementAndGet()
         val safePort = port.coerceIn(1, 65535)
         _state.value = EnetUdpState(
             isConnecting = true,
@@ -88,12 +92,18 @@ class EnetUdpInputClient {
             statusDetail = "Opening ENet UDP $cleanHost:$safePort…"
         )
         scope.launch {
+            var createdSocket: DatagramSocket? = null
             runCatching {
                 val target = InetSocketAddress(cleanHost, safePort)
                 val sock = DatagramSocket().apply {
                     reuseAddress = true
                     soTimeout = 500
                     trafficClass = 0x10 // IPTOS_LOWDELAY
+                }
+                createdSocket = sock
+                if (gen != connectGen.get()) {
+                    runCatching { sock.close() }
+                    return@launch
                 }
                 socket = sock
                 remoteAddress = target
@@ -103,6 +113,9 @@ class EnetUdpInputClient {
                 sentCount.set(0L)
                 ackCount.set(0L)
                 failedCount.set(0L)
+                pendingPingSeq.set(-1)
+                pendingPingSentNs.set(0L)
+                lastConnectSentNs = System.nanoTime()
 
                 receiveJob = scope.launch { runReceiveLoop(sock, cleanHost, safePort) }
                 sendSunshinePingIfPresent(sock, target, pingPayloadHex, seq = 0)
@@ -123,15 +136,17 @@ class EnetUdpInputClient {
                     repeat(3) { attempt ->
                         delay(1_200L)
                         val cur = _state.value
-                        if (!cur.isConnecting || cur.isConnected || sock.isClosed) return@launch
+                        if (gen != connectGen.get() || !cur.isConnecting || cur.isConnected || sock.isClosed) return@launch
                         runCatching {
                             sendSunshinePingIfPresent(sock, target, pingPayloadHex, seq = attempt + 1)
+                            lastConnectSentNs = System.nanoTime()
                             sendConnectPacket(sock, target, connectData)
                         }
                     }
-                    delay(HANDSHAKE_TIMEOUT_MS - 3_600L)
+                    val remainingWait = (HANDSHAKE_TIMEOUT_MS - 3_600L).coerceAtLeast(0L)
+                    if (remainingWait > 0L) delay(remainingWait)
                     val cur = _state.value
-                    if (cur.isConnecting && !cur.isConnected) {
+                    if (gen == connectGen.get() && cur.isConnecting && !cur.isConnected) {
                         val failed = failedCount.incrementAndGet()
                         disconnectSocketOnly(sock)
                         _state.update {
@@ -146,6 +161,8 @@ class EnetUdpInputClient {
                     }
                 }
             }.onFailure { err ->
+                runCatching { createdSocket?.close() }
+                if (gen != connectGen.get()) return@launch
                 val failed = failedCount.incrementAndGet()
                 disconnect()
                 _state.update {
@@ -331,6 +348,41 @@ class EnetUdpInputClient {
         }
     }
 
+    fun sendBinaryMouseRelative(dx: Int, dy: Int, wheel: Int = 0): Boolean {
+        val sock = socket
+        val target = remoteAddress
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
+            recordSendFailure("ENet not connected")
+            return false
+        }
+        if (dx == 0 && dy == 0 && wheel == 0) return false
+        return runCatching {
+            val seqGroup = seqVal(unseqGroup.incrementAndGet())
+            val payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+            payload.put(INPUT_MAGIC_MOUSE_REL)
+            payload.put(wheel.coerceIn(-12, 12).toByte())
+            payload.putShort(dx.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+            payload.putShort(dy.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+            payload.putShort(seqGroup.toShort())
+            val packet = buildEnetCommandPacket(
+                command = CMD_SEND_UNSEQUENCED,
+                channelId = CHANNEL_INPUT,
+                reliableSequence = reliableSeq.get(),
+                payload = payload.array(),
+                unsequencedGroup = seqGroup
+            )
+            sock.send(DatagramPacket(packet, packet.size, target))
+            val sent = sentCount.incrementAndGet()
+            if (sent == 1L || sent % 20L == 0L) {
+                _state.update { it.copy(packetsSent = sent) }
+            }
+            true
+        }.getOrElse { err ->
+            recordSendFailure(err.message)
+            false
+        }
+    }
+
     fun sendBinaryMouseButton(buttonBit: Int, pressed: Boolean): Boolean {
         val sock = socket
         val target = remoteAddress
@@ -387,9 +439,10 @@ class EnetUdpInputClient {
     }
 
     fun sendBinaryText(text: String): Boolean {
+        if (text.isEmpty()) return false
         val sock = socket
         val target = remoteAddress
-        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed || text.isEmpty()) {
+        if (!_state.value.isConnected || sock == null || target == null || sock.isClosed) {
             recordSendFailure("ENet not connected")
             return false
         }
@@ -449,21 +502,25 @@ class EnetUdpInputClient {
     }
 
     private fun disconnectSocketOnly(sock: DatagramSocket) {
-        receiveJob?.cancel()
-        receiveJob = null
-        keepAliveJob?.cancel()
-        keepAliveJob = null
-        handshakeTimeoutJob?.cancel()
-        handshakeTimeoutJob = null
         runCatching { sock.close() }
         if (socket === sock) {
             socket = null
             remoteAddress = null
             peerId = UNASSIGNED_PEER_ID
         }
+        receiveJob?.cancel()
+        receiveJob = null
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        handshakeTimeoutJob?.cancel()
+        handshakeTimeoutJob = null
     }
 
     fun disconnect() {
+        connectGen.incrementAndGet()
+        pendingPingSeq.set(-1)
+        pendingPingSentNs.set(0L)
+        lastConnectSentNs = 0L
         handshakeTimeoutJob?.cancel()
         handshakeTimeoutJob = null
         receiveJob?.cancel()
@@ -552,11 +609,13 @@ class EnetUdpInputClient {
         while (scope.isActive && !sock.isClosed) {
             delay(KEEP_ALIVE_MS)
             runCatching {
-                lastPingSentNs = System.nanoTime()
+                val pingSeq = reliableSeq.incrementAndGet()
+                pendingPingSeq.set(pingSeq and 0xFFFF)
+                pendingPingSentNs.set(System.nanoTime())
                 val ping = buildEnetCommandPacket(
                     command = (CMD_PING or CMD_FLAG_ACKNOWLEDGE),
                     channelId = 0xFF,
-                    reliableSequence = reliableSeq.incrementAndGet(),
+                    reliableSequence = pingSeq,
                     payload = ByteArray(0)
                 )
                 sock.send(DatagramPacket(ping, ping.size, target))
@@ -608,10 +667,24 @@ class EnetUdpInputClient {
                 handshakeTimeoutJob?.cancel()
                 handshakeTimeoutJob = null
                 val acks = ackCount.incrementAndGet()
-                val rtt = if (lastPingSentNs > 0L) {
-                    ((System.nanoTime() - lastPingSentNs) / 1_000_000f).coerceIn(0.2f, 999f)
-                } else {
-                    _state.value.rttMs
+                val rtt = when {
+                    cmd == CMD_VERIFY_CONNECT && lastConnectSentNs > 0L -> {
+                        val elapsed = ((System.nanoTime() - lastConnectSentNs) / 1_000_000f).coerceIn(0.2f, 999f)
+                        lastConnectSentNs = 0L
+                        elapsed
+                    }
+                    cmd == CMD_ACKNOWLEDGE && pkt.length >= offset + 6 -> {
+                        val ackedSeq = bb.getShort(offset + 4).toInt() and 0xFFFF
+                        if (ackedSeq == pendingPingSeq.get()) {
+                            val sentNs = pendingPingSentNs.getAndSet(0L)
+                            pendingPingSeq.compareAndSet(ackedSeq, -1)
+                            if (sentNs > 0L) ((System.nanoTime() - sentNs) / 1_000_000f).coerceIn(0.2f, 999f)
+                            else _state.value.rttMs
+                        } else {
+                            _state.value.rttMs
+                        }
+                    }
+                    else -> _state.value.rttMs
                 }
                 _state.update {
                     it.copy(
@@ -678,7 +751,7 @@ class EnetUdpInputClient {
 
     companion object {
         const val DEFAULT_CONTROL_PORT = 47999
-        private const val HANDSHAKE_TIMEOUT_MS = 2_500L
+        private const val HANDSHAKE_TIMEOUT_MS = 4_800L
         private const val KEEP_ALIVE_MS = 1_500L
         private const val UNASSIGNED_PEER_ID: Short = 0x0FFF
         private const val HEADER_FLAG_SENT_TIME = 0x8000
@@ -697,6 +770,7 @@ class EnetUdpInputClient {
         private const val INPUT_MAGIC_EVENT: Byte = 0x45 // 'E'
         private const val INPUT_MAGIC_KEY: Byte = 0x4B // 'K'
         private const val INPUT_MAGIC_MOUSE: Byte = 0x4D // 'M'
+        private const val INPUT_MAGIC_MOUSE_REL: Byte = 0x52 // 'R'
         private const val INPUT_MAGIC_TEXT: Byte = 0x54 // 'T'
         private const val INPUT_MAGIC_WHEEL: Byte = 0x57 // 'W'
     }

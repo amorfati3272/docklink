@@ -204,30 +204,6 @@ internal fun ControlRotationAndSensorEffects(
                                         }
                                     }
                                 }
-                                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
-                                    if (isDown) {
-                                        volumeState.holdJob?.cancel()
-                                        volumeState.holdActive = false
-                                        volumeState.holdJob = controlScope.launch {
-                                            delay(280L)
-                                            volumeState.holdActive = true
-                                            volumeState.leftHeld = true
-                                            onAirMouseLeftHeldChange(true)
-                                            latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, true)
-                                        }
-                                    } else {
-                                        volumeState.holdJob?.cancel()
-                                        volumeState.holdJob = null
-                                        if (volumeState.holdActive) {
-                                            volumeState.holdActive = false
-                                            volumeState.leftHeld = false
-                                            onAirMouseLeftHeldChange(false)
-                                            latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
-                                        } else {
-                                            latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
-                                        }
-                                    }
-                                }
                                 ControlTransport.REMOTE_DESKTOP -> {
                                     if (isDown) {
                                         volumeState.holdJob?.cancel()
@@ -252,6 +228,30 @@ internal fun ControlRotationAndSensorEffects(
                                         }
                                     }
                                 }
+                                else -> {
+                                    if (isDown) {
+                                        volumeState.holdJob?.cancel()
+                                        volumeState.holdActive = false
+                                        volumeState.holdJob = controlScope.launch {
+                                            delay(280L)
+                                            volumeState.holdActive = true
+                                            volumeState.leftHeld = true
+                                            onAirMouseLeftHeldChange(true)
+                                            latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, true)
+                                        }
+                                    } else {
+                                        volumeState.holdJob?.cancel()
+                                        volumeState.holdJob = null
+                                        if (volumeState.holdActive) {
+                                            volumeState.holdActive = false
+                                            volumeState.leftHeld = false
+                                            onAirMouseLeftHeldChange(false)
+                                            latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
+                                        } else {
+                                            latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
+                                        }
+                                    }
+                                }
                             }
                             true
                         }
@@ -260,8 +260,8 @@ internal fun ControlRotationAndSensorEffects(
                             if (isDown) {
                                 when (latestTransport) {
                                     ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_RIGHT)
-                                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnScrcpyClick(BluetoothHidController.MOUSE_RIGHT)
                                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse right click")
+                                    else -> latestOnScrcpyClick(BluetoothHidController.MOUSE_RIGHT)
                                 }
                             }
                             true
@@ -282,8 +282,8 @@ internal fun ControlRotationAndSensorEffects(
                 onAirMouseLeftHeldChange(false)
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, false)
-                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left up")
+                    else -> latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, false)
                 }
             }
             onVolumeLeftPressedChange(false)
@@ -363,6 +363,10 @@ internal fun ControlDialogsHost(
     gamepadQuickSlots: List<GamepadQuickSlot>,
     onSaveGamepadQuickSlots: (List<GamepadQuickSlot>) -> Unit,
     onDismissGamepadSlotsDialog: () -> Unit,
+    showMouseSlotsDialog: Boolean = false,
+    mouseQuickSlots: List<com.example.ui.components.MouseLayoutVariant> = com.example.ui.components.MouseLayoutVariant.DEFAULT_SLOTS,
+    onSaveMouseQuickSlots: (List<com.example.ui.components.MouseLayoutVariant>) -> Unit = {},
+    onDismissMouseSlotsDialog: () -> Unit = {},
     showKeyboardSlotsDialog: Boolean = false,
     keyboardQuickSlots: List<KeyboardLayoutVariant> = KeyboardLayoutVariant.DEFAULT_SLOTS,
     onSaveKeyboardQuickSlots: (List<KeyboardLayoutVariant>) -> Unit = {},
@@ -453,7 +457,7 @@ internal fun ControlDialogsHost(
                     effectiveRdMode,
                     "Key usage=${usage.toInt() and 0xFF} mod=$modInt"
                 )
-                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
+                else -> {
                     if (adbKey != null) latestOnAdbKeyWithMeta(adbKey, hidModsToAndroidMeta(modInt))
                 }
             }
@@ -505,6 +509,17 @@ internal fun ControlDialogsHost(
                 onDismissGamepadSlotsDialog()
             },
             onDismiss = onDismissGamepadSlotsDialog
+        )
+    }
+    if (showMouseSlotsDialog) {
+        com.example.ui.components.MouseQuickSlotsDialog(
+            selectedSlots = mouseQuickSlots,
+            onSave = { nextSlots ->
+                onSaveMouseQuickSlots(nextSlots)
+                com.example.ui.components.saveMouseQuickSlots(context, nextSlots)
+                onDismissMouseSlotsDialog()
+            },
+            onDismiss = onDismissMouseSlotsDialog
         )
     }
     if (showKeyboardSlotsDialog) {

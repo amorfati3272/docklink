@@ -383,8 +383,9 @@ fun HubRemoteToolsCard(
         // Streaming transfer progress indicator
         val transferProgress = state.transferProgress
         if (stateMatchesCard && state.isBusy && transferProgress != null) {
-            LinearProgressIndicator(
+            com.example.ui.components.common.DockLinearProgressBar(
                 progress = { transferProgress.coerceIn(0f, 1f) },
+                nodeCount = 5,
                 modifier = Modifier.fillMaxWidth()
             )
         }

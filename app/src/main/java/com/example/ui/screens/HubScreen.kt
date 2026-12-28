@@ -133,9 +133,13 @@ import com.example.ui.components.isRemoteDesktopModeEnabled
 import com.example.ui.components.shortRemoteSolutionLabel
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SettingToggleChip
+import com.example.core.link.WifiAudioConfig
+import com.example.core.link.WifiAudioState
+import com.example.ui.SndcpyRemoteStatus
 import com.example.ui.components.CastReceiverCard
 import com.example.ui.components.MoonlightHostServerCard
 import com.example.ui.components.hub.WebHubSharingCard
+import com.example.ui.components.link.WifiAudioCard
 import com.example.ui.components.ShizukuStatusCard
 import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.ContentCopy
@@ -160,6 +164,7 @@ import com.example.ui.components.hub.HubDomainFilter
 import com.example.ui.components.hub.HubToysCard
 import com.example.ui.components.hub.HubTransportHeader
 import com.example.ui.components.hub.HubViewMode
+import com.example.ui.icons.filled.Cast
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MonoTextStyle
 
@@ -327,6 +332,22 @@ fun HubScreen(
     onOpenCastReceiverStage: () -> Unit = {},
     onCastManualUrl: (String, String?) -> Unit = { _, _ -> },
     onUpdateCastReceiverConfig: ((com.example.core.cast.CastReceiverConfig) -> com.example.core.cast.CastReceiverConfig) -> Unit = {},
+    wifiAudioState: WifiAudioState = WifiAudioState(),
+    suggestedWifiAudioPeerIp: String = "",
+    onStartWifiAudioReceiver: (WifiAudioConfig) -> Unit = {},
+    onStartWifiAudioSender: (WifiAudioConfig) -> Unit = {},
+    onStopWifiAudio: () -> Unit = {},
+    onSetWifiAudioMuted: (Boolean) -> Unit = {},
+    onSetWifiAudioGain: (Int) -> Unit = {},
+    onSetWifiAudioDelay: (Int) -> Unit = {},
+    onRefreshWifiAudioIp: () -> Unit = {},
+    sndcpyRemoteStatus: SndcpyRemoteStatus = SndcpyRemoteStatus(),
+    onRefreshSndcpyStatus: () -> Unit = {},
+    onDownloadAndInstallSndcpy: () -> Unit = {},
+    onOpenSndcpyGitHub: () -> Unit = {},
+    onToggleSndcpyHiddenOnTv: (Boolean) -> Unit = {},
+    onToggleSndcpyAutoHide: (Boolean) -> Unit = {},
+    onUninstallSndcpyFromTv: () -> Unit = {},
     onSendClipboardToTarget: (String) -> Unit = {},
     onUpdateWebHubPort: (Int) -> Unit = {},
     onSetAllowRemoteAdbShell: (Boolean) -> Unit = {},
@@ -352,6 +373,7 @@ fun HubScreen(
     var viewMode by rememberSaveable { mutableStateOf(HubViewMode.DECKS) }
     var activeTab by rememberSaveable { mutableStateOf(HubDomainFilter.SERVICES) }
     var headerDrawerExpanded by rememberSaveable { mutableStateOf(false) }
+    var hostingBridgesExpanded by rememberSaveable { mutableStateOf(false) }
     var networkingExpanded by rememberSaveable { mutableStateOf(false) }
     var remoteDesktopExpanded by rememberSaveable { mutableStateOf(false) }
     var filesExpanded by rememberSaveable { mutableStateOf(false) }
@@ -1044,7 +1066,83 @@ fun HubScreen(
             }
         }
 
-        // 2. REMOTE DESKTOP: Shared solution strip + enabled-only config cards, Embedded Host & Sunshine
+        // 2a. HOSTING & BRIDGES: Moonlight Host, Cast Receiver & Wi-Fi Audio Bridge
+        if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.HOSTING_BRIDGES) {
+            item(key = "hub_section_hosting_bridges") {
+                val hostingLiveCount = listOf(
+                    moonlightHostState.isRunning,
+                    castReceiverState.running,
+                    wifiAudioState.isActive || wifiAudioState.isStarting
+                ).count { it }
+                HubCollapsibleSection(
+                    title = stringResource(R.string.hub_domain_hosting_bridges),
+                    summary = if (hostingLiveCount > 0) {
+                        stringResource(R.string.hub_hosting_active_fmt, hostingLiveCount)
+                    } else {
+                        stringResource(R.string.hub_hosting_subtitle)
+                    },
+                    icon = Icons.Filled.Cast,
+                    accentColor = HubDomainFilter.HOSTING_BRIDGES.accentColor(),
+                    expanded = hostingBridgesExpanded,
+                    alwaysExpanded = currentFilter == HubDomainFilter.HOSTING_BRIDGES,
+                    onToggle = { hostingBridgesExpanded = !hostingBridgesExpanded },
+                    testTag = "hub_section_toggle_hosting_bridges"
+                ) {
+                    // Embedded Sunshine-compatible Moonlight Host (Android Screen -> Moonlight clients)
+                    MoonlightHostServerCard(
+                        state = moonlightHostState,
+                        onStartHost = onStartMoonlightHost,
+                        onStopHost = onStopMoonlightHost,
+                        onRotatePin = onRotateMoonlightHostPin,
+                        onSubmitPin = onSubmitMoonlightHostPin,
+                        onCancelPairing = onCancelMoonlightHostPairing,
+                        onUnpairClient = onUnpairMoonlightHostClient,
+                        onUnpairAllClients = onUnpairAllMoonlightHostClients,
+                        onUpdateConfig = onUpdateMoonlightHostConfig
+                    )
+
+                    // Multi-Protocol Cast Receiver (AirPlay, Chromecast/DIAL, DLNA/UPnP, Web Caster)
+                    CastReceiverCard(
+                        state = castReceiverState,
+                        onStartReceiver = onStartCastReceiver,
+                        onStopReceiver = onStopCastReceiver,
+                        onOpenStage = onOpenCastReceiverStage,
+                        onCastManualUrl = onCastManualUrl,
+                        onUpdateConfig = onUpdateCastReceiverConfig,
+                        onOpenWebCaster = {
+                            onOpenBuiltInBrowser(defaultBrowserUrl, "Web Caster")
+                        },
+                        onNotify = onNotify
+                    )
+
+                    // Wi-Fi Audio Bridge (Speaker / Sender) & Advanced TV sndcpy Manager
+                    WifiAudioCard(
+                        state = wifiAudioState,
+                        suggestedPeerIp = suggestedWifiAudioPeerIp,
+                        initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
+                        onStartReceiver = onStartWifiAudioReceiver,
+                        onStartSender = onStartWifiAudioSender,
+                        onStop = onStopWifiAudio,
+                        onSetMuted = onSetWifiAudioMuted,
+                        onSetGainPct = onSetWifiAudioGain,
+                        onSetDelayMs = onSetWifiAudioDelay,
+                        onRefreshIp = onRefreshWifiAudioIp,
+                        isAdbConnected = adbState == AdbConnectionState.CONNECTED,
+                        sndcpyRemoteStatus = sndcpyRemoteStatus,
+                        onRefreshSndcpyStatus = onRefreshSndcpyStatus,
+                        onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
+                        onOpenSndcpyGitHub = onOpenSndcpyGitHub,
+                        onPickSndcpyApk = onPickApkForAdb,
+                        onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
+                        onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
+                        onUninstallSndcpyFromTv = onUninstallSndcpyFromTv,
+                        showSndcpySection = true
+                    )
+                }
+            }
+        }
+
+        // 2b. REMOTE PROTOCOLS: Shared solution strip + client setup cards (live sessions launch in Stream)
         if (currentFilter == HubDomainFilter.ALL || currentFilter == HubDomainFilter.REMOTE_DESKTOP) {
             item(key = "hub_section_remote_desktop") {
                 val enabledRdModes = REMOTE_DESKTOP_SOLUTIONS.filter {
@@ -1053,7 +1151,7 @@ fun HubScreen(
                 val rdSummary = if (enabledRdModes.isEmpty()) stringResource(R.string.hub_rd_all_off)
                 else enabledRdModes.joinToString(" · ") { shortRemoteSolutionLabel(it) }
                 HubCollapsibleSection(
-                    title = stringResource(R.string.hub_domain_remote_desktop),
+                    title = stringResource(R.string.hub_domain_remote_protocols),
                     summary = rdSummary,
                     icon = Icons.Filled.Monitor,
                     accentColor = HubDomainFilter.REMOTE_DESKTOP.accentColor(),
@@ -1117,6 +1215,7 @@ fun HubScreen(
                         onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
                         onOpenChromeRemoteStore = onOpenChromeRemoteStore,
                         onNotify = onNotify,
+                        setupOnlyMode = true,
                         moonlightHeaderSlot = { inlineSettings ->
                             MachinedCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1131,8 +1230,9 @@ fun HubScreen(
                                     )
 
                                     if (moonlightMod.isInstalling) {
-                                        LinearProgressIndicator(
+                                        com.example.ui.components.common.DockLinearProgressBar(
                                             progress = { moonlightMod.downloadProgress.coerceIn(0.05f, 1f) },
+                                            nodeCount = 5,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
@@ -1191,33 +1291,6 @@ fun HubScreen(
                                     }
                                 }
                             }
-
-                            // Embedded Sunshine-compatible Moonlight Host (Android Screen -> Moonlight clients)
-                            MoonlightHostServerCard(
-                                state = moonlightHostState,
-                                onStartHost = onStartMoonlightHost,
-                                onStopHost = onStopMoonlightHost,
-                                onRotatePin = onRotateMoonlightHostPin,
-                                onSubmitPin = onSubmitMoonlightHostPin,
-                                onCancelPairing = onCancelMoonlightHostPairing,
-                                onUnpairClient = onUnpairMoonlightHostClient,
-                                onUnpairAllClients = onUnpairAllMoonlightHostClients,
-                                onUpdateConfig = onUpdateMoonlightHostConfig
-                            )
-
-                            // Multi-Protocol Cast Receiver (AirPlay, Chromecast/DIAL, DLNA/UPnP, Web Caster)
-                            CastReceiverCard(
-                                state = castReceiverState,
-                                onStartReceiver = onStartCastReceiver,
-                                onStopReceiver = onStopCastReceiver,
-                                onOpenStage = onOpenCastReceiverStage,
-                                onCastManualUrl = onCastManualUrl,
-                                onUpdateConfig = onUpdateCastReceiverConfig,
-                                onOpenWebCaster = {
-                                    onOpenBuiltInBrowser(defaultBrowserUrl, "Web Caster")
-                                },
-                                onNotify = onNotify
-                            )
 
                             // Sunshine Host Web UI & Ping Card
                             if (sunshineShortcut != null) {
@@ -1425,17 +1498,6 @@ fun HubScreen(
                     )
 
                     HubFileTransferCard(
-                        adbConnected = adbState == AdbConnectionState.CONNECTED,
-                        onPickApkForAdb = onPickApkForAdb,
-                        onOpenFilesCategory = {
-                            if (viewMode == HubViewMode.TABS && activeTab == HubDomainFilter.FILES) {
-                                onNotify("Already viewing Files")
-                            } else {
-                                viewMode = HubViewMode.TABS
-                                activeTab = HubDomainFilter.FILES
-                                filesExpanded = true
-                            }
-                        },
                         onNotify = onNotify
                     )
                 }
@@ -1511,7 +1573,7 @@ fun HubScreen(
                         isRemoteAdbReady = adbState == AdbConnectionState.CONNECTED,
                         remoteEndpointLabel = connectedEndpoint,
                         onRunRemoteAdbShell = onRunRemoteAdbShell,
-                        onPickApkForRemoteAdb = onPickApkForAdb
+                        onPickApkForRemoteAdb = null
                     )
 
                     // Multi-Step Automation Macros & Routines

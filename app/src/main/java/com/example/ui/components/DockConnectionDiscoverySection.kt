@@ -12,15 +12,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,34 +64,36 @@ enum class ConnectionTypeFilter(
 ) {
     ALL("all", R.string.conn_filter_all),
     ADB("adb", R.string.conn_filter_adb),
-    BT_HID("bt_hid", R.string.conn_filter_bt_hid),
     LINK("link", R.string.conn_filter_link),
     RD("rd", R.string.conn_filter_rd);
 
     fun iconVector(): ImageVector = when (this) {
         ALL -> Icons.Filled.Devices
         ADB -> Icons.Filled.DeveloperMode
-        BT_HID -> Icons.Filled.Bluetooth
         LINK -> Icons.Filled.Hub
         RD -> Icons.Filled.DesktopWindows
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConnectionTypeFilterRow(
     selected: ConnectionTypeFilter,
     onSelect: (ConnectionTypeFilter) -> Unit,
+    availableFilters: List<ConnectionTypeFilter> = ConnectionTypeFilter.entries,
+    counts: Map<ConnectionTypeFilter, Int> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        ConnectionTypeFilter.entries.forEach { filter ->
+        availableFilters.forEach { filter ->
             val isSelected = selected == filter
+            val count = counts[filter]
+            val baseLabel = stringResource(filter.labelRes)
+            val labelText = if (count != null && count > 0) "$baseLabel ($count)" else baseLabel
             FilterChip(
                 selected = isSelected,
                 onClick = { onSelect(filter) },
@@ -98,14 +106,16 @@ fun ConnectionTypeFilterRow(
                 },
                 label = {
                     Text(
-                        text = stringResource(filter.labelRes),
+                        text = labelText,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false
                     )
                 },
-                modifier = Modifier.testTag("connection_filter_${filter.id}")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("connection_filter_${filter.id}")
             )
         }
     }
@@ -163,17 +173,92 @@ fun ConnectionBtHidPanel(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            if (hidState.isScanning) {
-                LinearProgressIndicator(
+            val isDroppedOrDriverIssue = hidState.statusDetail.contains("dropped", ignoreCase = true) ||
+                hidState.statusDetail.contains("re-pair", ignoreCase = true) ||
+                hidState.statusDetail.contains("declined", ignoreCase = true)
+
+            if (isDroppedOrDriverIssue) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(99.dp))
+                        .testTag("bt_hid_troubleshoot_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.conn_bt_driver_help_title),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        val hostHint = hidState.bondedHosts.firstOrNull()?.name ?: "PC"
+                        Text(
+                            text = stringResource(R.string.conn_bt_driver_help_body, hostHint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onMakeDiscoverable,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("bt_troubleshoot_pair_new_btn")
+                            ) {
+                                Icon(Icons.Filled.BluetoothSearching, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.control_pair_new_host),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onOpenBtSettings,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("bt_troubleshoot_bt_settings_btn")
+                            ) {
+                                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.conn_bt_settings),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hidState.isScanning) {
+                com.example.ui.components.common.DockLinearProgressBar(
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
@@ -435,10 +520,8 @@ fun ConnectionRemoteHostsPanel(
         }
 
         if (isScanning) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(99.dp))
+            com.example.ui.components.common.DockLinearProgressBar(
+                modifier = Modifier.fillMaxWidth()
             )
         }
 

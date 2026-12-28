@@ -1,6 +1,7 @@
 package com.example.ui.components.hub
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -13,6 +14,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,10 +44,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -70,11 +76,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.core.system.DockLinkQuickTileSpec
+import com.example.core.system.OledBlackoutActivity
+import com.example.core.system.OledBlackoutMode
+import com.example.core.system.OledBlackoutOverlayController
+import com.example.core.system.OledBlackoutPrefs
 import com.example.core.system.QuickTilePinHelper
 import com.example.ui.components.MachinedCard
+import com.example.ui.icons.filled.ExpandLess
+import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.theme.MonoTextStyle
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
@@ -751,67 +767,383 @@ fun HubToysCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                var oledTileExpanded by rememberSaveable { mutableStateOf(false) }
+                val oledConfig by OledBlackoutPrefs.configFlow.collectAsState()
+                val overlayActive by OledBlackoutOverlayController.isOverlayActiveFlow.collectAsState()
+                var hasOverlayPerm by remember { mutableStateOf(OledBlackoutOverlayController.canDrawOverlays(context)) }
+                val lifecycleOwner = LocalLifecycleOwner.current
+                LaunchedEffect(Unit) {
+                    OledBlackoutPrefs.load(context)
+                }
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            hasOverlayPerm = OledBlackoutOverlayController.canDrawOverlays(context)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DockLinkQuickTileSpec.entries.forEach { spec ->
+                        val isOledSpec = spec == DockLinkQuickTileSpec.OLED_BLACKOUT
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isOledSpec && (oledTileExpanded || overlayActive)) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(36.dp)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (isOledSpec) {
+                                                Modifier
+                                                    .clickable { oledTileExpanded = !oledTileExpanded }
+                                                    .testTag("toys_oled_tile_expand_toggle")
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            painter = painterResource(spec.iconRes),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(20.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                painter = painterResource(spec.iconRes),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(spec.labelRes),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (isOledSpec) {
+                                                Icon(
+                                                    imageVector = if (oledTileExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = if (isOledSpec) {
+                                                val modeLbl = if (oledConfig.mode == OledBlackoutMode.OVERLAY) {
+                                                    stringResource(R.string.oled_mode_overlay_short)
+                                                } else {
+                                                    stringResource(R.string.oled_mode_touch_lock_short)
+                                                }
+                                                "$modeLbl · ${oledConfig.normalizedDimPercent}%"
+                                            } else {
+                                                spec.summary
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            QuickTilePinHelper.requestAddTile(
+                                                context = context,
+                                                spec = spec,
+                                                onFeedback = onNotify
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("toys_add_tile_${spec.name.lowercase()}")
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.action_add))
+                                    }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(spec.labelRes),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = spec.summary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                FilledTonalButton(
-                                    onClick = {
-                                        QuickTilePinHelper.requestAddTile(
-                                            context = context,
-                                            spec = spec,
-                                            onFeedback = onNotify
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("toys_add_tile_${spec.name.lowercase()}")
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Add")
+
+                                if (isOledSpec) {
+                                    AnimatedVisibility(visible = oledTileExpanded) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                            // Both modes: Touch Lock (zero-permission isolated) + Stay-Active Overlay
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                FilterChip(
+                                                    selected = oledConfig.mode == OledBlackoutMode.TOUCH_LOCK,
+                                                    onClick = {
+                                                        OledBlackoutPrefs.save(
+                                                            context,
+                                                            oledConfig.copy(mode = OledBlackoutMode.TOUCH_LOCK)
+                                                        )
+                                                        OledBlackoutActivity.requestTileRefresh(context)
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = stringResource(R.string.oled_mode_touch_lock_short),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("oled_mode_touch_lock_chip")
+                                                )
+                                                FilterChip(
+                                                    selected = oledConfig.mode == OledBlackoutMode.OVERLAY,
+                                                    onClick = {
+                                                        OledBlackoutPrefs.save(
+                                                            context,
+                                                            oledConfig.copy(mode = OledBlackoutMode.OVERLAY)
+                                                        )
+                                                        OledBlackoutActivity.requestTileRefresh(context)
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = stringResource(R.string.oled_mode_overlay_short),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("oled_mode_overlay_chip")
+                                                )
+                                            }
+
+                                            Text(
+                                                text = when {
+                                                    oledConfig.mode == OledBlackoutMode.TOUCH_LOCK ->
+                                                        stringResource(R.string.oled_mode_touch_lock_desc)
+                                                    !hasOverlayPerm ->
+                                                        stringResource(R.string.oled_mode_overlay_perm_needed)
+                                                    else ->
+                                                        stringResource(R.string.oled_mode_overlay_desc)
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+
+                                            // 10% - 100% Blackout / Non-OLED Dim Level
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(
+                                                    text = if (oledConfig.normalizedDimPercent >= 100) {
+                                                        stringResource(R.string.oled_dim_level_full_label)
+                                                    } else {
+                                                        stringResource(
+                                                            R.string.oled_dim_level_pct_label,
+                                                            oledConfig.normalizedDimPercent
+                                                        )
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    listOf(100, 90, 50, 25, 10).forEach { pct ->
+                                                        FilterChip(
+                                                            selected = oledConfig.normalizedDimPercent == pct,
+                                                            onClick = {
+                                                                val next = OledBlackoutPrefs.save(
+                                                                    context,
+                                                                    oledConfig.copy(dimPercent = pct)
+                                                                )
+                                                                if (overlayActive) {
+                                                                    OledBlackoutOverlayController.startOverlay(
+                                                                        context,
+                                                                        next.dimPercent,
+                                                                        next.overlayTouchLock
+                                                                    )
+                                                                }
+                                                                OledBlackoutActivity.requestTileRefresh(context)
+                                                            },
+                                                            label = {
+                                                                Text(
+                                                                    text = if (pct == 100) "100% OLED" else "$pct%",
+                                                                    style = MonoTextStyle,
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                            },
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("oled_dim_preset_$pct")
+                                                        )
+                                                    }
+                                                }
+                                                Slider(
+                                                    value = oledConfig.normalizedDimPercent.toFloat(),
+                                                    onValueChange = { raw ->
+                                                        val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(10, 100)
+                                                        OledBlackoutPrefs.save(
+                                                            context,
+                                                            oledConfig.copy(dimPercent = snapped)
+                                                        )
+                                                    },
+                                                    onValueChangeFinished = {
+                                                        val cur = OledBlackoutPrefs.current(context)
+                                                        if (overlayActive) {
+                                                            OledBlackoutOverlayController.startOverlay(
+                                                                context,
+                                                                cur.dimPercent,
+                                                                cur.overlayTouchLock
+                                                            )
+                                                        }
+                                                        OledBlackoutActivity.requestTileRefresh(context)
+                                                    },
+                                                    valueRange = 10f..100f,
+                                                    steps = 17,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("oled_dim_level_slider")
+                                                )
+                                            }
+
+                                            if (oledConfig.mode == OledBlackoutMode.OVERLAY &&
+                                                oledConfig.normalizedDimPercent < 100
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.oled_overlay_block_touches_toggle),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Switch(
+                                                        checked = oledConfig.overlayTouchLock,
+                                                        onCheckedChange = { checked ->
+                                                            val next = OledBlackoutPrefs.save(
+                                                                context,
+                                                                oledConfig.copy(overlayTouchLock = checked)
+                                                            )
+                                                            if (overlayActive) {
+                                                                OledBlackoutOverlayController.startOverlay(
+                                                                    context,
+                                                                    next.dimPercent,
+                                                                    next.overlayTouchLock
+                                                                )
+                                                            }
+                                                        },
+                                                        modifier = Modifier.testTag("oled_overlay_touch_lock_switch")
+                                                    )
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (overlayActive) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            OledBlackoutOverlayController.stopOverlay(context)
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("oled_stop_overlay_btn")
+                                                    ) {
+                                                        Text(stringResource(R.string.action_turn_off), maxLines = 1)
+                                                    }
+                                                } else if (oledConfig.mode == OledBlackoutMode.OVERLAY && !hasOverlayPerm) {
+                                                    Button(
+                                                        onClick = {
+                                                            runCatching {
+                                                                context.startActivity(
+                                                                    OledBlackoutOverlayController.createOverlayPermissionIntent(context)
+                                                                )
+                                                            }
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("oled_grant_overlay_btn")
+                                                    ) {
+                                                        Text(stringResource(R.string.oled_action_grant_overlay), maxLines = 1)
+                                                    }
+                                                } else {
+                                                    Button(
+                                                        onClick = {
+                                                            val cur = OledBlackoutPrefs.current(context)
+                                                            if (cur.mode == OledBlackoutMode.OVERLAY) {
+                                                                OledBlackoutOverlayController.startOverlay(
+                                                                    context = context,
+                                                                    dimPercent = cur.dimPercent,
+                                                                    touchLock = cur.overlayTouchLock
+                                                                )
+                                                            } else {
+                                                                context.startActivity(
+                                                                    OledBlackoutActivity.createLaunchIntent(
+                                                                        context,
+                                                                        cur.dimPercent
+                                                                    )
+                                                                )
+                                                            }
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("oled_launch_blackout_btn")
+                                                    ) {
+                                                        Text(
+                                                            text = if (oledConfig.normalizedDimPercent >= 100) {
+                                                                stringResource(R.string.oled_action_start_blackout)
+                                                            } else {
+                                                                stringResource(
+                                                                    R.string.oled_action_start_dimmer_fmt,
+                                                                    oledConfig.normalizedDimPercent
+                                                                )
+                                                            },
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

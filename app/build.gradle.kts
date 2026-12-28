@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.docklink.v7k2mx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 46
-    versionName = "46.0"
+    versionCode = 49
+    versionName = "49.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -51,8 +51,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
-      isShrinkResources = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -132,11 +132,18 @@ val copyGooglePlayReleaseBundle = tasks.register<Copy>("copyGooglePlayReleaseBun
 }
 
 val copyGooglePlayReleaseBundleToBuildOutputs =
-  tasks.register<Copy>("copyGooglePlayReleaseBundleToBuildOutputs") {
+  tasks.register("copyGooglePlayReleaseBundleToBuildOutputs") {
     dependsOn("signGooglePlayReleaseBundle")
-    from(layout.buildDirectory.file("outputs/bundle/googlePlayRelease/app-googlePlay-release.aab"))
-    into(rootProject.layout.projectDirectory.dir(".build-outputs"))
-    rename { "app-release.aab" }
+    val sourceBundle =
+      layout.buildDirectory.file("outputs/bundle/googlePlayRelease/app-googlePlay-release.aab")
+    val destBundle = rootProject.layout.projectDirectory.file(".build-outputs/app-release.aab")
+    inputs.file(sourceBundle)
+    outputs.file(destBundle)
+    doLast {
+      val target = destBundle.asFile
+      target.parentFile?.mkdirs()
+      sourceBundle.get().asFile.copyTo(target, overwrite = true)
+    }
   }
 
 tasks.matching { it.name == "bundleGooglePlayRelease" }.configureEach {

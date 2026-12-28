@@ -3,7 +3,6 @@ package com.example.ui.components.hub
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,15 +12,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,8 +35,16 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.components.DockMotion
 import com.example.ui.components.StandardTransportCycleTile
-import com.example.ui.icons.automirrored.filled.OpenInNew
+import com.example.ui.components.common.HeaderActionGrid
+import com.example.ui.components.common.HeaderActionItem
+import com.example.ui.components.common.HeaderActionTone
+import com.example.ui.components.common.HeaderDrawerCard
+import com.example.ui.components.common.HeaderDrawerDivider
+import com.example.ui.components.common.HeaderDrawerSectionLabel
+import com.example.ui.components.common.HeaderSegmentItem
+import com.example.ui.components.common.HeaderSegmentedRow
 import com.example.ui.icons.filled.Apps
+import com.example.ui.icons.filled.Cast
 import com.example.ui.icons.filled.Dashboard
 import com.example.ui.icons.filled.Dns
 import com.example.ui.icons.filled.ExpandLess
@@ -55,7 +58,6 @@ import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.icons.filled.RestartAlt
 import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Terminal
-import com.example.ui.theme.MonoTextStyle
 
 enum class HubViewMode {
     DECKS,
@@ -64,49 +66,53 @@ enum class HubViewMode {
 
 enum class HubDomainFilter(val labelRes: Int, val shortCode: String) {
     ALL(R.string.hub_domain_all, "ALL"),
+    HOSTING_BRIDGES(R.string.hub_domain_hosting_bridges, "HOST"),
+    REMOTE_DESKTOP(R.string.hub_domain_remote_protocols, "RD"),
     SERVICES(R.string.hub_domain_services, "SVC"),
-    REMOTE_DESKTOP(R.string.hub_domain_remote_desktop, "RD"),
     NETWORKING(R.string.hub_domain_networking, "NET"),
     FILES(R.string.hub_domain_files, "FILE"),
-    TOYS(R.string.hub_domain_toys, "TOY"),
-    ADMINISTRATION(R.string.hub_domain_admin, "ADM");
+    ADMINISTRATION(R.string.hub_domain_admin, "ADM"),
+    TOYS(R.string.hub_domain_toys, "TOY");
 
     fun iconVector(): ImageVector = when (this) {
         ALL -> Icons.Filled.Hub
-        SERVICES -> Icons.Filled.Dns
+        HOSTING_BRIDGES -> Icons.Filled.Cast
         REMOTE_DESKTOP -> Icons.Filled.Monitor
+        SERVICES -> Icons.Filled.Dns
         NETWORKING -> Icons.Filled.Lan
         FILES -> Icons.Filled.FolderOpen
-        TOYS -> Icons.Filled.SportsEsports
         ADMINISTRATION -> Icons.Filled.Terminal
+        TOYS -> Icons.Filled.SportsEsports
     }
 
     @Composable
     fun accentColor(): Color = when (this) {
         ALL -> MaterialTheme.colorScheme.primary
-        SERVICES -> MaterialTheme.colorScheme.primary
+        HOSTING_BRIDGES -> MaterialTheme.colorScheme.secondary
         REMOTE_DESKTOP -> MaterialTheme.colorScheme.tertiary
+        SERVICES -> MaterialTheme.colorScheme.primary
         NETWORKING -> MaterialTheme.colorScheme.secondary
         FILES -> MaterialTheme.colorScheme.primary
-        TOYS -> MaterialTheme.colorScheme.tertiary
         ADMINISTRATION -> MaterialTheme.colorScheme.secondary
+        TOYS -> MaterialTheme.colorScheme.tertiary
     }
 
     companion object {
         val tabEntries: List<HubDomainFilter> = listOf(
-            SERVICES,
+            HOSTING_BRIDGES,
             REMOTE_DESKTOP,
+            SERVICES,
             NETWORKING,
             FILES,
-            TOYS,
-            ADMINISTRATION
+            ADMINISTRATION,
+            TOYS
         )
     }
 }
 
 /**
  * Pinned top bar matching ControlScreen, LinkTransportHeaderCard, and StreamTransportHeader:
- * Expandable status/layout drawer (Decks vs Tabs + Quick Actions) + Browser icon + mode/tab cycle tile.
+ * Expandable status/layout drawer (unified 3-zone layout) + Refresh pill + Browser tile.
  */
 @Composable
 fun HubTransportHeader(
@@ -153,33 +159,6 @@ fun HubTransportHeader(
             append(if (viewMode == HubViewMode.DECKS) decksViewLabel else tabsViewLabel)
         }
     }
-
-    val modeChipColors = FilterChipDefaults.filterChipColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        selectedLeadingIconColor = MaterialTheme.colorScheme.primary
-    )
-
-    val neutralActionColors = FilterChipDefaults.filterChipColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        selectedLeadingIconColor = MaterialTheme.colorScheme.primary
-    )
-
-    val liveActionColors = FilterChipDefaults.filterChipColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        selectedLeadingIconColor = MaterialTheme.colorScheme.secondary
-    )
 
     Column(
         modifier = modifier
@@ -244,7 +223,7 @@ fun HubTransportHeader(
                 }
             }
 
-            // Compact 48dp Refresh Pill matching CompactTerminalIconPill in Control/Link/Stream
+            // Compact 48dp Refresh Pill
             Surface(
                 onClick = onRefreshHub,
                 shape = RoundedCornerShape(14.dp),
@@ -272,264 +251,120 @@ fun HubTransportHeader(
             StandardTransportCycleTile(
                 label = stringResource(R.string.hub_header_browser_short),
                 icon = Icons.Filled.Language,
-                trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+                trailingIcon = null,
                 contentDescription = stringResource(R.string.action_open_builtin_browser),
                 onClick = onOpenBuiltInBrowser,
                 testTag = "hub_header_builtin_browser_button"
             )
         }
 
-        // Expandable Dropdown Drawer: Decks / Tabs selector + Quick Actions
+        // Unified 3-zone Expandable Drawer
         AnimatedVisibility(
             visible = drawerExpanded,
             enter = DockMotion.panelEnter,
             exit = DockMotion.panelExit
         ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Row 1: Hub Layout Mode Selection (Decks vs Tabs)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = viewMode == HubViewMode.DECKS,
-                            onClick = {
-                                onSelectViewMode(HubViewMode.DECKS)
-                                onDrawerExpandedChange(false)
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Dashboard,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.hub_mode_decks),
-                                    style = MonoTextStyle,
-                                    fontWeight = if (viewMode == HubViewMode.DECKS) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            colors = modeChipColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
+            HeaderDrawerCard(maxHeight = 360.dp) {
+                // Zone 1: View Mode Segmented Selector (Decks | Tabs)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HeaderDrawerSectionLabel(text = stringResource(R.string.drawer_section_view_mode))
+                    HeaderSegmentedRow(
+                        items = listOf(
+                            HeaderSegmentItem(
+                                label = stringResource(R.string.hub_mode_decks),
+                                icon = Icons.Filled.Dashboard,
                                 selected = viewMode == HubViewMode.DECKS,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = MaterialTheme.colorScheme.primary
+                                testTag = "hub_mode_decks_chip",
+                                onClick = {
+                                    onSelectViewMode(HubViewMode.DECKS)
+                                    onDrawerExpandedChange(false)
+                                }
                             ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("hub_mode_decks_chip")
-                        )
-
-                        FilterChip(
-                            selected = viewMode == HubViewMode.TABS,
-                            onClick = {
-                                onSelectViewMode(HubViewMode.TABS)
-                                onDrawerExpandedChange(false)
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Apps,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.hub_mode_tabs),
-                                    style = MonoTextStyle,
-                                    fontWeight = if (viewMode == HubViewMode.TABS) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            colors = modeChipColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
+                            HeaderSegmentItem(
+                                label = stringResource(R.string.hub_mode_tabs),
+                                icon = Icons.Filled.Apps,
                                 selected = viewMode == HubViewMode.TABS,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("hub_mode_tabs_chip")
+                                testTag = "hub_mode_tabs_chip",
+                                onClick = {
+                                    onSelectViewMode(HubViewMode.TABS)
+                                    onDrawerExpandedChange(false)
+                                }
+                            )
                         )
-                    }
+                    )
+                }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                HeaderDrawerDivider()
 
-                    // Row 2: Quick Action Chips (Refresh, Engines Toggle, Web Hub, App Settings, Restore Hidden Modes)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = false,
-                            onClick = onRefreshHub,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.action_refresh),
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            colors = neutralActionColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = false,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = MaterialTheme.colorScheme.outline
-                            ),
-                            modifier = Modifier.testTag("refresh_hub_all_button")
-                        )
-
-                        FilterChip(
-                            selected = readyCount > 0,
-                            onClick = onToggleAllEngines,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Hub,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(
-                                        if (readyCount > 0) R.string.hub_header_disable_engines
-                                        else R.string.hub_header_enable_engines
-                                    ),
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            colors = neutralActionColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = readyCount > 0,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier.testTag("hub_addons_toggle_all_btn")
-                        )
-
-                        FilterChip(
-                            selected = isWebHubRunning,
-                            onClick = onToggleWebHub,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.PowerSettingsNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = if (isWebHubRunning) "Web Hub :$activePort" else stringResource(R.string.hub_header_start_web_hub),
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            colors = liveActionColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = isWebHubRunning,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = MaterialTheme.colorScheme.secondary
-                            ),
-                            modifier = Modifier.testTag("hub_header_webhub_chip")
-                        )
-
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                onDrawerExpandedChange(false)
-                                onOpenSettings()
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Settings,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.hub_header_app_settings),
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            colors = neutralActionColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = false,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = MaterialTheme.colorScheme.outline
-                            ),
-                            modifier = Modifier.testTag("hub_header_open_settings_chip")
-                        )
-
-                        if (hiddenStreamModesCount > 0) {
-                            FilterChip(
-                                selected = false,
-                                onClick = onRestoreHiddenStreamModes,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.RestartAlt,
-                                        contentDescription = stringResource(R.string.cd_restore_hidden_modes),
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.restore_hidden_modes_chip, hiddenStreamModesCount),
-                                        style = MonoTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                colors = neutralActionColors,
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = false,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    selectedBorderColor = MaterialTheme.colorScheme.outline
+                // Zone 2: Live Status Controls (Engines & Web Hub side-by-side, zero clipping)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HeaderDrawerSectionLabel(text = stringResource(R.string.drawer_section_live_controls))
+                    HeaderActionGrid(
+                        columns = 2,
+                        items = listOf(
+                            HeaderActionItem(
+                                label = stringResource(R.string.hub_engines_status_short, readyCount, totalCount),
+                                subtitle = stringResource(
+                                    if (readyCount > 0) R.string.hub_header_disable_engines
+                                    else R.string.hub_header_enable_engines
                                 ),
-                                modifier = Modifier.testTag("hub_restore_hidden_modes_chip")
+                                icon = Icons.Filled.Hub,
+                                selected = readyCount > 0,
+                                tone = HeaderActionTone.PRIMARY,
+                                statusDotColor = if (readyCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                testTag = "hub_addons_toggle_all_btn",
+                                onClick = onToggleAllEngines
+                            ),
+                            HeaderActionItem(
+                                label = if (isWebHubRunning) "Web Hub :$activePort" else "Web Hub",
+                                subtitle = if (isWebHubRunning) {
+                                    stringResource(R.string.action_stop)
+                                } else {
+                                    stringResource(R.string.hub_header_start_web_hub)
+                                },
+                                icon = Icons.Filled.PowerSettingsNew,
+                                selected = isWebHubRunning,
+                                tone = HeaderActionTone.SECONDARY,
+                                statusDotColor = if (isWebHubRunning) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline,
+                                testTag = "hub_header_webhub_chip",
+                                onClick = onToggleWebHub
+                            )
+                        )
+                    )
+                }
+
+                HeaderDrawerDivider()
+
+                // Zone 3: Secondary Actions (duplicate Refresh removed; clean balanced row)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HeaderDrawerSectionLabel(text = stringResource(R.string.drawer_section_actions))
+                    val actions = buildList {
+                        add(
+                            HeaderActionItem(
+                                label = stringResource(R.string.hub_header_app_settings),
+                                icon = Icons.Filled.Settings,
+                                testTag = "hub_header_open_settings_chip",
+                                onClick = {
+                                    onDrawerExpandedChange(false)
+                                    onOpenSettings()
+                                }
+                            )
+                        )
+                        if (hiddenStreamModesCount > 0) {
+                            add(
+                                HeaderActionItem(
+                                    label = stringResource(R.string.restore_hidden_modes_chip, hiddenStreamModesCount),
+                                    icon = Icons.Filled.RestartAlt,
+                                    testTag = "hub_restore_hidden_modes_chip",
+                                    onClick = onRestoreHiddenStreamModes
+                                )
                             )
                         }
                     }
+                    HeaderActionGrid(
+                        columns = if (actions.size > 1) 2 else 1,
+                        items = actions
+                    )
                 }
             }
         }

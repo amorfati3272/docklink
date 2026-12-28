@@ -200,7 +200,8 @@ internal fun StreamTuningCard(
         StreamTransportFamily.REMOTE_DESKTOP
     } else {
         StreamTransportFamily.SCRCPY
-    }
+    },
+    isLocalAdbSession: Boolean = false
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(
@@ -558,10 +559,15 @@ internal fun StreamTuningCard(
         // Remote Mode selector rows separated by active transport family (scrcpy, Remote Desktop, or All):
         val showScrcpyModes = transportFamily != StreamTransportFamily.REMOTE_DESKTOP || isCreatingCustomMode
         val showRdModes = transportFamily != StreamTransportFamily.SCRCPY || isCreatingCustomMode
-        val visibleBuiltInModes = remember(isCreatingCustomMode, hiddenModeIds) {
+        val visibleBuiltInModes = remember(isCreatingCustomMode, hiddenModeIds, isLocalAdbSession) {
             val base = if (isCreatingCustomMode) RemoteMode.entries
             else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
-            base.filterNot { it.isPcRemote }
+            val scrcpyModes = base.filterNot { it.isPcRemote }
+            if (isLocalAdbSession && !isCreatingCustomMode) {
+                scrcpyModes.filter { it == RemoteMode.VIRTUAL_DISPLAY }
+            } else {
+                scrcpyModes
+            }
         }
         val visiblePcRemoteModes = remember(isCreatingCustomMode, hiddenModeIds, extraRemoteConfig.hiddenProtocols) {
             val base = if (isCreatingCustomMode) RemoteMode.entries
@@ -933,75 +939,32 @@ internal fun StreamTuningCard(
                                 modifier = Modifier.testTag("stream_sunshine_app_${app.id}")
                             )
                         }
-                    } else {
-                        FilterChip(
-                            selected = !isSteamSelected,
-                            onClick = {
-                                onUpdateMoonlightVPlusConfig {
-                                    it.copy(selectedAppId = 0, selectedAppTitle = "Desktop")
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = if (!isSteamSelected) moonlightVPlusConfig.selectedAppTitle.ifBlank { "Desktop" } else "Desktop",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("stream_sunshine_app_default")
-                        )
                     }
-                    if (steamAppFromHost == null) {
-                        val isRegularSteamSelected = isSteamSelected && !showMoonlightAppIdPanel
-                        FilterChip(
-                            selected = isRegularSteamSelected,
-                            onClick = {
-                                showMoonlightAppIdPanel = false
-                                onUpdateMoonlightVPlusConfig {
-                                    it.copy(
-                                        selectedAppId = MOONLIGHT_STEAM_VIRTUAL_APP_ID,
-                                        selectedAppTitle = "Steam",
-                                        steamAppId = ""
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = "Steam",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("stream_moonlight_steam_chip")
-                        )
-                        FilterChip(
-                            selected = showMoonlightAppIdPanel,
-                            onClick = {
-                                showMoonlightAppIdPanel = !showMoonlightAppIdPanel
-                                if (showMoonlightAppIdPanel) {
-                                    moonlightAppIdDraft = moonlightVPlusConfig.steamAppId
-                                }
-                            },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "AppID",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("stream_moonlight_appid_chip")
-                        )
-                    }
+                    FilterChip(
+                        selected = showMoonlightAppIdPanel,
+                        onClick = {
+                            showMoonlightAppIdPanel = !showMoonlightAppIdPanel
+                            if (showMoonlightAppIdPanel) {
+                                moonlightAppIdDraft = moonlightVPlusConfig.steamAppId
+                            }
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "AppID",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("stream_moonlight_appid_chip")
+                    )
                     ChipGroupSeparator()
                     FilterChip(
                         selected = false,
@@ -1090,244 +1053,143 @@ internal fun StreamTuningCard(
             }
         }
 
-        // Inline built-in Steam Link Client controls (LAN discovery, PIN pairing, Steam + AppID launcher)
+        // Inline Steam Link AppID chip without surrounding container box
         AnimatedVisibility(
             visible = isSteamLinkMode,
             enter = DockMotion.rowEnter,
             exit = DockMotion.rowExit
         ) {
             val activeSteamLinkId = extraRemoteConfig.steamAppId.ifBlank { moonlightVPlusConfig.steamAppId }
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(
-                    1.dp,
-                    if (steamLinkState.isStreaming) MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
-                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                ),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .testTag("stream_steam_link_client_panel")
+                    .testTag("stream_steam_link_client_panel"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    FilterChip(
+                        selected = showSteamLinkAppIdPanel,
+                        onClick = {
+                            showSteamLinkAppIdPanel = !showSteamLinkAppIdPanel
+                            if (showSteamLinkAppIdPanel) {
+                                steamLinkAppIdDraft = activeSteamLinkId
+                            }
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "AppID",
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("stream_steamlink_appid_chip")
+                    )
+                    if (steamLinkState.isStreaming || steamLinkState.isConnected) {
+                        FilterChip(
+                            selected = true,
+                            onClick = onDisconnectSteamClient,
+                            leadingIcon = {
+                                Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = { Text("Disconnect", style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("stream_steamlink_disconnect_chip")
+                        )
+                    }
+                }
+
+                steamLinkState.activePairPin?.let { pin ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .testTag("stream_steamlink_pin_banner")
                     ) {
-                        FilterChip(
-                            selected = !showSteamLinkAppIdPanel,
-                            onClick = {
-                                showSteamLinkAppIdPanel = false
-                                onUpdateExtraRemoteConfig { it.copy(steamAppId = "") }
-                                onUpdateMoonlightVPlusConfig { it.copy(steamAppId = "") }
-                            },
-                            label = {
-                                Text(
-                                    text = "Steam",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("stream_steamlink_steam_chip")
+                        Text(
+                            text = "Steam Link PIN: $pin  •  Enter on host PC in Steam → Remote Play",
+                            style = MonoTextStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
-                        FilterChip(
-                            selected = showSteamLinkAppIdPanel,
-                            onClick = {
-                                showSteamLinkAppIdPanel = !showSteamLinkAppIdPanel
-                                if (showSteamLinkAppIdPanel) {
-                                    steamLinkAppIdDraft = activeSteamLinkId
-                                }
-                            },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "AppID",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("stream_steamlink_appid_chip")
-                        )
-                        ChipGroupSeparator()
-                        FilterChip(
-                            selected = steamLinkState.isDiscovering,
-                            onClick = onDiscoverSteamHosts,
-                            leadingIcon = {
-                                if (steamLinkState.isDiscovering) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = if (steamLinkState.isDiscovering) "Scanning…" else "Scan LAN",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("stream_steamlink_scan_btn")
-                        )
-                        FilterChip(
-                            selected = steamLinkState.isPairing || steamLinkState.activePairPin != null,
-                            onClick = { onPairSteamHost("") },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (steamLinkState.isPairing) Icons.Filled.Close else Icons.Filled.Key,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = steamLinkState.activePairPin?.let {
-                                        if (steamLinkState.isPairing) "PIN $it · Cancel" else "PIN $it"
-                                    } ?: "Pair PIN",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("stream_steamlink_pair_btn")
-                        )
-                        if (steamLinkState.isStreaming || steamLinkState.isConnected) {
-                            FilterChip(
-                                selected = true,
-                                onClick = onDisconnectSteamClient,
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
-                                },
-                                label = { Text("Disconnect", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                                modifier = Modifier.testTag("stream_steamlink_disconnect_chip")
-                            )
-                        }
                     }
+                }
 
-                    steamLinkState.activePairPin?.let { pin ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("stream_steamlink_pin_banner")
-                        ) {
-                            Text(
-                                text = "Steam Link PIN: $pin  •  Enter on host PC in Steam → Remote Play",
-                                style = MonoTextStyle,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    if (steamLinkState.discoveredHosts.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            steamLinkState.discoveredHosts.forEach { host ->
-                                val selected = extraRemoteConfig.lanHost.equals(host.host, ignoreCase = true)
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        onUpdateExtraRemoteConfig { it.copy(lanHost = host.host, steamPort = host.port) }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "${host.hostname} (${host.host} · ${host.rttMs}ms)",
-                                            style = MonoTextStyle,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("stream_steamlink_host_${host.host}")
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = showSteamLinkAppIdPanel,
-                        enter = DockMotion.rowEnter,
-                        exit = DockMotion.rowExit
+                AnimatedVisibility(
+                    visible = showSteamLinkAppIdPanel,
+                    enter = DockMotion.rowEnter,
+                    exit = DockMotion.rowExit
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            PipelineInlineFieldEditor(
-                                visible = true,
-                                value = steamLinkAppIdDraft,
-                                onValueChange = { raw -> steamLinkAppIdDraft = raw },
-                                label = "AppID or .exe path",
-                                placeholder = "730 or C:\\Games\\app.exe",
-                                onDone = {
-                                    val cleanEntry = steamLinkAppIdDraft.trim().trim('"')
-                                    if (cleanEntry.isNotBlank()) {
-                                        onSaveSteamGame(cleanEntry, "")
-                                    }
-                                    steamLinkAppIdDraft = ""
-                                },
-                                testTag = "stream_steamlink_appid_input",
-                                doneButtonTestTag = "stream_steamlink_save_steamid_btn"
-                            )
-                            if (moonlightVPlusConfig.savedSteamGames.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    moonlightVPlusConfig.savedSteamGames.forEach { game ->
-                                        FilterChip(
-                                            selected = steamLinkAppIdDraft.trim() == game.appId,
-                                            onClick = { steamLinkAppIdDraft = game.appId },
-                                            label = {
-                                                Text(
-                                                    text = game.displayLabel(),
-                                                    style = MonoTextStyle,
-                                                    maxLines = 1,
-                                                    softWrap = false
+                        PipelineInlineFieldEditor(
+                            visible = true,
+                            value = steamLinkAppIdDraft,
+                            onValueChange = { raw -> steamLinkAppIdDraft = raw },
+                            label = "AppID or .exe path",
+                            placeholder = "730 or C:\\Games\\app.exe",
+                            onDone = {
+                                val cleanEntry = steamLinkAppIdDraft.trim().trim('"')
+                                if (cleanEntry.isNotBlank()) {
+                                    onSaveSteamGame(cleanEntry, "")
+                                }
+                                steamLinkAppIdDraft = ""
+                            },
+                            testTag = "stream_steamlink_appid_input",
+                            doneButtonTestTag = "stream_steamlink_save_steamid_btn"
+                        )
+                        if (moonlightVPlusConfig.savedSteamGames.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                moonlightVPlusConfig.savedSteamGames.forEach { game ->
+                                    FilterChip(
+                                        selected = steamLinkAppIdDraft.trim() == game.appId,
+                                        onClick = { steamLinkAppIdDraft = game.appId },
+                                        label = {
+                                            Text(
+                                                text = game.displayLabel(),
+                                                style = MonoTextStyle,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onDeleteSteamGame(game.appId) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "Remove ${game.displayLabel()}",
+                                                    modifier = Modifier.size(14.dp)
                                                 )
-                                            },
-                                            trailingIcon = {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .clickable { onDeleteSteamGame(game.appId) },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Close,
-                                                        contentDescription = "Remove ${game.displayLabel()}",
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("stream_steamlink_saved_steam_${game.appId}")
-                                        )
-                                    }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("stream_steamlink_saved_steam_${game.appId}")
+                                    )
                                 }
                             }
                         }
@@ -2047,38 +1909,66 @@ internal fun StreamTuningCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilterChip(
-                            selected = !config.turnScreenOff,
-                            onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = false) } },
-                            label = { Text(stringResource(R.string.stream_keep_screen_on)) },
-                            modifier = Modifier.testTag("target_screen_keep_on_chip")
-                        )
-                        FilterChip(
-                            selected = config.turnScreenOff,
-                            onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = true) } },
-                            label = { Text(stringResource(R.string.stream_turn_screen_off)) },
-                            modifier = Modifier.testTag("turn_target_screen_off_chip")
-                        )
+                        if (!isLocalAdbSession) {
+                            FilterChip(
+                                selected = !config.turnScreenOff,
+                                onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = false) } },
+                                label = { Text(stringResource(R.string.stream_keep_screen_on)) },
+                                modifier = Modifier.testTag("target_screen_keep_on_chip")
+                            )
+                            FilterChip(
+                                selected = config.turnScreenOff,
+                                onClick = { onUpdateConfig { cfg -> cfg.copy(turnScreenOff = true) } },
+                                label = { Text(stringResource(R.string.stream_turn_screen_off)) },
+                                modifier = Modifier.testTag("turn_target_screen_off_chip")
+                            )
+                        }
+                        if (config.mode == RemoteMode.VIRTUAL_DISPLAY) {
+                            FilterChip(
+                                selected = config.vdSingleAppMode,
+                                onClick = {
+                                    onUpdateConfig { cfg ->
+                                        val next = !cfg.vdSingleAppMode
+                                        cfg.copy(
+                                            vdSingleAppMode = next,
+                                            vdDesktopMode = if (next) false else cfg.vdDesktopMode
+                                        )
+                                    }
+                                },
+                                label = { Text(stringResource(R.string.dock_single_app_chip), maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("scrcpy_vd_single_app_chip")
+                            )
+                        }
                         if (config.mode == RemoteMode.VIRTUAL_DISPLAY || config.mode == RemoteMode.GAME_MODE) {
                             FilterChip(
                                 selected = config.vdDesktopMode,
-                                onClick = { onUpdateConfig { cfg -> cfg.copy(vdDesktopMode = !cfg.vdDesktopMode) } },
+                                onClick = {
+                                    onUpdateConfig { cfg ->
+                                        val next = !cfg.vdDesktopMode
+                                        cfg.copy(
+                                            vdDesktopMode = next,
+                                            vdSingleAppMode = if (next) false else cfg.vdSingleAppMode
+                                        )
+                                    }
+                                },
                                 label = { Text(stringResource(R.string.scrcpy_vd_desktop_mode_chip), maxLines = 1, softWrap = false) },
                                 modifier = Modifier.testTag("scrcpy_vd_desktop_mode_chip")
                             )
                         }
-                        FilterChip(
-                            selected = config.audioDup,
-                            onClick = { onUpdateConfig { cfg -> cfg.copy(audioDup = !cfg.audioDup) } },
-                            label = { Text(stringResource(R.string.scrcpy_audio_dup_chip), maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("scrcpy_audio_dup_chip")
-                        )
-                        FilterChip(
-                            selected = config.showTouches,
-                            onClick = { onUpdateConfig { cfg -> cfg.copy(showTouches = !cfg.showTouches) } },
-                            label = { Text(stringResource(R.string.scrcpy_show_touches_chip), maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("scrcpy_show_touches_chip")
-                        )
+                        if (!isLocalAdbSession) {
+                            FilterChip(
+                                selected = config.audioDup,
+                                onClick = { onUpdateConfig { cfg -> cfg.copy(audioDup = !cfg.audioDup) } },
+                                label = { Text(stringResource(R.string.scrcpy_audio_dup_chip), maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("scrcpy_audio_dup_chip")
+                            )
+                            FilterChip(
+                                selected = config.showTouches,
+                                onClick = { onUpdateConfig { cfg -> cfg.copy(showTouches = !cfg.showTouches) } },
+                                label = { Text(stringResource(R.string.scrcpy_show_touches_chip), maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("scrcpy_show_touches_chip")
+                            )
+                        }
                         if (config.mode != RemoteMode.MIC_AUDIO && config.mode != RemoteMode.REMOTE_CAM) {
                             FilterChip(
                                 selected = config.captureOrientationLock,

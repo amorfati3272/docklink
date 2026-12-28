@@ -35,6 +35,7 @@ import com.example.ui.icons.filled.Gamepad
 import com.example.ui.icons.filled.GridView
 import com.example.ui.icons.filled.MyLocation
 import com.example.ui.icons.filled.PanToolAlt
+import com.example.ui.icons.filled.ScreenRotation
 import com.example.ui.icons.filled.Speed
 import com.example.ui.icons.filled.SportsEsports
 
@@ -54,6 +55,7 @@ enum class GamepadQuickSlot(
     BUTTON_BOX("button_box", "Button Box", "Btn Box", isSpecialistStage = true),
     FLIGHT("flight", "Flight Stick", "Flight", isSpecialistStage = true),
     WHEEL("wheel", "Racing Wheel", "Wheel", isSpecialistStage = true),
+    MOTION_GYRO("motion_gyro", "Motion Gyro", "Gyro", isSpecialistStage = true),
     PLATFORMER("platformer", "Platformer", "Platformer"),
     ARCADE("arcade", "Arcade 6", "Arcade"),
     RETRO("retro", "SNES Retro", "SNES");
@@ -65,6 +67,7 @@ enum class GamepadQuickSlot(
         BUTTON_BOX -> androidx.compose.material.icons.Icons.Filled.GridView
         FLIGHT -> androidx.compose.material.icons.Icons.Filled.MyLocation
         WHEEL -> androidx.compose.material.icons.Icons.Filled.Speed
+        MOTION_GYRO -> androidx.compose.material.icons.Icons.Filled.ScreenRotation
         PLATFORMER -> androidx.compose.material.icons.Icons.Filled.PanToolAlt
         ARCADE -> androidx.compose.material.icons.Icons.Filled.Apps
         RETRO -> androidx.compose.material.icons.Icons.Filled.Dashboard
@@ -83,7 +86,7 @@ enum class GamepadQuickSlot(
             XBOX, SWITCH, DUALSENSE, PLATFORMER -> GamepadGeometryLayout.STANDARD
             ARCADE -> GamepadGeometryLayout.ARCADE_6
             RETRO -> GamepadGeometryLayout.RETRO
-            BUTTON_BOX, FLIGHT, WHEEL -> null
+            BUTTON_BOX, FLIGHT, WHEEL, MOTION_GYRO -> null
         }
 
     val mappedHidProfile: HidControllerProfile
@@ -91,6 +94,7 @@ enum class GamepadQuickSlot(
             BUTTON_BOX -> HidControllerProfile.BUTTON_BOX
             FLIGHT -> HidControllerProfile.FLIGHT_STICK
             WHEEL -> HidControllerProfile.RACING_WHEEL
+            MOTION_GYRO -> HidControllerProfile.MOTION_CONTROLLER
             else -> HidControllerProfile.WINDOWS_DINPUT
         }
 
@@ -132,102 +136,30 @@ fun saveGamepadQuickSlots(context: Context, slots: List<GamepadQuickSlot>) {
         .apply()
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GamepadQuickSlotsDialog(
     selectedSlots: List<GamepadQuickSlot>,
     onSave: (List<GamepadQuickSlot>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var draft by remember(selectedSlots) { mutableStateOf(selectedSlots.distinct().take(GamepadQuickSlot.MAX_SLOTS)) }
-    val canSave = draft.size >= GamepadQuickSlot.MIN_SLOTS
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Gamepad Tab Slots",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Choose ${GamepadQuickSlot.MIN_SLOTS}–${GamepadQuickSlot.MAX_SLOTS} layouts to cycle when tapping the Gamepad tab. Long-press the tab anytime to jump directly.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    GamepadQuickSlot.entries.forEach { slot ->
-                        val isSelected = slot in draft
-                        val atMax = draft.size >= GamepadQuickSlot.MAX_SLOTS && !isSelected
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                draft = if (isSelected) {
-                                    draft - slot
-                                } else if (draft.size < GamepadQuickSlot.MAX_SLOTS) {
-                                    draft + slot
-                                } else {
-                                    draft
-                                }
-                            },
-                            enabled = !atMax,
-                            label = {
-                                val orderIndex = draft.indexOf(slot)
-                                Text(
-                                    text = if (orderIndex >= 0) "${orderIndex + 1}. ${slot.shortLabel}" else slot.shortLabel,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_slot_option_${slot.id}")
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "${draft.size} / ${GamepadQuickSlot.MAX_SLOTS} selected",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TextButton(
-                        onClick = { draft = GamepadQuickSlot.DEFAULT_SLOTS },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("gamepad_slots_reset_btn")
-                    ) {
-                        Text("Default")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (canSave) onSave(draft)
-                },
-                enabled = canSave,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("gamepad_slots_save_btn")
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("gamepad_slots_cancel_btn")
-            ) {
-                Text("Cancel")
-            }
-        }
+    QuickSlotsPickerDialog(
+        title = androidx.compose.ui.res.stringResource(com.example.R.string.gamepad_slots_dialog_title),
+        hint = androidx.compose.ui.res.stringResource(
+            com.example.R.string.gamepad_slots_dialog_hint,
+            GamepadQuickSlot.MIN_SLOTS,
+            GamepadQuickSlot.MAX_SLOTS
+        ),
+        allOptions = GamepadQuickSlot.entries,
+        selectedSlots = selectedSlots,
+        defaultSlots = GamepadQuickSlot.DEFAULT_SLOTS,
+        minSlots = GamepadQuickSlot.MIN_SLOTS,
+        maxSlots = GamepadQuickSlot.MAX_SLOTS,
+        optionId = { it.id },
+        optionLabel = { it.shortLabel },
+        optionIcon = { it.iconVector() },
+        optionTagPrefix = "gamepad_slot_option_",
+        tagPrefix = "gamepad_slots",
+        onSave = onSave,
+        onDismiss = onDismiss
     )
 }

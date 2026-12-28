@@ -48,6 +48,7 @@ data class StripChoice(
     val selected: Boolean,
     val icon: ImageVector? = null,
     val iconOnly: Boolean = false,
+    val isAction: Boolean = false,
     val onSelect: () -> Unit
 )
 
@@ -70,34 +71,57 @@ fun ScrollableStripPopup(
         properties = PopupProperties(focusable = true)
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
+            tonalElevation = 8.dp,
+            shadowElevation = 10.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
-                .widthIn(max = 320.dp)
+                .widthIn(max = 340.dp)
                 .testTag("long_press_scrollable_strip")
         ) {
             Row(
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                choices.forEach { choice ->
+                choices.forEachIndexed { index, choice ->
+                    if (choice.isAction && index > 0 && !choices[index - 1].isAction) {
+                        androidx.compose.material3.VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .heightIn(min = 28.dp, max = 28.dp)
+                        )
+                    }
                     val showIconOnly = choice.iconOnly && choice.icon != null
+                    val containerColor = when {
+                        choice.selected -> MaterialTheme.colorScheme.primaryContainer
+                        choice.isAction -> MaterialTheme.colorScheme.secondaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                    }
+                    val borderColor = when {
+                        choice.selected -> MaterialTheme.colorScheme.primary
+                        choice.isAction -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
+                    val contentColor = when {
+                        choice.selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                        choice.isAction -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     Surface(
                         onClick = {
                             onDismiss()
                             choice.onSelect()
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (choice.selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(14.dp),
+                        color = containerColor,
                         border = BorderStroke(
                             width = if (choice.selected) 1.5.dp else 1.dp,
-                            color = if (choice.selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            color = borderColor
                         ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -112,7 +136,7 @@ fun ScrollableStripPopup(
                                 Icon(
                                     imageVector = choice.icon,
                                     contentDescription = choice.label,
-                                    tint = if (choice.selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = contentColor,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -126,15 +150,15 @@ fun ScrollableStripPopup(
                                     Icon(
                                         imageVector = choice.icon,
                                         contentDescription = null,
-                                        tint = if (choice.selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = contentColor,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
                                 Text(
                                     text = choice.label,
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (choice.selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (choice.selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (choice.selected || choice.isAction) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (choice.selected || choice.isAction) contentColor else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis

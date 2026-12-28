@@ -393,8 +393,9 @@ class ScrcpySessionClient(
         rightTrigger: Int = 0
     ): Boolean {
         val subset = activeUhidSubset
-        val gameModeActive = activeConfig.mode == RemoteMode.GAME_MODE && _telemetry.value.isStreaming
-        val allowed = gameModeActive || subset == InputSubset.ALL || subset == InputSubset.CONTROLLER
+        val gamepadStreamActive = (activeConfig.mode == RemoteMode.GAME_MODE || activeConfig.mode == RemoteMode.VIRTUAL_DISPLAY) &&
+            _telemetry.value.isStreaming
+        val allowed = gamepadStreamActive || subset == InputSubset.ALL || subset == InputSubset.CONTROLLER
         if (!allowed || closed) return false
 
         val out = controlOut
@@ -448,7 +449,9 @@ class ScrcpySessionClient(
             if (cleanHost.isNotBlank()) {
                 val connected = tryConnectControlOnlySocket(cleanHost, port)
                 if (connected) {
-                    if (activeConfig.cursorMode == CursorMode.ANDROID_UHID) {
+                    if (activeConfig.mode == RemoteMode.GAME_MODE || activeConfig.mode == RemoteMode.VIRTUAL_DISPLAY) {
+                        registerUhidDevicesForSubset(InputSubset.ALL)
+                    } else if (activeConfig.cursorMode == CursorMode.ANDROID_UHID) {
                         registerUhidDevicesForSubset(InputSubset.MOUSE)
                     }
                     _telemetry.update {
@@ -478,7 +481,9 @@ class ScrcpySessionClient(
                         adbControlStream = ctrlStream
                         controlOut = BufferedOutputStream(ctrlStream.outputStream, 4096)
                         startControlStreamReader(ctrlStream.inputStream) { !ctrlStream.isClosed }
-                        if (activeConfig.cursorMode == CursorMode.ANDROID_UHID) {
+                        if (activeConfig.mode == RemoteMode.GAME_MODE || activeConfig.mode == RemoteMode.VIRTUAL_DISPLAY) {
+                            registerUhidDevicesForSubset(InputSubset.ALL)
+                        } else if (activeConfig.cursorMode == CursorMode.ANDROID_UHID) {
                             registerUhidDevicesForSubset(InputSubset.MOUSE)
                         }
                         _telemetry.update {
@@ -726,8 +731,10 @@ class ScrcpySessionClient(
                         }
                     }
 
+                    _telemetry.update { it.copy(statusDetail = "Starting scrcpy-server on target…") }
                     val launchedManaged = tryStartManagedRemoteScrcpyServer(config = config, onLog = onLog)
                     if (launchedManaged) {
+                        _telemetry.update { it.copy(statusDetail = "Opening video & control tunnel…") }
                         var connected = false
                         repeat(8) { attempt ->
                             if (!isActive) return@launch
@@ -1611,10 +1618,16 @@ class ScrcpySessionClient(
                     adbControlStream = ctrl
                     controlOut = BufferedOutputStream(ctrl.outputStream, 4096)
                     startControlStreamReader(ctrl.inputStream) { !ctrl.isClosed }
-                    if (config.mode == RemoteMode.GAME_MODE) {
+                    if (config.mode == RemoteMode.GAME_MODE || config.mode == RemoteMode.VIRTUAL_DISPLAY) {
                         registerUhidDevicesForSubset(InputSubset.ALL)
                     } else if (config.cursorMode == CursorMode.ANDROID_UHID) {
                         registerUhidDevicesForSubset(InputSubset.MOUSE)
+                    }
+                    if (config.mode == RemoteMode.VIRTUAL_DISPLAY && config.launchAppPackage.isNotBlank()) {
+                        ScrcpyProtocolCodec.buildStartAppPacket(config.launchAppPackage)?.let { pkt ->
+                            sendRawControlPacket(controlOut!!, pkt)
+                            onLog("Virtual Display: launching ${config.launchAppPackage} on --new-display...")
+                        }
                     }
                 }
             }
@@ -1717,10 +1730,16 @@ class ScrcpySessionClient(
                     controlSocket = ctrl
                     controlOut = BufferedOutputStream(ctrl.getOutputStream(), 4096)
                     startControlSocketReader(ctrl)
-                    if (config.mode == RemoteMode.GAME_MODE) {
+                    if (config.mode == RemoteMode.GAME_MODE || config.mode == RemoteMode.VIRTUAL_DISPLAY) {
                         registerUhidDevicesForSubset(InputSubset.ALL)
                     } else if (config.cursorMode == CursorMode.ANDROID_UHID) {
                         registerUhidDevicesForSubset(InputSubset.MOUSE)
+                    }
+                    if (config.mode == RemoteMode.VIRTUAL_DISPLAY && config.launchAppPackage.isNotBlank()) {
+                        ScrcpyProtocolCodec.buildStartAppPacket(config.launchAppPackage)?.let { pkt ->
+                            sendRawControlPacket(controlOut!!, pkt)
+                            onLog("Virtual Display: launching ${config.launchAppPackage} on --new-display...")
+                        }
                     }
                 }
             }

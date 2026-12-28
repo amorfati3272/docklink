@@ -1144,6 +1144,10 @@ class LocalDeviceLinkAgent(
         var aodSupported = false
         var aodEnabled = false
         var stayOn = false
+        var physicalResOut = physRes
+        var overrideResOut: String? = null
+        var physicalDensOut = physDens
+        var overrideDensOut: Int? = null
 
         if (hasPrivilegedShell()) {
             val out = runPrivilegedShell(
@@ -1151,7 +1155,9 @@ class LocalDeviceLinkAgent(
                     "echo D=$(settings get secure reduce_bright_colors_activated 2>/dev/null); " +
                     "echo DL=$(settings get secure reduce_bright_colors_level 2>/dev/null); " +
                     "echo AOD=$(settings get secure doze_always_on 2>/dev/null); " +
-                    "echo STAY=$(settings get global stay_on_while_plugged_in 2>/dev/null)"
+                    "echo STAY=$(settings get global stay_on_while_plugged_in 2>/dev/null); " +
+                    "wm size 2>/dev/null; " +
+                    "wm density 2>/dev/null"
             ).getOrNull().orEmpty()
             nightLight = out.contains("N=1")
             extraDim = out.contains("D=1")
@@ -1160,6 +1166,10 @@ class LocalDeviceLinkAgent(
             aodSupported = aodVal == "0" || aodVal == "1"
             aodEnabled = aodVal == "1"
             stayOn = (Regex("STAY=(\\d+)").find(out)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0) > 0
+            Regex("Physical size:\\s*(\\d+x\\d+)").find(out)?.groupValues?.getOrNull(1)?.let { physicalResOut = it }
+            Regex("Override size:\\s*(\\d+x\\d+)").find(out)?.groupValues?.getOrNull(1)?.let { overrideResOut = it }
+            Regex("Physical density:\\s*(\\d+)").find(out)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { physicalDensOut = it }
+            Regex("Override density:\\s*(\\d+)").find(out)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { overrideDensOut = it }
         }
 
         return DisplayControlState(
@@ -1170,8 +1180,10 @@ class LocalDeviceLinkAgent(
             forcedOrientation = ForcedOrientation.fromInt(userRot),
             darkMode = darkMode,
             nightLightEnabled = nightLight,
-            physicalResolution = physRes,
-            physicalDensity = physDens,
+            physicalResolution = physicalResOut,
+            overrideResolution = overrideResOut,
+            physicalDensity = physicalDensOut,
+            overrideDensity = overrideDensOut,
             activeRefreshRateHz = activeHz,
             supportedRefreshRatesHz = supportedHz.ifEmpty { listOf(60) },
             isScreenAwake = isAwake,
@@ -1363,8 +1375,8 @@ class LocalDeviceLinkAgent(
     }
 
     private suspend fun readRunningServices(): List<RunningServiceInfo> {
-        if (shizukuBridge.status.value.isReady) {
-            val raw = shizukuBridge.runShell(
+        if (hasPrivilegedShell()) {
+            val raw = runPrivilegedShell(
                 "dumpsys activity services 2>/dev/null | grep -E 'ServiceRecord\\{|app=ProcessRecord\\{|isForeground=' | head -n 160"
             ).getOrNull().orEmpty()
             val out = mutableListOf<RunningServiceInfo>()
@@ -1741,7 +1753,7 @@ class LocalDeviceLinkAgent(
                     val res = runPrivilegedShell(cmd)
                     val out = res.getOrNull().orEmpty().lowercase()
                     if (res.isSuccess && !out.contains("error") && !out.contains("failed") && !out.contains("unknown")) {
-                        if (enabled) "Hotspot ON" else "Hotspot OFF"
+                        if (enabled) "Hotspot ON • SSID: DockLink • Pass: $pass" else "Hotspot OFF"
                     } else {
                         openTetherSettingsDelayed()
                         "OEM SoftAP shell blocked — opening Tether settings"

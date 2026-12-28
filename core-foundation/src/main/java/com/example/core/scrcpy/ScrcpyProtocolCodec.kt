@@ -39,6 +39,7 @@ object ScrcpyProtocolCodec {
     const val CODEC_ID_VP9 = 0x00767039  // "\0vp9"
 
     const val SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT: Byte = 2
+    const val SC_CONTROL_MSG_TYPE_START_APP: Byte = 16
     const val POINTER_ID_MOUSE: Long = -1L
     const val POINTER_ID_GENERIC_FINGER: Long = -2L
 
@@ -188,7 +189,11 @@ object ScrcpyProtocolCodec {
                         if (isServerVersionAtLeast(resolvedVersion, 5, 1)) {
                             add("vd_name=DockLink")
                         }
-                        if (config.vdDesktopMode && isServerVersionAtLeast(resolvedVersion, 5, 2)) {
+                        if (config.vdSingleAppMode) {
+                            if (isServerVersionAtLeast(resolvedVersion, 3, 0)) {
+                                add("vd_system_decorations=false")
+                            }
+                        } else if (config.vdDesktopMode && isServerVersionAtLeast(resolvedVersion, 5, 2)) {
                             add("vd_desktop_mode=true")
                         }
                     }
@@ -332,6 +337,22 @@ object ScrcpyProtocolCodec {
         bb.putShort(pressure.toShort())
         bb.putInt(actionButton)
         bb.putInt(buttons)
+        return bb.array()
+    }
+
+    /**
+     * Builds a scrcpy 3.0+ START_APP control message (`[1B type=16][1B len][UTF-8 packageName]`)
+     * to launch an app directly onto the active virtual display.
+     */
+    fun buildStartAppPacket(packageName: String): ByteArray? {
+        val clean = packageName.trim()
+        if (clean.isEmpty() || !clean.matches(Regex("^[a-zA-Z0-9._]+$"))) return null
+        val nameBytes = clean.toByteArray(Charsets.UTF_8)
+        if (nameBytes.size > 255) return null
+        val bb = ByteBuffer.allocate(2 + nameBytes.size).order(ByteOrder.BIG_ENDIAN)
+        bb.put(SC_CONTROL_MSG_TYPE_START_APP)
+        bb.put(nameBytes.size.toByte())
+        bb.put(nameBytes)
         return bb.array()
     }
 }

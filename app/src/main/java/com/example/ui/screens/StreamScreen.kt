@@ -191,6 +191,7 @@ private enum class FullScreenStreamOverlay {
 @Composable
 fun StreamScreen(
     onMoonlightPad: (com.example.core.hid.PadFrame) -> Unit = {},
+    onScrcpyGamepad: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { _, _, _, _, _, _, _, _ -> },
     uiState: DockUiState,
     streamTelemetry: StreamTelemetry,
     connectedEndpoint: String?,
@@ -388,6 +389,17 @@ fun StreamScreen(
 ) {
     val context = LocalContext.current
     val isMoonlightMode = uiState.streamConfig.mode == RemoteMode.MOONLIGHT
+    val localIps = remember(context) { com.example.ui.LocalDeviceIdentity.resolveLocalIpv4Set() }
+    val isLocalAdbSession = remember(connectedEndpoint, localIps) {
+        com.example.ui.LocalDeviceIdentity.isLocalHost(connectedEndpoint, localIps)
+    }
+    var showVdAppPicker by rememberSaveable { mutableStateOf(false) }
+    val selectedVdAppLabel = remember(uiState.streamConfig.launchAppPackage, uiState.targetApps) {
+        val pkg = uiState.streamConfig.launchAppPackage.trim()
+        if (pkg.isBlank()) ""
+        else uiState.targetApps.firstOrNull { it.packageName == pkg }?.label
+            ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    }
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     var pendingTerminalPrefill by remember { mutableStateOf<String?>(null) }
     var activeInput by rememberSaveable { mutableStateOf(StreamInputMode.TOUCH) }
@@ -402,6 +414,16 @@ fun StreamScreen(
     var targetScreenOn by rememberSaveable { mutableStateOf(true) }
     var fullScreenLandscape by rememberSaveable { mutableStateOf(false) }
     var fullScreenPipelineVisible by rememberSaveable { mutableStateOf(true) }
+
+    LaunchedEffect(isLocalAdbSession, uiState.streamConfig.mode) {
+        if (isLocalAdbSession &&
+            !uiState.streamConfig.mode.isPcRemote &&
+            uiState.streamConfig.mode != RemoteMode.VIRTUAL_DISPLAY &&
+            uiState.streamConfig.mode != RemoteMode.GAME_MODE
+        ) {
+            onSelectMode(RemoteMode.VIRTUAL_DISPLAY)
+        }
+    }
 
     val terminalOverlay: @Composable () -> Unit = {
         if (showTerminalOverlay) {
@@ -442,6 +464,66 @@ fun StreamScreen(
             fullScreenPipelineVisible = true
         }
         onFullScreenChanged(true, useLandscape)
+    }
+
+    val toggleLandscapeViewport = {
+        val nextLand = !fullScreenLandscape
+        fullScreenLandscape = nextLand
+        if (nextLand) {
+            fullScreenOverlay = when (activeInput) {
+                StreamInputMode.TOUCHPAD -> FullScreenStreamOverlay.TOUCHPAD
+                StreamInputMode.GAMEPAD -> FullScreenStreamOverlay.GAMEPAD
+                else -> FullScreenStreamOverlay.TOUCH
+            }
+            if (!streamTelemetry.isStreaming) {
+                fullScreenPipelineVisible = true
+            }
+            onFullScreenChanged(true, true)
+        } else {
+            onFullScreenChanged(isFullScreen, false)
+        }
+    }
+
+    val openVdGamepad = {
+        if (virtualDragHeld) {
+            virtualDragHeld = false
+            onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+        }
+        activeInput = StreamInputMode.GAMEPAD
+        fullScreenOverlay = FullScreenStreamOverlay.GAMEPAD
+        if (isFullScreen) {
+            fullScreenPipelineVisible = false
+        }
+    }
+
+    if (showVdAppPicker) {
+        com.example.ui.components.VirtualDisplaySingleAppDialog(
+            isLocalAdb = isLocalAdbSession,
+            targetApps = uiState.targetApps,
+            isLoadingApps = uiState.isLoadingApps,
+            selectedPackage = uiState.streamConfig.launchAppPackage,
+            onRefreshApps = onLoadTargetApps,
+            onSelectApp = { pkg, label ->
+                onUpdateConfig { cfg ->
+                    if (pkg.isBlank()) {
+                        cfg.copy(launchAppPackage = "")
+                    } else {
+                        cfg.copy(
+                            vdSingleAppMode = true,
+                            vdDesktopMode = false,
+                            launchAppPackage = pkg
+                        )
+                    }
+                }
+                if (pkg.isNotBlank()) {
+                    onNotify(
+                        if (streamTelemetry.isStreaming) "Selected $label — restart stream to launch inside viewport"
+                        else "Ready to run $label inside viewport"
+                    )
+                }
+            },
+            onDismiss = { showVdAppPicker = false }
+        )
     }
 
     val cycleGamepadStyle = {
@@ -513,22 +595,39 @@ fun StreamScreen(
         )
     }
 
+    val useScrcpyUhidPad = streamTelemetry.isStreaming &&
+        (uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY || uiState.streamConfig.mode == RemoteMode.GAME_MODE)
+    val useHidGamepad = isMoonlightMode || useScrcpyUhidPad
     val gamepadState = rememberVirtualGamepadState(
-        isBluetoothHid = isMoonlightMode,
+        isBluetoothHid = useHidGamepad,
         digitalTriggerButtonsEnabled = gamepadDigitalTriggerButtonsEnabled,
         onSendHidGamepad = { b, h, x, y, u, v, l, r ->
-            if (isMoonlightMode) onMoonlightPad(com.example.core.hid.PadFrame(b, h, x, y, u, v, l, r))
+            if (isMoonlightMode) {
+                onMoonlightPad(com.example.core.hid.PadFrame(b, h, x, y, u, v, l, r))
+            } else if (useScrcpyUhidPad) {
+                onScrcpyGamepad(b, h, x, y, u, v, l, r)
+            }
         },
-        onResetHidGamepad = { if (isMoonlightMode) onMoonlightPad(com.example.core.hid.PadFrame()) },
+        onResetHidGamepad = {
+            if (isMoonlightMode) {
+                onMoonlightPad(com.example.core.hid.PadFrame())
+            } else if (useScrcpyUhidPad) {
+                onScrcpyGamepad(0, 8, 0, 0, 0, 0, 0, 0)
+            }
+        },
         onSendAdbKey = onSendKey,
         onSendAdbKeyAction = onSendKeyAction,
         onSendAdbSwipe = onSendSwipe,
         onGamepadSnapshot = onUpdateDsuGamepadState
     )
 
-    DisposableEffect(isMoonlightMode, activeInput) {
-        val release = isMoonlightMode && activeInput == StreamInputMode.GAMEPAD
-        onDispose { if (release) onMoonlightPad(com.example.core.hid.PadFrame()) }
+    DisposableEffect(isMoonlightMode, useScrcpyUhidPad, activeInput) {
+        val releaseMoonlight = isMoonlightMode && activeInput == StreamInputMode.GAMEPAD
+        val releaseScrcpy = useScrcpyUhidPad && activeInput == StreamInputMode.GAMEPAD
+        onDispose {
+            if (releaseMoonlight) onMoonlightPad(com.example.core.hid.PadFrame())
+            if (releaseScrcpy) onScrcpyGamepad(0, 8, 0, 0, 0, 0, 0, 0)
+        }
     }
 
     DisposableEffect(Unit) {
@@ -701,6 +800,9 @@ fun StreamScreen(
                 freeRdpRoutingPreference = freeRdpRoutingPreference,
                 onProbeFreeRdpHost = onProbeFreeRdpHost,
                 onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                onUpdateSunshineHost = onUpdateSunshineHost,
+                onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
                 steamLinkState = steamLinkState,
                 onDiscoverSteamHosts = onDiscoverSteamHosts,
                 onPairSteamHost = onPairSteamHost,
@@ -879,7 +981,8 @@ fun StreamScreen(
                         showTerminalOverlay = true
                     },
                     onOpenTermux = onOpenTermux,
-                    transportFamily = activeStreamFamily
+                    transportFamily = activeStreamFamily,
+                    isLocalAdbSession = isLocalAdbSession
                 )
                 AnimatedVisibility(
                     visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
@@ -1504,6 +1607,9 @@ fun StreamScreen(
                             freeRdpRoutingPreference = freeRdpRoutingPreference,
                             onProbeFreeRdpHost = onProbeFreeRdpHost,
                             onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                            onUpdateSunshineHost = onUpdateSunshineHost,
+                            onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                            onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
                             moonlightRoutingPreference = moonlightRoutingPreference,
                             onProbeMoonlightHost = onProbeMoonlightHost,
                             onPairMoonlightHost = onPairMoonlightHost,
@@ -1537,6 +1643,55 @@ fun StreamScreen(
                             onOpenChromeRemoteStore = onOpenChromeRemoteStore,
                             modifier = Modifier.weight(1f)
                         )
+                        if (uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY) {
+                            Spacer(Modifier.height(6.dp))
+                            com.example.ui.components.VirtualDisplaySteadyRow(
+                                isLocalAdb = isLocalAdbSession,
+                                singleAppMode = uiState.streamConfig.vdSingleAppMode,
+                                desktopMode = uiState.streamConfig.vdDesktopMode,
+                                selectedAppLabel = selectedVdAppLabel,
+                                isLandscapeActive = fullScreenLandscape,
+                                isGamepadActive = activeInput == StreamInputMode.GAMEPAD,
+                                isStreaming = isConnectedStreaming,
+                                onSelectPlainDisplay = {
+                                    onUpdateConfig { cfg ->
+                                        cfg.copy(
+                                            vdSingleAppMode = false,
+                                            vdDesktopMode = false,
+                                            launchAppPackage = ""
+                                        )
+                                    }
+                                },
+                                onToggleDesktopMode = {
+                                    onUpdateConfig { cfg ->
+                                        val next = !cfg.vdDesktopMode
+                                        cfg.copy(
+                                            vdDesktopMode = next,
+                                            vdSingleAppMode = false,
+                                            launchAppPackage = if (next) "" else cfg.launchAppPackage
+                                        )
+                                    }
+                                },
+                                onOpenAppPicker = {
+                                    if (uiState.targetApps.isEmpty() && connectedEndpoint != null) {
+                                        onLoadTargetApps()
+                                    }
+                                    showVdAppPicker = true
+                                },
+                                onToggleSingleAppMode = {
+                                    onUpdateConfig { cfg ->
+                                        val next = !cfg.vdSingleAppMode
+                                        cfg.copy(
+                                            vdSingleAppMode = next,
+                                            vdDesktopMode = if (next) false else cfg.vdDesktopMode
+                                        )
+                                    }
+                                },
+                                onEnterFullScreen = enterFullScreenOverlay,
+                                onToggleLandscape = toggleLandscapeViewport,
+                                onOpenGamepad = openVdGamepad
+                            )
+                        }
                         if (isConnectedStreaming) {
                             AnimatedVisibility(
                                 visible = !uiState.streamConfig.mode.isPcRemote,
@@ -1834,7 +1989,8 @@ fun StreamScreen(
                                         showTerminalOverlay = true
                                     },
                                     onOpenTermux = onOpenTermux,
-                                    transportFamily = activeStreamFamily
+                                    transportFamily = activeStreamFamily,
+                                    isLocalAdbSession = isLocalAdbSession
                                 )
                                 AnimatedVisibility(
                                     visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
@@ -1922,6 +2078,9 @@ fun StreamScreen(
                             freeRdpRoutingPreference = freeRdpRoutingPreference,
                             onProbeFreeRdpHost = onProbeFreeRdpHost,
                             onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                            onUpdateSunshineHost = onUpdateSunshineHost,
+                            onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                            onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
                             embeddedStreamWebUrl = embeddedStreamWebUrl,
                             embeddedStreamWebLabel = embeddedStreamWebLabel,
                             tailnetState = tailnetState,
@@ -1938,6 +2097,55 @@ fun StreamScreen(
                             onDisconnectSteamClient = onDisconnectSteamClient,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY) {
+                            Spacer(Modifier.height(6.dp))
+                            com.example.ui.components.VirtualDisplaySteadyRow(
+                                isLocalAdb = isLocalAdbSession,
+                                singleAppMode = uiState.streamConfig.vdSingleAppMode,
+                                desktopMode = uiState.streamConfig.vdDesktopMode,
+                                selectedAppLabel = selectedVdAppLabel,
+                                isLandscapeActive = fullScreenLandscape,
+                                isGamepadActive = activeInput == StreamInputMode.GAMEPAD,
+                                isStreaming = isConnectedStreaming,
+                                onSelectPlainDisplay = {
+                                    onUpdateConfig { cfg ->
+                                        cfg.copy(
+                                            vdSingleAppMode = false,
+                                            vdDesktopMode = false,
+                                            launchAppPackage = ""
+                                        )
+                                    }
+                                },
+                                onToggleDesktopMode = {
+                                    onUpdateConfig { cfg ->
+                                        val next = !cfg.vdDesktopMode
+                                        cfg.copy(
+                                            vdDesktopMode = next,
+                                            vdSingleAppMode = false,
+                                            launchAppPackage = if (next) "" else cfg.launchAppPackage
+                                        )
+                                    }
+                                },
+                                onOpenAppPicker = {
+                                    if (uiState.targetApps.isEmpty() && connectedEndpoint != null) {
+                                        onLoadTargetApps()
+                                    }
+                                    showVdAppPicker = true
+                                },
+                                onToggleSingleAppMode = {
+                                    onUpdateConfig { cfg ->
+                                        val next = !cfg.vdSingleAppMode
+                                        cfg.copy(
+                                            vdSingleAppMode = next,
+                                            vdDesktopMode = if (next) false else cfg.vdDesktopMode
+                                        )
+                                    }
+                                },
+                                onEnterFullScreen = enterFullScreenOverlay,
+                                onToggleLandscape = toggleLandscapeViewport,
+                                onOpenGamepad = openVdGamepad
+                            )
+                        }
                         AnimatedVisibility(
                             visible = !uiState.streamConfig.mode.isPcRemote,
                             enter = DockMotion.panelEnter,
@@ -2096,6 +2304,9 @@ fun StreamScreen(
                             freeRdpRoutingPreference = freeRdpRoutingPreference,
                             onProbeFreeRdpHost = onProbeFreeRdpHost,
                             onUpdateFreeRdpConfig = onUpdateFreeRdpConfig,
+                            onUpdateSunshineHost = onUpdateSunshineHost,
+                            onUpdateMoonlightVPlusConfig = onUpdateMoonlightVPlusConfig,
+                            onUpdateExtraRemoteConfig = onUpdateExtraRemoteConfig,
                             onProbeMoonlightHost = onProbeMoonlightHost,
                             onPairMoonlightHost = onPairMoonlightHost,
                             onOpenSunshineWebUi = onOpenSunshineWebUi,
@@ -2128,6 +2339,55 @@ fun StreamScreen(
                             onOpenChromeRemoteStore = onOpenChromeRemoteStore,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY) {
+                            Spacer(Modifier.height(8.dp))
+                            com.example.ui.components.VirtualDisplaySteadyRow(
+                                isLocalAdb = isLocalAdbSession,
+                                singleAppMode = uiState.streamConfig.vdSingleAppMode,
+                                desktopMode = uiState.streamConfig.vdDesktopMode,
+                                selectedAppLabel = selectedVdAppLabel,
+                                isLandscapeActive = fullScreenLandscape,
+                                isGamepadActive = activeInput == StreamInputMode.GAMEPAD,
+                                isStreaming = isConnectedStreaming,
+                                onSelectPlainDisplay = {
+                                    onUpdateConfig { cfg ->
+                                        cfg.copy(
+                                            vdSingleAppMode = false,
+                                            vdDesktopMode = false,
+                                            launchAppPackage = ""
+                                        )
+                                    }
+                                },
+                                onToggleDesktopMode = {
+                                    onUpdateConfig { cfg ->
+                                        val next = !cfg.vdDesktopMode
+                                        cfg.copy(
+                                            vdDesktopMode = next,
+                                            vdSingleAppMode = false,
+                                            launchAppPackage = if (next) "" else cfg.launchAppPackage
+                                        )
+                                    }
+                                },
+                                onOpenAppPicker = {
+                                    if (uiState.targetApps.isEmpty() && connectedEndpoint != null) {
+                                        onLoadTargetApps()
+                                    }
+                                    showVdAppPicker = true
+                                },
+                                onToggleSingleAppMode = {
+                                    onUpdateConfig { cfg ->
+                                        val next = !cfg.vdSingleAppMode
+                                        cfg.copy(
+                                            vdSingleAppMode = next,
+                                            vdDesktopMode = if (next) false else cfg.vdDesktopMode
+                                        )
+                                    }
+                                },
+                                onEnterFullScreen = enterFullScreenOverlay,
+                                onToggleLandscape = toggleLandscapeViewport,
+                                onOpenGamepad = openVdGamepad
+                            )
+                        }
                         Spacer(Modifier.height(12.dp))
                         StreamMiddleControlDeck(
                             mode = uiState.streamConfig.mode,
@@ -2312,7 +2572,8 @@ fun StreamScreen(
                                     showTerminalOverlay = true
                                 },
                                 onOpenTermux = onOpenTermux,
-                                transportFamily = activeStreamFamily
+                                transportFamily = activeStreamFamily,
+                                isLocalAdbSession = isLocalAdbSession
                             )
                             AnimatedVisibility(
                                 visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,

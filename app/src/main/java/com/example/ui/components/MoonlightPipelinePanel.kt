@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -17,8 +18,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,11 +97,11 @@ fun MoonlightSetupSection(
     var wireguardDraft by remember(vPlusConfig.wireguardHost, vPlusConfig.activeHostId) {
         mutableStateOf(vPlusConfig.wireguardHost)
     }
-    var showAutoLanChips by rememberSaveable { mutableStateOf(false) }
     var showHostEditor by rememberSaveable { mutableStateOf(false) }
     var showTailnetEditor by rememberSaveable { mutableStateOf(false) }
     var showWireGuardEditor by rememberSaveable { mutableStateOf(false) }
     var showAddHostEditor by rememberSaveable { mutableStateOf(false) }
+    var hasTappedFindHost by rememberSaveable { mutableStateOf(false) }
     var newHostNameDraft by rememberSaveable { mutableStateOf("") }
     var newHostLanDraft by rememberSaveable { mutableStateOf("") }
     var newHostTailnetDraft by rememberSaveable { mutableStateOf("") }
@@ -187,307 +186,65 @@ fun MoonlightSetupSection(
         }
     }
 
-    val isAutoOrLanRoute = vPlusConfig.hostRoute == MoonlightHostRoute.AUTO_DUAL ||
-        vPlusConfig.hostRoute == MoonlightHostRoute.LAN
-
     Column(
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = DockMotion.sizeSpring),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // Rows 1–2: Client routing + Auto (with inline LAN chips) / Tailnet / WireGuard + actions + multi-host switcher
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        // Single scrollable row: Find Host (+ Host after tap) + discovered hosts + optional routing + actions + Pair PIN + saved hosts + Sunshine UI
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Row 1: Client Routing Chip + Auto (merged LAN) / Tailnet / WireGuard route tabs
-            if (showRoutingChips || showEmbeddedControls) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (showRoutingChips) {
-                    PipelineRoutingChips(
-                        selected = routingPreference,
-                        onSelect = onSetRoutingPreference,
-                        testTagPrefix = "moonlight_routing",
-                        embeddedLabel = "Moonlight",
-                        externalLabel = "Moonlight"
-                    )
-                }
-                if (showEmbeddedControls) {
-                    if (showRoutingChips) {
-                        ChipGroupSeparator()
-                    }
-                    // Primary Auto chip (all LAN settings & inline chips expand underneath — no popup)
-                    val autoLabel = when {
-                        vPlusConfig.hostRoute == MoonlightHostRoute.LAN && hostDraft.isNotBlank() -> "Auto · LAN $hostDraft"
-                        hostDraft.isNotBlank() -> "Auto · $hostDraft"
-                        else -> "Auto"
-                    }
-                    FilterChip(
-                        selected = isAutoOrLanRoute || showAutoLanChips,
+            if (showEmbeddedControls) {
+                FindHostActionChip(
+                    isScanning = isScanningHosts,
+                    onScan = {
+                        hasTappedFindHost = true
+                        onScanHosts()
+                    },
+                    testTag = "moonlight_find_host_btn"
+                )
+                if (hasTappedFindHost || discoveredHosts.isNotEmpty()) {
+                    AddHostActionChip(
+                        selected = showAddHostEditor,
                         onClick = {
-                            if (!isAutoOrLanRoute) {
-                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.AUTO_DUAL) }
-                                showAutoLanChips = true
-                            } else {
-                                showAutoLanChips = !showAutoLanChips
-                            }
-                            showTailnetEditor = false
-                            showWireGuardEditor = false
-                            showAddHostEditor = false
-                        },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = if (showAutoLanChips) Icons.Filled.Close else Icons.Filled.Edit,
-                                contentDescription = if (showAutoLanChips) "Hide LAN chips" else "Expand LAN chips",
-                                modifier = Modifier.size(13.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = autoLabel,
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("moonlight_route_auto")
-                    )
-
-                    if (showRoutingChips || vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET) {
-                        FilterChip(
-                            selected = vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET || showTailnetEditor,
-                            onClick = {
-                                val wasSelected = vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET
-                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.TAILNET) }
-                                showAutoLanChips = false
+                            showAddHostEditor = !showAddHostEditor
+                            if (showAddHostEditor) {
                                 showHostEditor = false
-                                showTailnetEditor = if (wasSelected || tailnetDraft.isBlank()) !showTailnetEditor else false
-                                if (showTailnetEditor) {
-                                    showWireGuardEditor = false
-                                    showAddHostEditor = false
-                                }
-                            },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = if (tailnetDraft.isNotBlank()) "Tailnet · $tailnetDraft" else "Tailnet",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("moonlight_route_tailnet")
-                        )
-                    }
-
-                    if (showRoutingChips || vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD) {
-                        FilterChip(
-                            selected = vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD || showWireGuardEditor,
-                            onClick = {
-                                val wasSelected = vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD
-                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.WIREGUARD) }
-                                showAutoLanChips = false
-                                showHostEditor = false
-                                showWireGuardEditor = if (wasSelected || effectiveWireGuardDraft.isBlank()) !showWireGuardEditor else false
-                                if (showWireGuardEditor) {
-                                    showTailnetEditor = false
-                                    showAddHostEditor = false
-                                }
-                            },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = if (effectiveWireGuardDraft.isNotBlank()) "WireGuard · $effectiveWireGuardDraft" else "WireGuard",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("moonlight_route_wireguard")
-                        )
-                    }
-                }
-            }
-            }
-
-            // Inline LAN sub-chips opened by Auto (replaces standalone LAN tab and popups)
-            AnimatedVisibility(
-                visible = showEmbeddedControls && showAutoLanChips,
-                enter = DockMotion.rowEnter,
-                exit = DockMotion.rowExit
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = showHostEditor,
-                        onClick = {
-                            showHostEditor = !showHostEditor
-                            if (showHostEditor) {
                                 showTailnetEditor = false
                                 showWireGuardEditor = false
-                                showAddHostEditor = false
                             }
                         },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = if (hostDraft.isNotBlank()) {
-                                    stringResource(R.string.moonlight_lan_ip_fmt, hostDraft)
-                                } else {
-                                    stringResource(R.string.moonlight_set_lan_ip)
-                                },
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("moonlight_auto_lan_ip_chip")
-                    )
-                    FindHostActionChip(
-                        isScanning = isScanningHosts,
-                        onScan = onScanHosts,
-                        testTag = "moonlight_find_host_btn"
-                    )
-                    FilterChip(
-                        selected = vPlusConfig.hostRoute == MoonlightHostRoute.LAN,
-                        onClick = {
-                            val nextRoute = if (vPlusConfig.hostRoute == MoonlightHostRoute.LAN) {
-                                MoonlightHostRoute.AUTO_DUAL
-                            } else {
-                                MoonlightHostRoute.LAN
-                            }
-                            onUpdateVPlusConfig { it.copy(hostRoute = nextRoute) }
-                        },
-                        label = {
-                            Text(
-                                text = if (vPlusConfig.hostRoute == MoonlightHostRoute.LAN) {
-                                    stringResource(R.string.moonlight_lan_only_on)
-                                } else {
-                                    stringResource(R.string.moonlight_lan_only)
-                                },
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("moonlight_route_lan")
-                    )
-                    if (!showRoutingChips) {
-                        FilterChip(
-                            selected = vPlusConfig.hostRoute == MoonlightHostRoute.TAILNET || showTailnetEditor,
-                            onClick = {
-                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.TAILNET) }
-                                showTailnetEditor = !showTailnetEditor
-                                showHostEditor = false
-                                showWireGuardEditor = false
-                            },
-                            label = {
-                                Text(
-                                    text = if (tailnetDraft.isNotBlank()) {
-                                        stringResource(R.string.moonlight_tailnet_ip_fmt, tailnetDraft)
-                                    } else {
-                                        stringResource(R.string.moonlight_tailnet_ip_label)
-                                    },
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("moonlight_auto_tailnet_chip")
-                        )
-                        FilterChip(
-                            selected = vPlusConfig.hostRoute == MoonlightHostRoute.WIREGUARD || showWireGuardEditor,
-                            onClick = {
-                                onUpdateVPlusConfig { it.copy(hostRoute = MoonlightHostRoute.WIREGUARD) }
-                                showWireGuardEditor = !showWireGuardEditor
-                                showHostEditor = false
-                                showTailnetEditor = false
-                            },
-                            label = {
-                                Text(
-                                    text = if (effectiveWireGuardDraft.isNotBlank()) {
-                                        stringResource(R.string.moonlight_wg_ip_fmt, effectiveWireGuardDraft)
-                                    } else {
-                                        stringResource(R.string.moonlight_wg_ip_label)
-                                    },
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("moonlight_auto_wg_chip")
-                        )
-                    }
-                    FilterChip(
-                        selected = false,
-                        enabled = !sessionState.isQueryingHost && activeEndpointDraft.isNotBlank(),
-                        onClick = { onProbeHost(activeEndpointDraft) },
-                        leadingIcon = {
-                            if (sessionState.isQueryingHost) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = stringResource(R.string.action_refresh),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.moonlight_ping_host),
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("moonlight_auto_ping_chip")
+                        testTag = "moonlight_add_host_chip"
                     )
                 }
+                InlineDiscoveredHostChips(
+                    hosts = discoveredHosts,
+                    activeHost = hostDraft,
+                    onSelectHost = onSelectDiscoveredHost,
+                    testTagPrefix = "moonlight_discovered_host"
+                )
             }
-
-            // Row 2: Client Action + Multi-Host Switcher + Conditional Pair PIN + Sunshine UI + Ping
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (preferInstalledApp) {
+            if (showRoutingChips) {
+                if (showEmbeddedControls) ChipGroupSeparator()
+                PipelineRoutingChips(
+                    selected = routingPreference,
+                    onSelect = onSetRoutingPreference,
+                    testTagPrefix = "moonlight_routing",
+                    embeddedLabel = "Moonlight",
+                    externalLabel = "Moonlight"
+                )
+            }
+            if (showEmbeddedControls || showRoutingChips) {
+                ChipGroupSeparator()
+            }
+            if (preferInstalledApp) {
                     if (showRoutingChips) {
                         PipelineActionChip(
                             label = stringResource(R.string.moonlight_launch_app_btn),
@@ -626,106 +383,19 @@ fun MoonlightSetupSection(
                         )
                     }
 
-                    FilterChip(
-                        selected = showAddHostEditor,
-                        onClick = {
-                            showAddHostEditor = !showAddHostEditor
-                            if (showAddHostEditor) {
-                                showHostEditor = false
-                                showTailnetEditor = false
-                                showWireGuardEditor = false
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.moonlight_host_short_label),
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("moonlight_add_host_chip")
-                    )
-
-                    ChipGroupSeparator()
-
                     PipelineActionChip(
                         label = stringResource(R.string.moonlight_open_sunshine_ui),
                         icon = Icons.Filled.Language,
                         onClick = onOpenSunshineWebUi,
                         testTag = "moonlight_open_sunshine_browser_btn"
                     )
-
-                    if (showRoutingChips) {
-                        FilterChip(
-                            selected = false,
-                            enabled = !sessionState.isQueryingHost && activeEndpointDraft.isNotBlank(),
-                            onClick = { onProbeHost(activeEndpointDraft) },
-                            leadingIcon = {
-                                if (sessionState.isQueryingHost) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = stringResource(R.string.action_refresh),
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.moonlight_ping_short),
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier.testTag("moonlight_probe_host_btn")
-                        )
-                    }
                 }
-
-                ChipGroupSeparator()
-                if (moduleState.isReady) {
-                    PipelineActionChip(
-                        label = stringResource(R.string.action_disable),
-                        icon = Icons.Filled.PowerSettingsNew,
-                        onClick = onDisableModule,
-                        testTag = "moonlight_disable_module_btn"
-                    )
-                }
-                PipelineActionChip(
-                    label = stringResource(R.string.action_remove),
-                    icon = Icons.Filled.Close,
-                    destructive = true,
-                    onClick = onRemoveFromList,
-                    testTag = "moonlight_remove_mode_btn"
-                )
-            }
-        }
-
-        if (showEmbeddedControls) {
-            DiscoveredHostsStrip(
-                hosts = discoveredHosts,
-                activeHost = hostDraft,
-                onSelectHost = onSelectDiscoveredHost,
-                testTagPrefix = "moonlight_discovered_host"
-            )
         }
 
         if (moduleState.isInstalling) {
-            LinearProgressIndicator(
+            com.example.ui.components.common.DockLinearProgressBar(
                 progress = { moduleState.downloadProgress.coerceIn(0.05f, 1f) },
+                nodeCount = 5,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp)

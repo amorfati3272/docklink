@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +68,76 @@ internal fun FindHostActionChip(
 }
 
 /**
+ * Compact "+ Host" chip revealed directly next to [FindHostActionChip] once the user taps
+ * Find Host so manual host entry stays tucked behind discovery until needed.
+ */
+@Composable
+internal fun AddHostActionChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    label: String = stringResource(R.string.moonlight_host_short_label)
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = label,
+                modifier = Modifier.size(15.dp)
+            )
+        },
+        label = {
+            Text(
+                text = label,
+                style = MonoTextStyle,
+                maxLines = 1,
+                softWrap = false
+            )
+        },
+        modifier = Modifier.testTag(testTag)
+    )
+}
+
+/**
+ * Inline discovered LAN host chips emitted directly inside the caller's Row right next to
+ * [FindHostActionChip] so finding hosts never opens an extra vertical row or shifts the layout.
+ */
+@Composable
+internal fun InlineDiscoveredHostChips(
+    hosts: List<DiscoveredRemoteHost>,
+    activeHost: String,
+    onSelectHost: (DiscoveredRemoteHost) -> Unit,
+    testTagPrefix: String
+) {
+    hosts.forEach { host ->
+        val isSelected = activeHost.isNotBlank() &&
+            activeHost.trim().equals(host.hostAddress.trim(), ignoreCase = true)
+        FilterChip(
+            selected = isSelected,
+            onClick = { onSelectHost(host) },
+            leadingIcon = {
+                Icon(
+                    imageVector = if (isSelected) Icons.Filled.Check else Icons.Filled.Computer,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp)
+                )
+            },
+            label = {
+                Text(
+                    text = host.chipLabel(),
+                    style = MonoTextStyle,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            },
+            modifier = Modifier.testTag("${testTagPrefix}_${host.hostAddress.replace('.', '_')}")
+        )
+    }
+}
+
+/**
  * Scrollable row of discovered LAN hosts shown directly beneath the embedded remote desktop
  * controls whenever a scan finds one or more reachable servers.
  */
@@ -91,30 +162,12 @@ internal fun DiscoveredHostsStrip(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            hosts.forEach { host ->
-                val isSelected = activeHost.isNotBlank() &&
-                    activeHost.trim().equals(host.hostAddress.trim(), ignoreCase = true)
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelectHost(host) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (isSelected) Icons.Filled.Check else Icons.Filled.Computer,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = host.chipLabel(),
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("${testTagPrefix}_${host.hostAddress.replace('.', '_')}")
-                )
-            }
+            InlineDiscoveredHostChips(
+                hosts = hosts,
+                activeHost = activeHost,
+                onSelectHost = onSelectHost,
+                testTagPrefix = testTagPrefix
+            )
         }
     }
 }

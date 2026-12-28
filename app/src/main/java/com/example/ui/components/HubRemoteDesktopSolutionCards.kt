@@ -262,6 +262,7 @@ fun HubChromeRemoteSettingsCard(
     onOpenInBrowser: () -> Unit,
     onOpenStore: () -> Unit,
     onDisable: () -> Unit,
+    setupOnlyMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -312,15 +313,17 @@ fun HubChromeRemoteSettingsCard(
             ) {
                 Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Open", fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(if (setupOnlyMode) "Open in Stream" else "Open", fontWeight = FontWeight.Bold, maxLines = 1)
             }
-            FilledTonalButton(
-                onClick = onOpenInBrowser,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("chrome_rd_web_btn")
-            ) {
-                Icon(Icons.Filled.Language, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Web", maxLines = 1)
+            if (!setupOnlyMode) {
+                FilledTonalButton(
+                    onClick = onOpenInBrowser,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("chrome_rd_web_btn")
+                ) {
+                    Icon(Icons.Filled.Language, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Web", maxLines = 1)
+                }
             }
             HubSettingsToggleButton(
                 expanded = expanded,
@@ -426,6 +429,7 @@ fun HubSteamLinkSettingsCard(
     onOpenExternalApp: () -> Unit,
     onEmbedInStream: () -> Unit,
     onDisable: () -> Unit,
+    setupOnlyMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -505,27 +509,38 @@ fun HubSteamLinkSettingsCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isLive) {
-                OutlinedButton(
-                    onClick = onDisconnectSteamClient,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("steam_client_disconnect_btn")
-                ) {
-                    Icon(Icons.Filled.Close, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Disconnect", fontWeight = FontWeight.Bold, maxLines = 1)
+            if (!setupOnlyMode) {
+                if (isLive) {
+                    OutlinedButton(
+                        onClick = onDisconnectSteamClient,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("steam_client_disconnect_btn")
+                    ) {
+                        Icon(Icons.Filled.Close, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Disconnect", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                } else {
+                    Button(
+                        onClick = { onConnectSteamClient(resolvedHost, config.steamAppId) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("steam_client_connect_btn")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (config.steamAppId.isNotBlank()) "Play #${config.steamAppId}" else "Connect",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
             } else {
                 Button(
-                    onClick = { onConnectSteamClient(resolvedHost, config.steamAppId) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("steam_client_connect_btn")
+                    onClick = onEmbedInStream,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("steam_embed_stream_btn")
                 ) {
-                    Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.SportsEsports, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (config.steamAppId.isNotBlank()) "Play #${config.steamAppId}" else "Connect",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
+                    Text("Open in Stream", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
             FilledTonalButton(
@@ -556,21 +571,23 @@ fun HubSteamLinkSettingsCard(
                 Spacer(Modifier.width(4.dp))
                 Text("Scan", maxLines = 1)
             }
-            FilledTonalButton(
-                onClick = onEmbedInStream,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("steam_embed_stream_btn")
-            ) {
-                Icon(Icons.Filled.SportsEsports, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Moonlight", maxLines = 1)
-            }
-            FilledTonalButton(
-                onClick = onOpenExternalApp,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("steam_open_app_btn")
-            ) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (steamLinkInstalled) "App" else "Get", maxLines = 1)
+            if (!setupOnlyMode) {
+                FilledTonalButton(
+                    onClick = onEmbedInStream,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("steam_embed_stream_btn")
+                ) {
+                    Icon(Icons.Filled.SportsEsports, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Moonlight", maxLines = 1)
+                }
+                FilledTonalButton(
+                    onClick = onOpenExternalApp,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("steam_open_app_btn")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (steamLinkInstalled) "App" else "Get", maxLines = 1)
+                }
             }
             HubSettingsToggleButton(
                 expanded = expanded,
@@ -744,6 +761,7 @@ fun HubSingleExtraProtocolCard(
     onOpenInStream: () -> Unit,
     onDisable: () -> Unit,
     onNotify: (String) -> Unit = {},
+    setupOnlyMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
@@ -815,20 +833,29 @@ fun HubSingleExtraProtocolCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(4.dp))
-                Text(if (proto == ExtraRemoteProtocol.DESKFLOW && state.isKvmConnected) "Disconnect" else "Stream", maxLines = 1)
+                Text(
+                    text = when {
+                        proto == ExtraRemoteProtocol.DESKFLOW && state.isKvmConnected -> "Disconnect"
+                        setupOnlyMode -> "Open in Stream"
+                        else -> "Stream"
+                    },
+                    maxLines = 1
+                )
             }
-            if (proto.hasWebClient && webUrl != null) {
-                FilledTonalButton(onClick = onOpenWebClient, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Filled.Language, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Web", maxLines = 1)
+            if (!setupOnlyMode) {
+                if (proto.hasWebClient && webUrl != null) {
+                    FilledTonalButton(onClick = onOpenWebClient, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Filled.Language, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Web", maxLines = 1)
+                    }
                 }
-            }
-            if (proto.hasExternalApp) {
-                FilledTonalButton(onClick = onOpenExternalApp, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (appInstalled) "App" else "Get", maxLines = 1)
+                if (proto.hasExternalApp) {
+                    FilledTonalButton(onClick = onOpenExternalApp, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (appInstalled) "App" else "Get", maxLines = 1)
+                    }
                 }
             }
             HubSettingsToggleButton(

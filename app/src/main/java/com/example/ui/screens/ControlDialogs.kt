@@ -261,7 +261,7 @@ internal fun ControlScreenDialogs(
                                     when (transport) {
                                         ControlTransport.BLUETOOTH_HID -> onHidText(clip)
                                         ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $clip")
-                                        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(clip)
+                                        else -> onAdbText(clip)
                                     }
                                     onDismissMediaQuickKeyboard()
                                 }
@@ -314,7 +314,7 @@ internal fun ControlScreenDialogs(
                             when (transport) {
                                 ControlTransport.BLUETOOTH_HID -> onHidText(quickText)
                                 ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(activeRdMode, "Text: $quickText")
-                                ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onAdbText(quickText)
+                                else -> onAdbText(quickText)
                             }
                             quickText = ""
                         }

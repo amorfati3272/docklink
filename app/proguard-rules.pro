@@ -35,3 +35,37 @@
 -keep class com.example.core.system.DockLinkWidgetProvider { *; }
 -keep class com.example.core.system.WakePcReceiver { *; }
 -keep class com.example.core.webhub.DockHubForegroundService { *; }
+
+# WireGuard GoBackend JNI & VpnService
+-keep class com.wireguard.** { *; }
+-dontwarn com.wireguard.**
+
+# WebView JavaScript interfaces
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Room entities, DAOs & generated database implementations
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-keep class com.example.data.local.** { *; }
+
+# DataStore & Coroutines
+-dontwarn androidx.datastore.**
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { *; }
+
+# AndroidX & Play Services reflection safety
+-keep class com.example.core.system.** { *; }
+-keep class com.example.core.scrcpy.** { *; }
+-keep class com.example.core.cast.** { *; }
+-keep class com.example.core.link.WifiAudioForegroundService { *; }
+-keep class com.example.core.moonlight.MoonlightHostForegroundService { *; }
+-keep class com.example.ime.DockLinkInputMethodService { *; }
+
+# Suppress harmless warnings from optional transitive deps
+-dontwarn java.lang.management.**
+-dontwarn javax.naming.**
+-dontwarn sun.misc.**
+-dontwarn org.bouncycastle.**
+

@@ -72,6 +72,7 @@ import com.example.core.model.StreamTelemetry
 import com.example.core.moonlight.MoonlightControllerSpoof
 import com.example.core.moonlight.MoonlightSessionState
 import com.example.core.moonlight.MoonlightVPlusConfig
+import com.example.core.rdp.FreeRdpSessionState
 import com.example.core.terminal.DockTerminalContext
 import com.example.core.vnc.VncSessionState
 import com.example.core.wear.AirMouseSensorController
@@ -101,6 +102,7 @@ import com.example.ui.icons.filled.SportsEsports
 import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.Usb
+import com.example.ui.icons.filled.ViewCarousel
 import com.example.ui.icons.filled.Wifi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -173,6 +175,9 @@ fun ControlScreen(
     moonlightSessionState: MoonlightSessionState = MoonlightSessionState(),
     moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
     vncSessionState: VncSessionState = VncSessionState(),
+    freeRdpSessionState: FreeRdpSessionState = FreeRdpSessionState(),
+    deskflowConnected: Boolean = false,
+    deskflowStatusDetail: String = "",
     sunshineHost: String = "",
     enabledRemoteDesktopModes: List<RemoteMode> = listOf(
         RemoteMode.MOONLIGHT,
@@ -192,7 +197,6 @@ fun ControlScreen(
     val onStartInputPassthrough = callbacks.onStartInputPassthrough
     val onStopInputPassthrough = callbacks.onStopInputPassthrough
     val onEnableHid = callbacks.onEnableHid
-    val onMakeDiscoverable = callbacks.onMakeDiscoverable
     val onRefreshHosts = callbacks.onRefreshHosts
     val onConnectHost = callbacks.onConnectHost
     val onDisconnectHost = callbacks.onDisconnectHost
@@ -263,7 +267,6 @@ fun ControlScreen(
     val onSetShowKeyboardModifiers = callbacks.onSetShowKeyboardModifiers
     val onSetVolumeKeyClickMode = callbacks.onSetVolumeKeyClickMode
     val onSetTrackpadAccelCurve = callbacks.onSetTrackpadAccelCurve
-    val onConsumedInitialPane = callbacks.onConsumedInitialPane
     val onConsumedInitialControlMode = callbacks.onConsumedInitialControlMode
     val onVolumeMouseHandlerChanged = callbacks.onVolumeMouseHandlerChanged
     val onFullScreenChanged = callbacks.onFullScreenChanged
@@ -277,17 +280,17 @@ fun ControlScreen(
     val onScrcpyRotate = callbacks.onScrcpyRotate
     val onScrcpyBackOrWake = callbacks.onScrcpyBackOrWake
     val onAutoReconnectHid = callbacks.onAutoReconnectHid
-    val onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings
     val onOpenConnectionHub = callbacks.onOpenConnectionHub
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     var selectedRdModeId by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT.id) }
     val availableRdModes = remember(enabledRemoteDesktopModes) {
-        listOf(RemoteMode.VNC, RemoteMode.MOONLIGHT).filter { it in enabledRemoteDesktopModes }
+        listOf(RemoteMode.VNC, RemoteMode.MOONLIGHT, RemoteMode.RDP, RemoteMode.DESKFLOW)
+            .filter { it in enabledRemoteDesktopModes }
     }
     val activeRdMode = remember(selectedRdModeId, availableRdModes) {
         availableRdModes.firstOrNull { it.id == selectedRdModeId } ?: availableRdModes.firstOrNull() ?: RemoteMode.VNC
     }
-    var transport by remember {
+    var transport by rememberSaveable {
         mutableStateOf(
             if (openSharePaneInitially || initialControlMode == "passthrough") {
                 ControlTransport.SHARE_INPUT
@@ -323,6 +326,7 @@ fun ControlScreen(
     var mediaLayout by remember { mutableStateOf(com.example.ui.components.loadMediaLayoutVariant(context)) }
     var keyboardQuickSlots by remember { mutableStateOf(com.example.ui.components.loadKeyboardQuickSlots(context)) }
     var mediaQuickSlots by remember { mutableStateOf(com.example.ui.components.loadMediaQuickSlots(context)) }
+    var mouseQuickSlots by remember { mutableStateOf(com.example.ui.components.loadMouseQuickSlots(context)) }
     var touchpadButtonLayout by remember {
         mutableStateOf(
             com.example.ui.components.loadTouchpadButtonLayout(context)
@@ -377,6 +381,7 @@ fun ControlScreen(
     var mediaMultimediaMode by remember {
         mutableStateOf(mediaLayout == com.example.ui.components.MediaLayoutVariant.MULTIMEDIA)
     }
+    var showMouseSlotsDialog by remember { mutableStateOf(false) }
     var showKeyboardSlotsDialog by remember { mutableStateOf(false) }
     var showMediaSlotsDialog by remember { mutableStateOf(false) }
     var mediaTuneExpanded by remember { mutableStateOf(false) }
@@ -397,8 +402,8 @@ fun ControlScreen(
 
     var pendingHidProfileSwitch by remember { mutableStateOf<HidControllerProfile?>(null) }
 
-    // Auto-reconnect BT HID to last bonded host when switching into BT HID while idle
-    LaunchedEffect(transport) {
+    // Auto-reconnect BT HID to last bonded host when switching into BT HID or once registration completes
+    LaunchedEffect(transport, hidState.isRegistered) {
         if (transport == ControlTransport.BLUETOOTH_HID && hidState.isRegistered && hidState.connectedHostName == null) {
             onAutoReconnectHid()
         }
@@ -435,12 +440,24 @@ fun ControlScreen(
     val shareTarget = availableShareTargets.firstOrNull { it == shareInputState.target }
         ?: availableShareTargets.firstOrNull()
         ?: ShareInputTarget.ADB_UHID
-    val effectiveTransport = remember(transport, shareTarget, hidState.connectedHostName, adbState, moonlightSessionState.enetConnected, vncSessionState.isConnected) {
+    val effectiveTransport = remember(
+        transport,
+        shareTarget,
+        hidState.connectedHostName,
+        adbState,
+        moonlightSessionState.enetConnected,
+        vncSessionState.isConnected,
+        freeRdpSessionState.isConnected,
+        deskflowConnected
+    ) {
         if (transport == ControlTransport.ALL) {
             when {
                 hidState.connectedHostName != null -> ControlTransport.BLUETOOTH_HID
                 adbState == AdbConnectionState.CONNECTED -> ControlTransport.SCRCPY
-                moonlightSessionState.enetConnected || vncSessionState.isConnected -> ControlTransport.REMOTE_DESKTOP
+                moonlightSessionState.enetConnected ||
+                    vncSessionState.isConnected ||
+                    freeRdpSessionState.isConnected ||
+                    deskflowConnected -> ControlTransport.REMOTE_DESKTOP
                 else -> ControlTransport.BLUETOOTH_HID
             }
         } else {
@@ -450,19 +467,20 @@ fun ControlScreen(
     val effectiveRdMode = resolveEffectiveRdMode(transport, shareTarget, activeRdMode)
     val bluetooth = effectiveTransport == ControlTransport.BLUETOOTH_HID
     val moonPad = effectiveTransport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.MOONLIGHT
-    val vnc = effectiveTransport == ControlTransport.REMOTE_DESKTOP && effectiveRdMode == RemoteMode.VNC
+    val isDesktopOnlyRd = effectiveTransport == ControlTransport.REMOTE_DESKTOP &&
+        (effectiveRdMode == RemoteMode.VNC || effectiveRdMode == RemoteMode.RDP || effectiveRdMode == RemoteMode.DESKFLOW)
     val analog = moonPad || (bluetooth && generic)
-    val canShare = !vnc && (!bluetooth || generic)
+    val canShare = !isDesktopOnlyRd && (!bluetooth || generic)
     val panes = ControlPane.entries.filter { pane ->
         when (pane) {
-            ControlPane.GAMEPAD -> !vnc
+            ControlPane.GAMEPAD -> !isDesktopOnlyRd
             ControlPane.TRACKPAD -> !moonPad && !(bluetooth && hidState.padOnly)
             else -> !moonPad && !(bluetooth && hidState.padOnly)
         }
     }
-    LaunchedEffect(panes, activePane) {
+    LaunchedEffect(panes, activePane, isDesktopOnlyRd) {
         if (activePane !in panes) activePane = panes.first()
-        if (vnc) showGamepadCustomize = false
+        if (isDesktopOnlyRd) showGamepadCustomize = false
     }
 
     LaunchedEffect(settings.trackpadSensitivity) {
@@ -482,7 +500,6 @@ fun ControlScreen(
         if (openSharePaneInitially) {
             showShareInputScreen = true
             connectionExpanded = false
-            onConsumedInitialPane()
         }
     }
 
@@ -501,10 +518,13 @@ fun ControlScreen(
                 "gamepad" -> activePane = ControlPane.GAMEPAD
                 "keyboard" -> activePane = ControlPane.KEYBOARD
                 "media" -> activePane = ControlPane.MEDIA
-                "passthrough" -> {
+                "passthrough", "share" -> {
                     showShareInputScreen = true
                     connectionExpanded = false
                 }
+                "scrcpy" -> transport = ControlTransport.SCRCPY
+                "bt" -> transport = ControlTransport.BLUETOOTH_HID
+                "rd" -> transport = ControlTransport.REMOTE_DESKTOP
             }
             onConsumedInitialControlMode()
         }
@@ -514,13 +534,16 @@ fun ControlScreen(
     var enteredFullScreenByRotation by remember { mutableStateOf(false) }
     var fullScreenLandscapeLocked by remember { mutableStateOf(false) }
     var lastObservedLandscape by remember { mutableStateOf<Boolean?>(null) }
+    val latestIsFullScreen by rememberUpdatedState(isFullScreen)
 
     // Ensure full-screen / landscape lock resets & all HID inputs unstick when leaving ControlScreen
     DisposableEffect(Unit) {
         onDispose {
             onVolumeMouseHandlerChanged(null)
             onReleaseAllHidInputs()
-            onFullScreenChanged(false, false)
+            if (latestIsFullScreen) {
+                onFullScreenChanged(false, false)
+            }
         }
     }
 
@@ -529,13 +552,23 @@ fun ControlScreen(
     var shiftHeld by remember { mutableStateOf(false) }
     var metaHeld by remember { mutableStateOf(false) }
 
-    LaunchedEffect(effectiveTransport, adbState, activePane) {
+    var scrcpyConnectNonce by remember { mutableIntStateOf(0) }
+    var scrcpyControlConnected by remember { mutableStateOf(false) }
+    LaunchedEffect(effectiveTransport, adbState, activePane, connectionExpanded, scrcpyConnectNonce) {
+        val connectedNow = adbState == AdbConnectionState.CONNECTED &&
+            dock?.scrcpyClient?.isControlSocketConnected() == true
+        scrcpyControlConnected = connectedNow
         if (effectiveTransport == ControlTransport.SCRCPY &&
             adbState == AdbConnectionState.CONNECTED &&
             (activePane == ControlPane.TRACKPAD || activePane == ControlPane.MEDIA || activePane == ControlPane.KEYBOARD) &&
-            dock?.scrcpyClient?.isControlSocketConnected() != true
+            !connectedNow
         ) {
             onConnectScrcpyControl()
+            delay(800L)
+            scrcpyControlConnected = dock?.scrcpyClient?.isControlSocketConnected() == true
+        } else if (scrcpyConnectNonce > 0 && adbState == AdbConnectionState.CONNECTED) {
+            delay(800L)
+            scrcpyControlConnected = dock?.scrcpyClient?.isControlSocketConnected() == true
         }
     }
     val selectedTarget = when (shareTarget) {
@@ -569,14 +602,13 @@ fun ControlScreen(
     val effectiveMouseMove: (Int, Int, Int) -> Unit = { dx, dy, wheel ->
         when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> onHidMouseMove(dx, dy, wheel)
-            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseMove(dx, dy, wheel)
             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse ($dx,$dy) wheel=$wheel")
+            else -> onScrcpyMouseMove(dx, dy, wheel)
         }
     }
     val effectiveMouseClick: (Int) -> Unit = { buttonBit ->
         when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> onHidMouseClick(buttonBit)
-            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseClick(buttonBit)
             ControlTransport.REMOTE_DESKTOP -> {
                 val label = when (buttonBit) {
                     BluetoothHidController.MOUSE_RIGHT -> "right"
@@ -585,12 +617,12 @@ fun ControlScreen(
                 }
                 onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse $label click")
             }
+            else -> onScrcpyMouseClick(buttonBit)
         }
     }
     val effectiveSetMouseButton: (Int, Boolean) -> Unit = { buttonBit, pressed ->
         when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> onSetHidMouseButton(buttonBit, pressed)
-            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onSetScrcpyMouseButton(buttonBit, pressed)
             ControlTransport.REMOTE_DESKTOP -> {
                 val label = when (buttonBit) {
                     BluetoothHidController.MOUSE_RIGHT -> "right"
@@ -599,13 +631,14 @@ fun ControlScreen(
                 }
                 onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse $label ${if (pressed) "down" else "up"}")
             }
+            else -> onSetScrcpyMouseButton(buttonBit, pressed)
         }
     }
     val effectiveZoomWheel: (Int) -> Unit = { wheel ->
         when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> onHidZoomWheel(wheel)
-            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> onScrcpyMouseMove(0, 0, wheel)
             ControlTransport.REMOTE_DESKTOP -> onDispatchRemoteDesktopInput(effectiveRdMode, "Mouse zoom wheel=$wheel")
+            else -> onScrcpyMouseMove(0, 0, wheel)
         }
     }
 
@@ -615,22 +648,22 @@ fun ControlScreen(
             onPointerDelta = { dx, dy ->
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnHidMove(dx, dy, 0)
-                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnScrcpyMove(dx, dy, 0)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse ($dx,$dy)")
+                    else -> latestOnScrcpyMove(dx, dy, 0)
                 }
             },
             onDoublePinchClick = {
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnHidClick(BluetoothHidController.MOUSE_LEFT)
-                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left click")
+                    else -> latestOnScrcpyClick(BluetoothHidController.MOUSE_LEFT)
                 }
             },
             onLeftButtonHoldChanged = { held ->
                 when (latestTransport) {
                     ControlTransport.BLUETOOTH_HID -> latestOnSetHidBtn(BluetoothHidController.MOUSE_LEFT, held)
-                    ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, held)
                     ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse left ${if (held) "down" else "up"}")
+                    else -> latestOnSetScrcpyBtn(BluetoothHidController.MOUSE_LEFT, held)
                 }
             },
             onTelemetrySample = {}
@@ -680,14 +713,16 @@ fun ControlScreen(
         ).toByte()
 
     fun sendKeyWithStickyMods(hidUsage: Byte, adbKeyCode: Int? = null) {
-        when (effectiveTransport) {
+        val dispatched = when (effectiveTransport) {
             ControlTransport.BLUETOOTH_HID -> {
                 onHidKeyTap(hidUsage, activeModifiers)
+                true
             }
             ControlTransport.REMOTE_DESKTOP -> {
                 onDispatchRemoteDesktopInput(effectiveRdMode, "Key usage=${hidUsage.toInt() and 0xFF} mod=${activeModifiers.toInt() and 0xFF}")
+                true
             }
-            ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> {
+            else -> {
                 val resolvedKey = adbKeyCode ?: hidUsageToAndroidKeyCode(hidUsage)
                 if (resolvedKey != null) {
                     val metaState = (if (ctrlHeld) KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON else 0) or
@@ -695,13 +730,18 @@ fun ControlScreen(
                         (if (altHeld) KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON else 0) or
                         (if (metaHeld) KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON else 0)
                     onAdbKeyWithMeta(resolvedKey, metaState)
+                    true
+                } else {
+                    false
                 }
             }
         }
-        ctrlHeld = false
-        altHeld = false
-        shiftHeld = false
-        metaHeld = false
+        if (dispatched) {
+            ctrlHeld = false
+            altHeld = false
+            shiftHeld = false
+            metaHeld = false
+        }
     }
 
     val effectiveHidGamepadReport: (Int, Int, Int, Int, Int, Int, Int, Int) -> Unit = { buttonsMask, hat, lx, ly, rx, ry, lt, rt ->
@@ -858,7 +898,7 @@ fun ControlScreen(
             effectiveRdMode.title
         }
         ControlTransport.BLUETOOTH_HID -> activeBtProfile?.displayName ?: hidState.connectedHostName
-        ControlTransport.SCRCPY, ControlTransport.SHARE_INPUT, ControlTransport.ALL -> activeAdbProfile?.displayName ?: connectedEndpoint
+        else -> activeAdbProfile?.displayName ?: connectedEndpoint
     }
 
     ControlDialogsLauncher(
@@ -868,7 +908,7 @@ fun ControlScreen(
         onClearPendingHidProfileSwitch = { pendingHidProfileSwitch = null },
         showGamepadCustomize = showGamepadCustomize,
         onDismissGamepadCustomize = { showGamepadCustomize = false },
-        vnc = vnc,
+        vnc = isDesktopOnlyRd,
         bluetooth = bluetooth,
         analog = analog,
         moonPad = moonPad,
@@ -898,6 +938,10 @@ fun ControlScreen(
         gamepadQuickSlots = gamepadQuickSlots,
         onSaveGamepadQuickSlots = { gamepadQuickSlots = it },
         onDismissGamepadSlotsDialog = { showGamepadSlotsDialog = false },
+        showMouseSlotsDialog = showMouseSlotsDialog,
+        mouseQuickSlots = mouseQuickSlots,
+        onSaveMouseQuickSlots = { mouseQuickSlots = it },
+        onDismissMouseSlotsDialog = { showMouseSlotsDialog = false },
         showKeyboardSlotsDialog = showKeyboardSlotsDialog,
         keyboardQuickSlots = keyboardQuickSlots,
         onSaveKeyboardQuickSlots = { keyboardQuickSlots = it },
@@ -1046,9 +1090,6 @@ fun ControlScreen(
         availableTransports = availableTransports,
         onSelectTransport = { selected ->
             transport = selected
-            if (selected == ControlTransport.SHARE_INPUT && source == null) {
-                connectionExpanded = true
-            }
         },
         connectionExpanded = connectionExpanded,
         onConnectionExpandedChange = { connectionExpanded = it },
@@ -1067,10 +1108,15 @@ fun ControlScreen(
         moonlightVPlusConfig = moonlightVPlusConfig,
         moonlightSessionState = moonlightSessionState,
         vncSessionState = vncSessionState,
+        freeRdpSessionState = freeRdpSessionState,
+        deskflowConnected = deskflowConnected,
+        deskflowStatusDetail = deskflowStatusDetail,
         sunshineHost = sunshineHost,
         dsuServerStatus = dsuServerStatus,
         hidState = hidState,
         adbState = adbState,
+        scrcpyControlConnected = scrcpyControlConnected,
+        onScrcpyControlConnectTriggered = { scrcpyConnectNonce++ },
         connectedEndpoint = connectedEndpoint,
         availableShareTargets = availableShareTargets,
         shareTarget = shareTarget,
@@ -1078,7 +1124,6 @@ fun ControlScreen(
         sharing = sharing,
         padDevices = padDevices,
         source = source,
-        streamConfig = streamConfig,
         streamTelemetry = streamTelemetry,
         gamepadState = gamepadState,
         octagonalStickGate = octagonalStickGate,
@@ -1144,13 +1189,6 @@ fun ControlScreen(
         onOpenRadialMenu = { showRadialMenu = true },
         keyboardMechanicalMode = keyboardMechanicalMode,
         keyboardT9Mode = keyboardT9Mode,
-        onToggleKeyboardMode = {
-            when {
-                !keyboardMechanicalMode -> { keyboardMechanicalMode = true; keyboardT9Mode = false }
-                !keyboardT9Mode -> { keyboardT9Mode = true }
-                else -> { keyboardMechanicalMode = false; keyboardT9Mode = false }
-            }
-        },
         onSelectKeyboardMode = { mode ->
             keyboardMechanicalMode = mode != com.example.ui.components.DockKeyboardMode.LIVE
             keyboardT9Mode = mode == com.example.ui.components.DockKeyboardMode.T9
@@ -1194,7 +1232,6 @@ fun ControlScreen(
         onShowMediaMacrosDialog = { showMediaMacrosDialog = true },
         onShowMediaQuickKeyboard = { showMediaQuickKeyboard = true },
         mediaMultimediaMode = mediaMultimediaMode,
-        onSetMediaMode = { mediaMultimediaMode = it },
         multimediaPointerSpeed = multimediaPointerSpeed,
         onMultimediaPointerSpeedChange = { multimediaPointerSpeed = it },
         multimediaScrollSpeed = multimediaScrollSpeed,
@@ -1207,6 +1244,19 @@ fun ControlScreen(
         termuxInstalled = termuxInstalled,
         onOpenShareInput = { showShareInputScreen = true },
         mouseLayout = mouseLayout,
+        mouseQuickSlots = mouseQuickSlots,
+        onCycleMouseSlot = {
+            val slots = mouseQuickSlots.ifEmpty { com.example.ui.components.MouseLayoutVariant.DEFAULT_SLOTS }
+            val idx = slots.indexOf(mouseLayout)
+            val next = slots[(idx + 1) % slots.size]
+            mouseLayout = next
+            if (next.isTouchpadOption) {
+                lastTouchpadLayout = next
+            }
+            airMouseMode = next == com.example.ui.components.MouseLayoutVariant.AIR_MOUSE
+            com.example.ui.components.saveMouseLayoutVariant(context, next)
+        },
+        onOpenMouseSlots = { showMouseSlotsDialog = true },
         onSelectMouseLayout = { variant ->
             mouseLayout = variant
             if (variant.isTouchpadOption) {
@@ -1288,10 +1338,15 @@ private fun ControlDeckLauncher(
     moonlightVPlusConfig: MoonlightVPlusConfig,
     moonlightSessionState: MoonlightSessionState,
     vncSessionState: VncSessionState,
+    freeRdpSessionState: FreeRdpSessionState = FreeRdpSessionState(),
+    deskflowConnected: Boolean = false,
+    deskflowStatusDetail: String = "",
     sunshineHost: String,
     dsuServerStatus: DsuServerStatus,
     hidState: BluetoothHidState,
     adbState: AdbConnectionState,
+    scrcpyControlConnected: Boolean,
+    onScrcpyControlConnectTriggered: () -> Unit,
     connectedEndpoint: String?,
     availableShareTargets: List<ShareInputTarget>,
     shareTarget: ShareInputTarget,
@@ -1299,7 +1354,6 @@ private fun ControlDeckLauncher(
     sharing: Boolean,
     padDevices: List<Pair<Int, String>>,
     source: Int?,
-    streamConfig: StreamConfig,
     streamTelemetry: StreamTelemetry,
     gamepadState: com.example.ui.components.VirtualGamepadControllerState,
     octagonalStickGate: Boolean,
@@ -1352,7 +1406,6 @@ private fun ControlDeckLauncher(
     onOpenRadialMenu: () -> Unit,
     keyboardMechanicalMode: Boolean,
     keyboardT9Mode: Boolean,
-    onToggleKeyboardMode: () -> Unit,
     onSelectKeyboardMode: (com.example.ui.components.DockKeyboardMode) -> Unit,
     t9Language: com.example.ui.components.T9Language,
     onSelectT9Language: (com.example.ui.components.T9Language) -> Unit,
@@ -1369,7 +1422,6 @@ private fun ControlDeckLauncher(
     onShowMediaMacrosDialog: () -> Unit,
     onShowMediaQuickKeyboard: () -> Unit,
     mediaMultimediaMode: Boolean,
-    onSetMediaMode: (Boolean) -> Unit,
     multimediaPointerSpeed: Float,
     onMultimediaPointerSpeedChange: (Float) -> Unit,
     multimediaScrollSpeed: Float,
@@ -1382,6 +1434,9 @@ private fun ControlDeckLauncher(
     termuxInstalled: Boolean,
     onOpenShareInput: () -> Unit,
     mouseLayout: com.example.ui.components.MouseLayoutVariant,
+    mouseQuickSlots: List<com.example.ui.components.MouseLayoutVariant>,
+    onCycleMouseSlot: () -> Unit,
+    onOpenMouseSlots: () -> Unit,
     onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit,
     onToggleMouseMode: () -> Unit,
     keyboardLayout: com.example.ui.components.KeyboardLayoutVariant,
@@ -1417,6 +1472,9 @@ private fun ControlDeckLauncher(
         moonlightVPlusConfig = moonlightVPlusConfig,
         moonlightSessionState = moonlightSessionState,
         vncSessionState = vncSessionState,
+        freeRdpSessionState = freeRdpSessionState,
+        deskflowConnected = deskflowConnected,
+        deskflowStatusDetail = deskflowStatusDetail,
         sunshineHost = sunshineHost,
         dsuServerStatus = dsuServerStatus,
         hidState = hidState,
@@ -1424,17 +1482,11 @@ private fun ControlDeckLauncher(
         connectedEndpoint = connectedEndpoint,
         availableShareTargets = availableShareTargets,
         shareTarget = shareTarget,
-        onSelectShareTarget = { callbacks.onSelectShareInputTarget(it) },
         selectedTarget = selectedTarget,
         sharing = sharing,
         padDevices = padDevices,
         source = source,
-        onToggleSharedPad = { id -> callbacks.onToggleShareInputPad(id) },
-        streamConfig = streamConfig,
         streamTelemetry = streamTelemetry,
-        onUpdateStreamConfig = callbacks.onUpdateStreamConfig,
-        onStartInputPassthrough = callbacks.onStartInputPassthrough,
-        onStopInputPassthrough = callbacks.onStopInputPassthrough,
         gamepadState = gamepadState,
         octagonalStickGate = octagonalStickGate,
         editGamepadLayoutMode = editGamepadLayoutMode,
@@ -1507,7 +1559,6 @@ private fun ControlDeckLauncher(
         onOpenRadialMenu = onOpenRadialMenu,
         keyboardMechanicalMode = keyboardMechanicalMode,
         keyboardT9Mode = keyboardT9Mode,
-        onToggleKeyboardMode = onToggleKeyboardMode,
         onSelectKeyboardMode = onSelectKeyboardMode,
         t9Language = t9Language,
         onSelectT9Language = onSelectT9Language,
@@ -1524,12 +1575,14 @@ private fun ControlDeckLauncher(
         onDispatchRemoteDesktopInput = callbacks.onDispatchRemoteDesktopInput,
         onEnableHid = callbacks.onEnableHid,
         onDisconnectHost = callbacks.onDisconnectHost,
-        onMakeDiscoverable = callbacks.onMakeDiscoverable,
         onRefreshHosts = callbacks.onRefreshHosts,
-        onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings,
         onOpenConnectionHub = callbacks.onOpenConnectionHub,
         onConnectHost = callbacks.onConnectHost,
-        onConnectScrcpyControl = callbacks.onConnectScrcpyControl,
+        scrcpyControlConnected = scrcpyControlConnected,
+        onConnectScrcpyControl = {
+            callbacks.onConnectScrcpyControl()
+            onScrcpyControlConnectTriggered()
+        },
         onScrcpyExpandNotifs = callbacks.onScrcpyExpandNotifs,
         onScrcpyRotate = callbacks.onScrcpyRotate,
         onScrcpyBackOrWake = callbacks.onScrcpyBackOrWake,
@@ -1540,7 +1593,6 @@ private fun ControlDeckLauncher(
         onShowMediaMacrosDialog = onShowMediaMacrosDialog,
         onShowMediaQuickKeyboard = onShowMediaQuickKeyboard,
         mediaMultimediaMode = mediaMultimediaMode,
-        onSetMediaMode = onSetMediaMode,
         multimediaPointerSpeed = multimediaPointerSpeed,
         onMultimediaPointerSpeedChange = onMultimediaPointerSpeedChange,
         multimediaScrollSpeed = multimediaScrollSpeed,
@@ -1555,6 +1607,9 @@ private fun ControlDeckLauncher(
         onOpenTermux = callbacks.onOpenTermux,
         onOpenShareInput = onOpenShareInput,
         mouseLayout = mouseLayout,
+        mouseQuickSlots = mouseQuickSlots,
+        onCycleMouseSlot = onCycleMouseSlot,
+        onOpenMouseSlots = onOpenMouseSlots,
         onSelectMouseLayout = onSelectMouseLayout,
         onToggleMouseMode = onToggleMouseMode,
         keyboardLayout = keyboardLayout,
@@ -1632,6 +1687,10 @@ private fun ControlDialogsLauncher(
     gamepadQuickSlots: List<com.example.ui.components.GamepadQuickSlot>,
     onSaveGamepadQuickSlots: (List<com.example.ui.components.GamepadQuickSlot>) -> Unit,
     onDismissGamepadSlotsDialog: () -> Unit,
+    showMouseSlotsDialog: Boolean,
+    mouseQuickSlots: List<com.example.ui.components.MouseLayoutVariant>,
+    onSaveMouseQuickSlots: (List<com.example.ui.components.MouseLayoutVariant>) -> Unit,
+    onDismissMouseSlotsDialog: () -> Unit,
     showKeyboardSlotsDialog: Boolean,
     keyboardQuickSlots: List<com.example.ui.components.KeyboardLayoutVariant>,
     onSaveKeyboardQuickSlots: (List<com.example.ui.components.KeyboardLayoutVariant>) -> Unit,
@@ -1713,6 +1772,10 @@ private fun ControlDialogsLauncher(
         gamepadQuickSlots = gamepadQuickSlots,
         onSaveGamepadQuickSlots = onSaveGamepadQuickSlots,
         onDismissGamepadSlotsDialog = onDismissGamepadSlotsDialog,
+        showMouseSlotsDialog = showMouseSlotsDialog,
+        mouseQuickSlots = mouseQuickSlots,
+        onSaveMouseQuickSlots = onSaveMouseQuickSlots,
+        onDismissMouseSlotsDialog = onDismissMouseSlotsDialog,
         showKeyboardSlotsDialog = showKeyboardSlotsDialog,
         keyboardQuickSlots = keyboardQuickSlots,
         onSaveKeyboardQuickSlots = onSaveKeyboardQuickSlots,
@@ -1883,12 +1946,11 @@ internal fun ControlModeTabBar(
     onCycleGamepadSlot: () -> Unit,
     onApplyGamepadSlot: (com.example.ui.components.GamepadQuickSlot) -> Unit,
     onOpenGamepadSlots: () -> Unit,
-    onToggleKeyboardMode: () -> Unit,
-    onSetKeyboardMode: (com.example.ui.components.DockKeyboardMode) -> Unit,
-    onToggleMediaMode: () -> Unit,
-    onSetMediaMode: (Boolean) -> Unit,
     onEnterFullScreen: () -> Unit,
     mouseLayout: com.example.ui.components.MouseLayoutVariant = com.example.ui.components.MouseLayoutVariant.TRACKPAD,
+    mouseQuickSlots: List<com.example.ui.components.MouseLayoutVariant> = com.example.ui.components.MouseLayoutVariant.DEFAULT_SLOTS,
+    onCycleMouseSlot: () -> Unit = onToggleAirMouse,
+    onOpenMouseSlots: () -> Unit = {},
     onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit = {},
     onOpenTouchpadOptions: () -> Unit = {},
     keyboardLayout: com.example.ui.components.KeyboardLayoutVariant = com.example.ui.components.KeyboardLayoutVariant.LIVE,
@@ -1906,7 +1968,6 @@ internal fun ControlModeTabBar(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val popupOffsetPx = remember(density) { with(density) { (-64).dp.roundToPx() } }
     val slotsMoreLabel = stringResource(R.string.control_slots_more)
-    val trackpadLabel = stringResource(R.string.control_mode_trackpad)
     val airMouseLabel = stringResource(R.string.control_mode_air_mouse)
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1936,8 +1997,8 @@ internal fun ControlModeTabBar(
             val activeSlotIndex: Int
             when (pane) {
                 ControlPane.TRACKPAD -> {
-                    slotCount = 2
-                    activeSlotIndex = if (airMouseMode) 1 else 0
+                    slotCount = mouseQuickSlots.size
+                    activeSlotIndex = mouseQuickSlots.indexOf(mouseLayout)
                 }
                 ControlPane.GAMEPAD -> {
                     slotCount = gamepadQuickSlots.size
@@ -1953,29 +2014,22 @@ internal fun ControlModeTabBar(
                 }
             }
             val paneStripChoices = when (pane) {
-                ControlPane.TRACKPAD -> listOf(
+                ControlPane.TRACKPAD -> mouseQuickSlots.map { variant ->
                     com.example.ui.components.StripChoice(
-                        id = "mouse_trackpad",
-                        label = trackpadLabel,
-                        selected = selected && !airMouseMode,
-                        icon = Icons.Filled.Touchpad,
+                        id = "mouse_${variant.id}",
+                        label = stringResource(variant.labelRes),
+                        selected = selected && mouseLayout == variant,
+                        icon = variant.iconVector(),
                         iconOnly = true
-                    ) { onSetAirMouse(false) },
-                    com.example.ui.components.StripChoice(
-                        id = "mouse_air_mouse",
-                        label = airMouseLabel,
-                        selected = selected && airMouseMode,
-                        icon = Icons.Filled.Mouse,
-                        iconOnly = true
-                    ) { onSetAirMouse(true) },
-                    com.example.ui.components.StripChoice(
-                        id = "touchpad_options",
-                        label = stringResource(R.string.touchpad_mode_options_title),
-                        selected = false,
-                        icon = Icons.Filled.Tune,
-                        iconOnly = true
-                    ) { onOpenTouchpadOptions() }
-                )
+                    ) { onSelectMouseLayout(variant) }
+                } + com.example.ui.components.StripChoice(
+                    id = "edit_mouse_slots",
+                    label = slotsMoreLabel,
+                    selected = false,
+                    icon = Icons.Filled.ViewCarousel,
+                    iconOnly = true,
+                    isAction = true
+                ) { onOpenMouseSlots() }
                 ControlPane.GAMEPAD -> gamepadQuickSlots.map { slot ->
                     com.example.ui.components.StripChoice(
                         id = "slot_${slot.id}",
@@ -1988,8 +2042,9 @@ internal fun ControlModeTabBar(
                     id = "edit_gamepad_slots",
                     label = slotsMoreLabel,
                     selected = false,
-                    icon = Icons.Filled.Tune,
-                    iconOnly = true
+                    icon = Icons.Filled.ViewCarousel,
+                    iconOnly = true,
+                    isAction = true
                 ) { onOpenGamepadSlots() }
                 ControlPane.KEYBOARD -> keyboardQuickSlots.map { variant ->
                     com.example.ui.components.StripChoice(
@@ -2003,8 +2058,9 @@ internal fun ControlModeTabBar(
                     id = "edit_kb_slots",
                     label = slotsMoreLabel,
                     selected = false,
-                    icon = Icons.Filled.Tune,
-                    iconOnly = true
+                    icon = Icons.Filled.ViewCarousel,
+                    iconOnly = true,
+                    isAction = true
                 ) { onOpenKeyboardSlots() }
                 ControlPane.MEDIA -> mediaQuickSlots.map { variant ->
                     com.example.ui.components.StripChoice(
@@ -2018,8 +2074,9 @@ internal fun ControlModeTabBar(
                     id = "edit_media_slots",
                     label = slotsMoreLabel,
                     selected = false,
-                    icon = Icons.Filled.Tune,
-                    iconOnly = true
+                    icon = Icons.Filled.ViewCarousel,
+                    iconOnly = true,
+                    isAction = true
                 ) { onOpenMediaSlots() }
             }
             com.example.ui.components.TapCycleStripSurface(
@@ -2036,7 +2093,7 @@ internal fun ControlModeTabBar(
                 onClick = {
                     if (selected) {
                         when (pane) {
-                            ControlPane.TRACKPAD -> onToggleAirMouse()
+                            ControlPane.TRACKPAD -> onCycleMouseSlot()
                             ControlPane.GAMEPAD -> onCycleGamepadSlot()
                             ControlPane.KEYBOARD -> onCycleKeyboardSlot()
                             ControlPane.MEDIA -> onCycleMediaSlot()
@@ -2058,14 +2115,15 @@ internal fun ControlModeTabBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                 ) {
+                    val paneLabel = stringResource(pane.labelRes)
                     Icon(
                         imageVector = paneIcon,
-                        contentDescription = null,
+                        contentDescription = paneContentDescription.takeUnless { it.equals(paneLabel, ignoreCase = true) },
                         tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = stringResource(pane.labelRes),
+                        text = paneLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,

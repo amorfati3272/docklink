@@ -6,6 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -159,6 +161,7 @@ internal fun ControlKeyboardPane(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveKeyboardTunePanel(
     showModifiers: Boolean,
@@ -181,23 +184,27 @@ private fun LiveKeyboardTunePanel(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Live Keyboard Tuning",
+                    text = stringResource(R.string.tune_live_keyboard_title),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp)
                 )
                 FilterChip(
                     selected = showModifiers,
                     onClick = { onToggleShowModifiers(!showModifiers) },
                     label = {
                         Text(
-                            text = if (showModifiers) "OS/Ctrl/Alt Bar ON" else "OS/Ctrl/Alt Bar OFF",
+                            text = stringResource(
+                                if (showModifiers) R.string.tune_os_mod_bar_on else R.string.tune_os_mod_bar_off
+                            ),
                             style = MonoTextStyle.copy(fontSize = 11.sp),
                             maxLines = 1
                         )

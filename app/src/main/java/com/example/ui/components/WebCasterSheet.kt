@@ -6,9 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,11 +49,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.core.cast.DetectedWebMedia
 import com.example.core.cast.LanCastSender
 import com.example.core.cast.LanCastTarget
@@ -72,6 +75,7 @@ private const val TARGET_ADB_TV = "__adb_tv__"
  * Web Caster modal sheet for inspecting detected video/audio/subtitle streams,
  * discovering LAN DLNA/AirPlay/DIAL/DockLink receivers, managing a cast queue, and casting.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WebCasterSheet(
     detectedVideos: List<DetectedWebMedia>,
@@ -121,13 +125,14 @@ fun WebCasterSheet(
         when (selectedTargetKey) {
             TARGET_LOCAL_STAGE -> {
                 onCastToLocalStage(url, title, mimeType, referer)
-                castingStatus = "Playing on DockLink Cast Stage"
+                castingStatus = context.getString(R.string.web_caster_playing_local)
                 onDismiss()
             }
             TARGET_ADB_TV -> {
                 onCastToAdbDevice(url, mimeType)
-                castingStatus = "Sent to linked ADB device"
-                onStatusMessage("Sent to linked ADB device")
+                val msg = context.getString(R.string.web_caster_sent_adb)
+                castingStatus = msg
+                onStatusMessage(msg)
             }
             else -> {
                 val target = lanTargets.firstOrNull { it.id == selectedTargetKey }
@@ -135,7 +140,7 @@ fun WebCasterSheet(
                     onCastToLocalStage(url, title, mimeType, referer)
                     onDismiss()
                 } else {
-                    castingStatus = "Casting to ${target.name}..."
+                    castingStatus = context.getString(R.string.web_caster_casting_to_fmt, target.name)
                     scope.launch {
                         val result = LanCastSender.castToTarget(
                             target = target,
@@ -147,7 +152,7 @@ fun WebCasterSheet(
                         )
                         val msg = result.fold(
                             onSuccess = { it },
-                            onFailure = { "Cast failed: ${it.message ?: "unreachable"}" }
+                            onFailure = { context.getString(R.string.web_caster_failed_fmt, it.message ?: "unreachable") }
                         )
                         castingStatus = msg
                         onStatusMessage(msg)
@@ -191,12 +196,16 @@ fun WebCasterSheet(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Web Caster",
+                            text = stringResource(R.string.web_caster_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "${detectedVideos.size} stream(s) · ${detectedSubtitles.size} subtitle(s) detected",
+                            text = stringResource(
+                                R.string.web_caster_detected_summary_fmt,
+                                detectedVideos.size,
+                                detectedSubtitles.size
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -205,17 +214,17 @@ fun WebCasterSheet(
                         onClick = onRescanPage,
                         modifier = Modifier.testTag("wc_rescan_page_btn")
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Rescan page for videos")
+                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.web_caster_rescan_cd))
                     }
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.testTag("wc_close_btn")
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close Web Caster")
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_close))
                     }
                 }
 
-                // Cast Destination Selector
+                // Cast Destination Selector (wrapping FlowRow, zero horizontal clipping)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -223,7 +232,7 @@ fun WebCasterSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Cast Destination",
+                            text = stringResource(R.string.web_caster_destination_label),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -240,35 +249,40 @@ fun WebCasterSheet(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Scanning...")
+                                Text(stringResource(R.string.web_caster_scanning))
                             } else {
                                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Scan TVs")
+                                Text(stringResource(R.string.web_caster_scan_tvs))
                             }
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         FilterChip(
                             selected = selectedTargetKey == TARGET_LOCAL_STAGE,
                             onClick = { selectedTargetKey = TARGET_LOCAL_STAGE },
                             leadingIcon = { Icon(Icons.Filled.Tv, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("This Screen") },
-                            modifier = Modifier.testTag("wc_target_local")
+                            label = { Text(stringResource(R.string.web_caster_this_screen)) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("wc_target_local")
                         )
                         if (adbDeviceConnected) {
                             FilterChip(
                                 selected = selectedTargetKey == TARGET_ADB_TV,
                                 onClick = { selectedTargetKey = TARGET_ADB_TV },
                                 leadingIcon = { Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text(adbDeviceLabel?.take(18) ?: "Linked ADB TV") },
-                                modifier = Modifier.testTag("wc_target_adb")
+                                label = {
+                                    Text(adbDeviceLabel?.take(18) ?: stringResource(R.string.web_caster_linked_adb))
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("wc_target_adb")
                             )
                         }
                         lanTargets.forEach { target ->
@@ -277,7 +291,9 @@ fun WebCasterSheet(
                                 onClick = { selectedTargetKey = target.id },
                                 leadingIcon = { Icon(Icons.Filled.Tv, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = { Text("${target.name.take(18)} (${target.kind.label.substringBefore(' ')})") },
-                                modifier = Modifier.testTag("wc_target_${target.host}")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("wc_target_${target.host}")
                             )
                         }
                     }
@@ -295,26 +311,27 @@ fun WebCasterSheet(
                 if (detectedSubtitles.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Attach Subtitle Track (DLNA)",
+                            text = stringResource(R.string.web_caster_subtitle_label),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             FilterChip(
                                 selected = selectedSubtitleUrl == null,
                                 onClick = { selectedSubtitleUrl = null },
-                                label = { Text("None") }
+                                label = { Text(stringResource(R.string.web_caster_subtitle_none)) },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             )
                             detectedSubtitles.forEach { sub ->
                                 FilterChip(
                                     selected = selectedSubtitleUrl == sub.url,
                                     onClick = { selectedSubtitleUrl = sub.url },
-                                    label = { Text("${sub.formatBadge}: ${sub.title.take(22)}") }
+                                    label = { Text("${sub.formatBadge}: ${sub.title.take(22)}") },
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 )
                             }
                         }
@@ -330,7 +347,7 @@ fun WebCasterSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Detected Videos & Audio",
+                        text = stringResource(R.string.web_caster_detected_media_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -341,7 +358,7 @@ fun WebCasterSheet(
                                 .heightIn(min = 48.dp)
                                 .testTag("wc_clear_detected_btn")
                         ) {
-                            Text("Clear")
+                            Text(stringResource(R.string.ime_clipboard_clear))
                         }
                     }
                 }
@@ -357,7 +374,7 @@ fun WebCasterSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "No direct video streams sniffed yet on this page. Tap Play on the webpage video, then tap Rescan — or cast the current page URL directly.",
+                                text = stringResource(R.string.web_caster_empty_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -378,7 +395,7 @@ fun WebCasterSheet(
                             ) {
                                 Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Cast Current Page URL")
+                                Text(stringResource(R.string.web_caster_cast_page_url))
                             }
                         }
                     }
@@ -398,12 +415,12 @@ fun WebCasterSheet(
                                 },
                                 onQueue = {
                                     onAddToQueue(item)
-                                    onStatusMessage("Added to cast queue")
+                                    onStatusMessage(context.getString(R.string.web_caster_added_queue))
                                 },
                                 onCopy = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     cm?.setPrimaryClip(ClipData.newPlainText("Video URL", item.url))
-                                    onStatusMessage("Stream URL copied")
+                                    onStatusMessage(context.getString(R.string.web_caster_stream_copied))
                                 },
                                 onOpenExternal = {
                                     runCatching {
@@ -430,7 +447,7 @@ fun WebCasterSheet(
                 if (castQueue.isNotEmpty()) {
                     HorizontalDivider()
                     Text(
-                        text = "Cast Queue (${castQueue.size})",
+                        text = stringResource(R.string.web_caster_queue_fmt, castQueue.size),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -469,10 +486,10 @@ fun WebCasterSheet(
                                             referer = qItem.referer ?: currentPageUrl.ifBlank { null }
                                         )
                                     }) {
-                                        Icon(Icons.Filled.PlayArrow, contentDescription = "Cast queued item")
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.web_caster_cast_now))
                                     }
                                     IconButton(onClick = { onRemoveFromQueue(qItem.url) }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = "Remove from queue")
+                                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.web_caster_remove_queue_cd))
                                     }
                                 }
                             }
@@ -490,7 +507,7 @@ fun WebCasterSheet(
                     OutlinedTextField(
                         value = manualUrlDraft,
                         onValueChange = { manualUrlDraft = it },
-                        label = { Text("Paste Stream URL (.m3u8 / .mp4)") },
+                        label = { Text(stringResource(R.string.web_caster_manual_url_label)) },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -500,7 +517,7 @@ fun WebCasterSheet(
                         onClick = {
                             val clean = manualUrlDraft.trim()
                             if (clean.isNotBlank()) {
-                                dispatchCast(clean, "Manual Stream", "video/mp4", currentPageUrl.ifBlank { null })
+                                dispatchCast(clean, context.getString(R.string.web_caster_manual_stream_title), "video/mp4", currentPageUrl.ifBlank { null })
                                 manualUrlDraft = ""
                             }
                         },
@@ -509,7 +526,7 @@ fun WebCasterSheet(
                             .heightIn(min = 48.dp)
                             .testTag("wc_manual_cast_btn")
                     ) {
-                        Text("Cast")
+                        Text(stringResource(R.string.browser_cast_label))
                     }
                 }
             }
@@ -589,25 +606,25 @@ private fun DetectedMediaRowCard(
                 ) {
                     Icon(Icons.Filled.Cast, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Cast Now", maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.web_caster_cast_now), maxLines = 1, softWrap = false)
                 }
                 IconButton(
                     onClick = onQueue,
                     modifier = Modifier.testTag("wc_queue_stream_$index")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add to cast queue")
+                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.web_caster_add_queue_cd))
                 }
                 IconButton(
                     onClick = onCopy,
                     modifier = Modifier.testTag("wc_copy_stream_$index")
                 ) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy stream URL", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.web_caster_copy_url_cd), modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = onOpenExternal,
                     modifier = Modifier.testTag("wc_external_stream_$index")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in external player", modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = stringResource(R.string.tailnet_browser_open_external), modifier = Modifier.size(18.dp))
                 }
             }
         }

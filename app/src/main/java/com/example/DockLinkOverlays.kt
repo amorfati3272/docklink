@@ -236,6 +236,8 @@ internal fun BuiltInBrowserOverlayHost(
     onCastToLocalStage: (url: String, title: String, mimeType: String, referer: String?) -> Unit = { _, _, _, _ -> },
     onCastToAdbDevice: (url: String, mimeType: String) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit = {},
+    onSetToolbarAtTop: (Boolean) -> Unit = {},
+    onSaveCustomBookmarksRaw: (String) -> Unit = {},
     resolveHomeServerHost: () -> String,
     onClose: () -> Unit
 ) {
@@ -273,6 +275,10 @@ internal fun BuiltInBrowserOverlayHost(
             wireguardState = embeddedWireGuardState,
             systemWireGuardActive = systemWireGuardActive,
             bookmarks = browserBookmarks,
+            customBookmarksRaw = settings.browserCustomBookmarksRaw,
+            toolbarAtTop = settings.browserToolbarAtTop,
+            onSetToolbarAtTop = onSetToolbarAtTop,
+            onSaveCustomBookmarksRaw = onSaveCustomBookmarksRaw,
             adbDeviceConnected = adbDeviceConnected,
             adbDeviceLabel = adbDeviceLabel,
             onCastToLocalStage = onCastToLocalStage,

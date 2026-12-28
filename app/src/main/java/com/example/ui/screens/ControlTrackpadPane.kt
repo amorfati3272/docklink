@@ -12,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,6 +81,7 @@ import com.example.ui.icons.filled.Tune
 import com.example.ui.theme.MonoTextStyle
 import androidx.compose.runtime.mutableStateOf
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ControlTrackpadPane(
     airMouseMode: Boolean,
@@ -130,6 +134,7 @@ internal fun ControlTrackpadPane(
     onToggleShift: () -> Unit = {},
     onToggleMeta: () -> Unit = {},
     onSendKeyWithStickyMods: (hidUsage: Byte, adbKeyCode: Int?) -> Unit = { _, adb -> if (adb != null) onAdbKey(adb) },
+    onHidKeyTap: (hidUsage: Byte, hidMods: Byte) -> Unit = { usage, _ -> onSendKeyWithStickyMods(usage, null) },
     onOpenRadialMenu: () -> Unit = {},
     mouseLayout: com.example.ui.components.MouseLayoutVariant = com.example.ui.components.MouseLayoutVariant.TRACKPAD,
     onSelectMouseLayout: (com.example.ui.components.MouseLayoutVariant) -> Unit = {},
@@ -154,7 +159,7 @@ internal fun ControlTrackpadPane(
         )
     }
     var numpadVisible by remember { mutableStateOf(false) }
-    var localButtonLayout by remember(buttonLayout, showPhysicalButtons, mouseLayout) {
+    var localButtonLayout by remember(buttonLayout) {
         mutableStateOf(buttonLayout)
     }
     val haptics = LocalHapticFeedback.current
@@ -290,6 +295,83 @@ internal fun ControlTrackpadPane(
                 }
             }
         }
+        } else if (!speedPanelExpanded) {
+            val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
+            val summaryText = if (airMouseMode) {
+                "${stringResource(R.string.control_mode_air_mouse)} · ${"%.1f".format(activeSensitivity)}x"
+            } else {
+                val layoutLabel = stringResource(mouseLayout.labelRes)
+                "$layoutLabel · ${"%.1f".format(activeSensitivity)}x · ${localButtonLayout.label}"
+            }
+            Surface(
+                onClick = onToggleSpeedPanel,
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("control_portrait_tune_summary")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = summaryText,
+                        style = MonoTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = dragLocked) {
+            Surface(
+                onClick = {
+                    effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, false)
+                    onDragLockedChange(false)
+                    onLongPressHeldChange(false)
+                    onUnlockDrag()
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("control_drag_locked_release_banner")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.tune_drag_locked_banner),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(visible = speedPanelExpanded) {
@@ -300,8 +382,10 @@ internal fun ControlTrackpadPane(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
                     val speedPresets = listOf(0.6f, 1.0f, 1.4f, 1.8f, 2.4f, 3.0f)
@@ -340,7 +424,7 @@ internal fun ControlTrackpadPane(
                         )
                     }
                     SettingOptionChipStrip(
-                        title = "Trackpad Acceleration Curve",
+                        title = stringResource(R.string.tune_accel_curve_title),
                         options = TrackpadAccelCurve.entries,
                         selected = settings.trackpadAccelCurve,
                         labelOf = { it.label },
@@ -348,146 +432,168 @@ internal fun ControlTrackpadPane(
                         testTagPrefix = "control_tune_accel"
                     )
                     SettingOptionChipStrip(
-                        title = "Volume Button Mouse Clicks",
+                        title = stringResource(R.string.tune_volume_click_title),
                         options = VolumeKeyClickMode.entries,
                         selected = settings.volumeKeyClickMode,
                         labelOf = { it.label },
                         onSelect = onSetVolumeKeyClickMode,
                         testTagPrefix = "control_tune_vol_click"
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SettingToggleChip(
-                            label = stringResource(R.string.control_natural_scroll),
-                            selected = settings.naturalScroll,
-                            onToggle = onSetNaturalScroll,
-                            icon = Icons.Filled.SwapVert,
-                            testTag = "control_natural_scroll_toggle"
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.tune_section_behavior),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!airMouseMode) {
-                            FilterChip(
-                                selected = localButtonLayout != TouchpadButtonLayout.NONE,
-                                onClick = {
-                                    val next = localButtonLayout.next()
-                                    localButtonLayout = next
-                                    onButtonLayoutChange(next)
-                                    val shouldShow = next != TouchpadButtonLayout.NONE
-                                    if (shouldShow != showPhysicalButtons) onTogglePhysicalButtons()
-                                },
-                                label = {
-                                    Text(
-                                        text = localButtonLayout.label,
-                                        style = MonoTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("control_tune_buttons_toggle")
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            SettingToggleChip(
+                                label = stringResource(R.string.control_natural_scroll),
+                                selected = settings.naturalScroll,
+                                onToggle = onSetNaturalScroll,
+                                icon = Icons.Filled.SwapVert,
+                                testTag = "control_natural_scroll_toggle"
                             )
-                            FilterChip(
-                                selected = modifierRailPos != TouchpadModifierRailPosition.OFF,
-                                onClick = { modifierRailPos = modifierRailPos.next() },
-                                label = {
-                                    Text(
-                                        text = modifierRailPos.label,
-                                        style = MonoTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("touchpad_mods_rail_chip")
-                            )
-                            FilterChip(
-                                selected = numpadVisible,
-                                onClick = { numpadVisible = !numpadVisible },
-                                label = {
-                                    Text(
-                                        text = "Numpad",
-                                        style = MonoTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("touchpad_numpad_chip")
-                            )
+                            if (!airMouseMode) {
+                                FilterChip(
+                                    selected = localButtonLayout != TouchpadButtonLayout.NONE,
+                                    onClick = {
+                                        val next = localButtonLayout.next()
+                                        localButtonLayout = next
+                                        onButtonLayoutChange(next)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = localButtonLayout.label,
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("control_tune_buttons_toggle")
+                                )
+                                FilterChip(
+                                    selected = modifierRailPos != TouchpadModifierRailPosition.OFF,
+                                    onClick = { modifierRailPos = modifierRailPos.next() },
+                                    label = {
+                                        Text(
+                                            text = modifierRailPos.label,
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("touchpad_mods_rail_chip")
+                                )
+                            }
                         }
-                        FilterChip(
-                            selected = dragLocked,
-                            onClick = {
-                                if (dragLocked) {
-                                    effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, false)
-                                    onDragLockedChange(false)
-                                    onLongPressHeldChange(false)
-                                    onUnlockDrag()
-                                } else {
-                                    onDragLockedChange(true)
-                                    onLongPressHeldChange(true)
-                                    effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, true)
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = if (dragLocked) "Drag ON" else "Box-Sel",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("touchpad_box_select_chip")
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.tune_section_quick_tools),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FilterChip(
-                            selected = false,
-                            onClick = onOpenRadialMenu,
-                            label = {
-                                Text(
-                                    text = "Radial",
-                                    style = MonoTextStyle,
-                                    maxLines = 1,
-                                    softWrap = false
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (!airMouseMode) {
+                                FilterChip(
+                                    selected = numpadVisible,
+                                    onClick = { numpadVisible = !numpadVisible },
+                                    label = {
+                                        Text(
+                                            text = stringResource(R.string.tune_numpad),
+                                            style = MonoTextStyle,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("touchpad_numpad_chip")
                                 )
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("touchpad_radial_menu_chip")
-                        )
-                        if (airMouseMode) {
+                            }
                             FilterChip(
-                                selected = true,
+                                selected = dragLocked,
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onRecenterAirMouse()
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.CenterFocusStrong,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    if (dragLocked) {
+                                        effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, false)
+                                        onDragLockedChange(false)
+                                        onLongPressHeldChange(false)
+                                        onUnlockDrag()
+                                    } else {
+                                        onDragLockedChange(true)
+                                        onLongPressHeldChange(true)
+                                        effectiveSetMouseButton(BluetoothHidController.MOUSE_LEFT, true)
+                                    }
                                 },
                                 label = {
                                     Text(
-                                        text = stringResource(R.string.control_recenter),
+                                        text = stringResource(
+                                            if (dragLocked) R.string.tune_drag_on else R.string.tune_box_select
+                                        ),
+                                        style = MonoTextStyle,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                 },
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("control_airmouse_recenter_btn")
+                                    .testTag("touchpad_box_select_chip")
                             )
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenRadialMenu,
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.tune_radial),
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("touchpad_radial_menu_chip")
+                            )
+                            if (airMouseMode) {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onRecenterAirMouse()
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.CenterFocusStrong,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(R.string.control_recenter),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("control_airmouse_recenter_btn")
+                                )
+                            }
                         }
                     }
                 }
@@ -549,10 +655,8 @@ internal fun ControlTrackpadPane(
                                         val steps = wheelSteps.coerceIn(-6, 6)
                                         when (latestTransport) {
                                             ControlTransport.BLUETOOTH_HID -> latestOnHidMove(0, 0, steps)
-                                            ControlTransport.SCRCPY,
-                                            ControlTransport.SHARE_INPUT,
-                                            ControlTransport.ALL -> latestOnScrcpyMove(0, 0, steps)
                                             ControlTransport.REMOTE_DESKTOP -> latestOnDispatchRdInput(latestActiveRdMode, "Mouse wheel $steps")
+                                            else -> latestOnScrcpyMove(0, 0, steps)
                                         }
                                     }
                                 }
@@ -730,10 +834,59 @@ internal fun ControlTrackpadPane(
                     testTagName = "air_mouse_right_click_btn",
                     onHidClick = effectiveMouseClick,
                     onSetHidButton = effectiveSetMouseButton,
-                    onFallbackTap = { onAdbKey(4) },
+                    onFallbackTap = { effectiveMouseClick(BluetoothHidController.MOUSE_RIGHT) },
                     modifier = Modifier.weight(1f)
                 )
             }
+        } else if (mouseLayout == com.example.ui.components.MouseLayoutVariant.DRAWING_TABLET) {
+            DrawingTabletDeck(
+                transport = transport,
+                activeRdMode = activeRdMode,
+                sensitivity = effectiveTrackpadSensitivity,
+                effectiveMouseMove = effectiveMouseMove,
+                effectiveMouseClick = effectiveMouseClick,
+                effectiveSetMouseButton = effectiveSetMouseButton,
+                onAdbTap = onAdbTap,
+                onAdbSwipe = onAdbSwipe,
+                onSendKey = { hidUsage, adbKey, mods ->
+                    when (transport) {
+                        ControlTransport.BLUETOOTH_HID -> {
+                            if (mods != 0.toByte()) onHidKeyTap(hidUsage, mods)
+                            else onSendKeyWithStickyMods(hidUsage, adbKey)
+                        }
+                        ControlTransport.REMOTE_DESKTOP -> onDispatchRdInput(
+                            activeRdMode,
+                            "Key usage=${hidUsage.toInt() and 0xFF} mod=${mods.toInt() and 0xFF}"
+                        )
+                        else -> if (adbKey != null) onAdbKey(adbKey)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        } else if (mouseLayout == com.example.ui.components.MouseLayoutVariant.CAD_3D) {
+            CadViewportNavDeck(
+                sensitivity = effectiveTrackpadSensitivity,
+                effectiveMouseMove = effectiveMouseMove,
+                effectiveSetMouseButton = effectiveSetMouseButton,
+                onSendKey = { hidUsage, adbKey, mods ->
+                    when (transport) {
+                        ControlTransport.BLUETOOTH_HID -> {
+                            if (mods != 0.toByte()) onHidKeyTap(hidUsage, mods)
+                            else onSendKeyWithStickyMods(hidUsage, adbKey)
+                        }
+                        ControlTransport.REMOTE_DESKTOP -> onDispatchRdInput(
+                            activeRdMode,
+                            "Key usage=${hidUsage.toInt() and 0xFF} mod=${mods.toInt() and 0xFF}"
+                        )
+                        else -> if (adbKey != null) onAdbKey(adbKey)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
         } else {
             // Pinned Full-Weight Trackpad Surface with optional edge-docked sticky modifier rail & Numpad overlay
             Row(
@@ -838,7 +991,7 @@ internal fun ControlTrackpadPane(
                         testTagName = "control_right_click_btn",
                         onHidClick = effectiveMouseClick,
                         onSetHidButton = effectiveSetMouseButton,
-                        onFallbackTap = { onAdbKey(4) },
+                        onFallbackTap = { effectiveMouseClick(BluetoothHidController.MOUSE_RIGHT) },
                         modifier = btnMod
                     )
                 }

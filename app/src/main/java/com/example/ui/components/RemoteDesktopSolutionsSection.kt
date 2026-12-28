@@ -79,6 +79,7 @@ fun RemoteDesktopSolutionsSection(
     onSaveSteamGame: (String, String) -> Unit = { _, _ -> },
     onDeleteSteamGame: (String) -> Unit = {},
     onNotify: (String) -> Unit = {},
+    setupOnlyMode: Boolean = false,
     moonlightHeaderSlot: (@Composable (inlineSettings: @Composable () -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -168,7 +169,8 @@ fun RemoteDesktopSolutionsSection(
                 onOpenRdpApp = {
                     onOpenRdpApp(freeRdpConfig.resolveEndpoint(fallbackLanIp, fallbackTailnetIp, fallbackWireGuardIp))
                 },
-                onOpenInStream = onOpenRdpInStream
+                onOpenInStream = onOpenRdpInStream,
+                setupOnlyMode = setupOnlyMode
             )
         }
 
@@ -179,7 +181,8 @@ fun RemoteDesktopSolutionsSection(
                 onOpenAppOrBrowser = onOpenChromeRemoteAppOrBrowser,
                 onOpenInBrowser = onOpenChromeRemoteInBrowser,
                 onOpenStore = onOpenChromeRemoteStore,
-                onDisable = { onToggleSolution(RemoteMode.CHROME_REMOTE) }
+                onDisable = { onToggleSolution(RemoteMode.CHROME_REMOTE) },
+                setupOnlyMode = setupOnlyMode
             )
         }
 
@@ -200,7 +203,8 @@ fun RemoteDesktopSolutionsSection(
                 onDisconnectSteamClient = onDisconnectSteamClient,
                 onOpenExternalApp = { onOpenExtraRemoteExternalApp(ExtraRemoteProtocol.STEAM_REMOTE) },
                 onEmbedInStream = onEmbedSteamBigPicture,
-                onDisable = { onToggleSolution(RemoteMode.STEAM_REMOTE) }
+                onDisable = { onToggleSolution(RemoteMode.STEAM_REMOTE) },
+                setupOnlyMode = setupOnlyMode
             )
         }
 
@@ -213,7 +217,8 @@ fun RemoteDesktopSolutionsSection(
                 onSetModuleEnabled = { enabled -> onSetFeatureModuleEnabled(DynamicModuleIds.FEATURE_VNC, enabled) },
                 onUpdateConfig = onUpdateVncConfig,
                 onOpenVncApp = onOpenVncApp,
-                onOpenInStream = onOpenVncInStream
+                onOpenInStream = onOpenVncInStream,
+                setupOnlyMode = setupOnlyMode
             )
         }
 
@@ -239,7 +244,8 @@ fun RemoteDesktopSolutionsSection(
                 onOpenExternalApp = { onOpenExtraRemoteExternalApp(proto) },
                 onOpenInStream = { onOpenExtraRemoteInStream(proto) },
                 onDisable = { onToggleSolution(RemoteMode.fromExtraRemoteProtocol(proto)) },
-                onNotify = onNotify
+                onNotify = onNotify,
+                setupOnlyMode = setupOnlyMode
             )
         }
     }

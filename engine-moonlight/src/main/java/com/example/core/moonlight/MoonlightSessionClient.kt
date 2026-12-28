@@ -1331,10 +1331,49 @@ class MoonlightSessionClient(
         val isActionEvent = lower.startsWith("mouse") ||
             lower.startsWith("key") ||
             lower.startsWith("text") ||
-            lower.startsWith("media")
+            lower.startsWith("media") ||
+            lower.startsWith("special")
         val sentEnet = if (enetConnected) {
             if (isActionEvent) {
                 when {
+                    lower == "mouse left click" ->
+                        enetClient.sendBinaryMouseButton(0x01, true) &&
+                            enetClient.sendBinaryMouseButton(0x01, false)
+                    lower == "mouse right click" ->
+                        enetClient.sendBinaryMouseButton(0x02, true) &&
+                            enetClient.sendBinaryMouseButton(0x02, false)
+                    lower == "mouse middle click" ->
+                        enetClient.sendBinaryMouseButton(0x04, true) &&
+                            enetClient.sendBinaryMouseButton(0x04, false)
+                    lower == "mouse left down" -> enetClient.sendBinaryMouseButton(0x01, true)
+                    lower == "mouse left up" -> enetClient.sendBinaryMouseButton(0x01, false)
+                    lower == "mouse right down" -> enetClient.sendBinaryMouseButton(0x02, true)
+                    lower == "mouse right up" -> enetClient.sendBinaryMouseButton(0x02, false)
+                    lower == "mouse middle down" -> enetClient.sendBinaryMouseButton(0x04, true)
+                    lower == "mouse middle up" -> enetClient.sendBinaryMouseButton(0x04, false)
+                    lower.startsWith("mouse wheel ") -> {
+                        val wheel = lower.removePrefix("mouse wheel ").trim().toIntOrNull() ?: 0
+                        if (wheel != 0) enetClient.sendBinaryMouseWheel(wheel) else false
+                    }
+                    lower.startsWith("mouse zoom wheel=") -> {
+                        val wheel = lower.removePrefix("mouse zoom wheel=").trim().toIntOrNull() ?: 0
+                        if (wheel != 0) enetClient.sendBinaryMouseWheel(wheel) else false
+                    }
+                    lower.startsWith("mouse (") -> {
+                        val match = Regex("""mouse \((-?\d+),(-?\d+)\)(?:\s+wheel=(-?\d+))?""").find(lower)
+                        if (match != null) {
+                            val dx = match.groupValues[1].toIntOrNull() ?: 0
+                            val dy = match.groupValues[2].toIntOrNull() ?: 0
+                            val wheel = match.groupValues[3].toIntOrNull() ?: 0
+                            when {
+                                dx != 0 || dy != 0 -> enetClient.sendBinaryMouseRelative(dx, dy, wheel)
+                                wheel != 0 -> enetClient.sendBinaryMouseWheel(wheel)
+                                else -> false
+                            }
+                        } else {
+                            enetClient.sendReliableAction(summary)
+                        }
+                    }
                     lower.startsWith("keyevent ") -> {
                         val code = lower.removePrefix("keyevent ").trim().toIntOrNull()
                         if (code != null) {
@@ -1344,7 +1383,41 @@ class MoonlightSessionClient(
                             enetClient.sendReliableAction(summary)
                         }
                     }
-                    lower.startsWith("text: ") -> enetClient.sendBinaryText(summary.removePrefix("Text: ").removePrefix("text: "))
+                    lower.startsWith("key adb=") -> {
+                        val code = lower.removePrefix("key adb=").trim().toIntOrNull()
+                        if (code != null) {
+                            enetClient.sendBinaryKeyEvent(code, pressed = true) &&
+                                enetClient.sendBinaryKeyEvent(code, pressed = false)
+                        } else {
+                            enetClient.sendReliableAction(summary)
+                        }
+                    }
+                    lower.startsWith("key usage=") -> {
+                        val match = Regex("""key usage=(\d+)\s+mod=(\d+)""").find(lower)
+                        val usage = match?.groupValues?.get(1)?.toIntOrNull()
+                        val hidMods = match?.groupValues?.get(2)?.toIntOrNull() ?: 0
+                        val keyCode = usage?.let(::hidUsageToAndroidKeyCode)
+                        if (keyCode != null) {
+                            val metaState = hidModsToAndroidMeta(hidMods)
+                            enetClient.sendBinaryKeyEvent(keyCode, pressed = true, modifiers = metaState) &&
+                                enetClient.sendBinaryKeyEvent(keyCode, pressed = false, modifiers = metaState)
+                        } else {
+                            enetClient.sendReliableAction(summary)
+                        }
+                    }
+                    lower.startsWith("media ") -> {
+                        val keyCode = mediaNameToAndroidKeyCode(lower.removePrefix("media ").trim())
+                        if (keyCode != null) {
+                            enetClient.sendBinaryKeyEvent(keyCode, pressed = true) &&
+                                enetClient.sendBinaryKeyEvent(keyCode, pressed = false)
+                        } else {
+                            enetClient.sendReliableAction(summary)
+                        }
+                    }
+                    lower.startsWith("text: ") -> {
+                        val payload = summary.trim().substring(6)
+                        if (payload.isNotEmpty()) enetClient.sendBinaryText(payload) else false
+                    }
                     else -> enetClient.sendReliableAction(summary)
                 }
             } else {
@@ -1378,6 +1451,12 @@ class MoonlightSessionClient(
     fun sendNormalizedTouch(action: Int, normX: Float, normY: Float): Boolean {
         val sent = enetClient.sendBinaryMouseAbs(action, normX, normY)
         syncEnetTelemetry(sent, "Mouse abs (${"%.2f".format(normX)},${"%.2f".format(normY)})")
+        return sent
+    }
+
+    fun sendRelativeMouse(dx: Int, dy: Int, wheel: Int = 0): Boolean {
+        val sent = enetClient.sendBinaryMouseRelative(dx, dy, wheel)
+        syncEnetTelemetry(sent, "Mouse rel ($dx,$dy) wheel=$wheel")
         return sent
     }
 
@@ -1694,4 +1773,71 @@ class MoonlightSessionClient(
     }
 
     private fun ByteArray.toHexString(): String = joinToString("") { "%02x".format(it) }
+
+    private fun hidUsageToAndroidKeyCode(usage: Int): Int? = when (usage) {
+        in 0x04..0x1D -> 29 + (usage - 0x04) // KEYCODE_A..KEYCODE_Z
+        in 0x1E..0x26 -> 8 + (usage - 0x1E) // KEYCODE_1..KEYCODE_9
+        0x27 -> 7 // KEYCODE_0
+        0x28 -> 66 // KEYCODE_ENTER
+        0x29 -> 111 // KEYCODE_ESCAPE
+        0x2A -> 67 // KEYCODE_DEL
+        0x2B -> 61 // KEYCODE_TAB
+        0x2C -> 62 // KEYCODE_SPACE
+        0x2D -> 69 // KEYCODE_MINUS
+        0x2E -> 70 // KEYCODE_EQUALS
+        0x2F -> 71 // KEYCODE_LEFT_BRACKET
+        0x30 -> 72 // KEYCODE_RIGHT_BRACKET
+        0x31 -> 73 // KEYCODE_BACKSLASH
+        0x33 -> 74 // KEYCODE_SEMICOLON
+        0x34 -> 75 // KEYCODE_APOSTROPHE
+        0x35 -> 68 // KEYCODE_GRAVE
+        0x36 -> 55 // KEYCODE_COMMA
+        0x37 -> 56 // KEYCODE_PERIOD
+        0x38 -> 76 // KEYCODE_SLASH
+        in 0x3A..0x45 -> 131 + (usage - 0x3A) // KEYCODE_F1..KEYCODE_F12
+        0x49 -> 124 // KEYCODE_INSERT
+        0x4A -> 122 // KEYCODE_MOVE_HOME
+        0x4B -> 92 // KEYCODE_PAGE_UP
+        0x4C -> 112 // KEYCODE_FORWARD_DEL
+        0x4D -> 123 // KEYCODE_MOVE_END
+        0x4E -> 93 // KEYCODE_PAGE_DOWN
+        0x4F -> 22 // KEYCODE_DPAD_RIGHT
+        0x50 -> 21 // KEYCODE_DPAD_LEFT
+        0x51 -> 20 // KEYCODE_DPAD_DOWN
+        0x52 -> 19 // KEYCODE_DPAD_UP
+        0x54 -> 154 // KEYCODE_NUMPAD_DIVIDE
+        0x55 -> 155 // KEYCODE_NUMPAD_MULTIPLY
+        0x56 -> 156 // KEYCODE_NUMPAD_SUBTRACT
+        0x57 -> 157 // KEYCODE_NUMPAD_ADD
+        0x58 -> 160 // KEYCODE_NUMPAD_ENTER
+        in 0x59..0x61 -> 145 + (usage - 0x59) // KEYCODE_NUMPAD_1..9
+        0x62 -> 144 // KEYCODE_NUMPAD_0
+        0x63 -> 158 // KEYCODE_NUMPAD_DOT
+        0x65 -> 82 // KEYCODE_MENU
+        else -> null
+    }
+
+    private fun hidModsToAndroidMeta(hidMods: Int): Int {
+        var meta = 0
+        if ((hidMods and 0x01) != 0 || (hidMods and 0x10) != 0) meta = meta or 0x00003000 // META_CTRL_ON | META_CTRL_LEFT_ON
+        if ((hidMods and 0x02) != 0 || (hidMods and 0x20) != 0) meta = meta or 0x00000041 // META_SHIFT_ON | META_SHIFT_LEFT_ON
+        if ((hidMods and 0x04) != 0 || (hidMods and 0x40) != 0) meta = meta or 0x00000012 // META_ALT_ON | META_ALT_LEFT_ON
+        if ((hidMods and 0x08) != 0 || (hidMods and 0x80) != 0) meta = meta or 0x00030000 // META_META_ON | META_META_LEFT_ON
+        return meta
+    }
+
+    private fun mediaNameToAndroidKeyCode(name: String): Int? = when (name.lowercase()) {
+        "prevtrack" -> 88 // KEYCODE_MEDIA_PREVIOUS
+        "playpause" -> 85 // KEYCODE_MEDIA_PLAY_PAUSE
+        "nexttrack" -> 87 // KEYCODE_MEDIA_NEXT
+        "voldown" -> 25 // KEYCODE_VOLUME_DOWN
+        "volup" -> 24 // KEYCODE_VOLUME_UP
+        "mute" -> 164 // KEYCODE_VOLUME_MUTE
+        "stop" -> 86 // KEYCODE_MEDIA_STOP
+        "back" -> 4 // KEYCODE_BACK
+        "home" -> 3 // KEYCODE_HOME
+        "power" -> 26 // KEYCODE_POWER
+        "input" -> 178 // KEYCODE_TV_INPUT
+        else -> null
+    }
 }

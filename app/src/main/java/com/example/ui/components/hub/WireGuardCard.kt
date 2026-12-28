@@ -5,6 +5,8 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,6 +57,7 @@ import com.example.ui.theme.MonoTextStyle
  * Hub card for **Embedded WireGuard** (`GoBackend` kernel/userspace `VpnService` tunnel +
  * optional HTTP/SOCKS5 bridge).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EmbeddedWireGuardCard(
     wireguardAppInstalled: Boolean,
@@ -137,10 +140,10 @@ fun EmbeddedWireGuardCard(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             PipelineRoutingChips(
                 selected = routingPreference,

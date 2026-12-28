@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,6 +105,7 @@ fun VncSetupSection(
     var editingPassword by rememberSaveable { mutableStateOf(false) }
     var passwordDraft by rememberSaveable { mutableStateOf(vncConfig.password) }
     var showAppPicker by rememberSaveable { mutableStateOf(false) }
+    var hasTappedFindHost by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(vncState.needsPassword) {
         if (vncState.needsPassword) {
             passwordDraft = vncConfig.password
@@ -137,103 +137,58 @@ fun VncSetupSection(
             .animateContentSize(animationSpec = DockMotion.sizeSpring),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // Rows 1-2: Client routing + merged LAN/Tailnet/WireGuard route chips + actions (tight -10dp overlap matching Moonlight)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        // Single scrollable row: Find Host (+ Host after tap) + discovered hosts + optional routing + actions + Pick App + Password
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Row 1: Client Routing Chip + Merged IP Route Chips (embedded mode only)
-            if (showRoutingChips || !preferExternal) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (showRoutingChips) {
-                        PipelineRoutingChips(
-                            selected = routingPreference,
-                            onSelect = onSetRoutingPreference,
-                            testTagPrefix = "vnc_routing",
-                            embeddedLabel = "VNC",
-                            externalLabel = "VNC"
-                        )
-                        if (!preferExternal) ChipGroupSeparator()
-                    }
-                    if (!preferExternal) {
-                        FindHostActionChip(
-                            isScanning = isScanningHosts,
-                            onScan = onScanHosts,
-                            testTag = "vnc_find_host_btn"
-                        )
-                        VncHostRoute.entries.forEach { route ->
-                            val chipIp = when (route) {
-                                VncHostRoute.AUTO -> ""
-                                VncHostRoute.LAN -> effectiveLan
-                                VncHostRoute.TAILNET -> effectiveTn
-                                VncHostRoute.WIREGUARD -> effectiveWg
-                            }
-                            val isEditingThis = editingRoute == route.id
-                            val selected = vncConfig.hostRoute == route || isEditingThis
-                            val labelText = if (chipIp.isNotBlank() && route != VncHostRoute.AUTO) {
-                                "${route.label} · $chipIp"
+            if (!preferExternal) {
+                FindHostActionChip(
+                    isScanning = isScanningHosts,
+                    onScan = {
+                        hasTappedFindHost = true
+                        onScanHosts()
+                    },
+                    testTag = "vnc_find_host_btn"
+                )
+                if (hasTappedFindHost || discoveredHosts.isNotEmpty()) {
+                    AddHostActionChip(
+                        selected = editingRoute != null,
+                        onClick = {
+                            if (editingRoute != null) {
+                                editingRoute = null
                             } else {
-                                route.label
+                                hostDraft = effectiveLan
+                                editingRoute = VncHostRoute.LAN.id
                             }
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    if (route == VncHostRoute.AUTO) {
-                                        onUpdateConfig { it.copy(hostRoute = route) }
-                                        editingRoute = null
-                                    } else {
-                                        val wasSelected = vncConfig.hostRoute == route
-                                        onUpdateConfig { it.copy(hostRoute = route) }
-                                        if (wasSelected || chipIp.isBlank()) {
-                                            if (editingRoute == route.id) {
-                                                editingRoute = null
-                                            } else {
-                                                hostDraft = chipIp
-                                                editingRoute = route.id
-                                            }
-                                        } else {
-                                            editingRoute = null
-                                        }
-                                    }
-                                },
-                                trailingIcon = if (route != VncHostRoute.AUTO) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Edit,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                } else null,
-                                label = {
-                                    Text(
-                                        text = labelText,
-                                        style = MonoTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier.testTag("vnc_route_${route.id}")
-                            )
-                        }
-                    }
+                        },
+                        testTag = "vnc_add_host_chip"
+                    )
                 }
+                InlineDiscoveredHostChips(
+                    hosts = discoveredHosts,
+                    activeHost = effectiveLan,
+                    onSelectHost = onSelectDiscoveredHost,
+                    testTagPrefix = "vnc_discovered_host"
+                )
             }
-
-            // Row 2: Client Action + App Picker + External + Ping (matches Moonlight's PipelineActionChip strip)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (showRoutingChips) {
+                if (!preferExternal) ChipGroupSeparator()
+                PipelineRoutingChips(
+                    selected = routingPreference,
+                    onSelect = onSetRoutingPreference,
+                    testTagPrefix = "vnc_routing",
+                    embeddedLabel = "VNC",
+                    externalLabel = "VNC"
+                )
+            }
+            if (!preferExternal || showRoutingChips) {
+                ChipGroupSeparator()
+            }
                 if (preferExternal) {
                     if (showRoutingChips) {
                         PipelineActionChip(
@@ -324,67 +279,13 @@ fun VncSetupSection(
                         },
                         testTag = "vnc_password_toggle_btn"
                     )
-                    FilterChip(
-                        selected = false,
-                        enabled = !vncState.isProbing && resolvedHost.isNotBlank(),
-                        onClick = onProbeHost,
-                        leadingIcon = {
-                            if (vncState.isProbing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = stringResource(R.string.action_refresh),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = "Ping :${vncConfig.port}",
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("vnc_probe_btn")
-                    )
                 }
-
-                ChipGroupSeparator()
-                if (moduleState.isReady) {
-                    PipelineActionChip(
-                        label = "Disable",
-                        icon = Icons.Filled.PowerSettingsNew,
-                        onClick = onDisableModule,
-                        testTag = "vnc_disable_module_btn"
-                    )
-                }
-                PipelineActionChip(
-                    label = "Remove",
-                    icon = Icons.Filled.Close,
-                    destructive = true,
-                    onClick = onRemoveFromList,
-                    testTag = "vnc_remove_mode_btn"
-                )
-            }
-        }
-
-        if (!preferExternal) {
-            DiscoveredHostsStrip(
-                hosts = discoveredHosts,
-                activeHost = effectiveLan,
-                onSelectHost = onSelectDiscoveredHost,
-                testTagPrefix = "vnc_discovered_host"
-            )
         }
 
         if (moduleState.isInstalling) {
-            LinearProgressIndicator(
+            com.example.ui.components.common.DockLinearProgressBar(
                 progress = { moduleState.downloadProgress.coerceIn(0.05f, 1f) },
+                nodeCount = 5,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp)
@@ -628,194 +529,73 @@ fun VncDisplaySettingsSection(
         exit = DockMotion.panelExit,
         modifier = modifier
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        // Only settings actively wired into the embedded pure-Kotlin RFB client
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Row 1: Scale + Color Depth + Encoding + Cursor / LowDelay
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VncScaleMode.entries.forEach { scale ->
-                    FilterChip(
-                        selected = vncConfig.scaleMode == scale,
-                        onClick = { onUpdateConfig { it.copy(scaleMode = scale) } },
-                        label = { Text(scale.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("vnc_scale_${scale.id}")
+            FilterChip(
+                selected = true,
+                onClick = {
+                    val vals = VncEncoding.entries
+                    val next = vals[(vals.indexOf(vncConfig.encoding) + 1) % vals.size]
+                    onUpdateConfig { it.copy(encoding = next) }
+                },
+                label = {
+                    Text(
+                        text = "Enc · ${vncConfig.encoding.label}",
+                        style = MonoTextStyle,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                }
-                ChipGroupSeparator()
-                VncColorDepth.entries.forEach { depth ->
-                    FilterChip(
-                        selected = vncConfig.colorDepth == depth,
-                        onClick = { onUpdateConfig { it.copy(colorDepth = depth) } },
-                        label = { Text(depth.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("vnc_depth_${depth.id}")
-                    )
-                }
-                ChipGroupSeparator()
-                FilterChip(
-                    selected = true,
-                    onClick = {
-                        val vals = VncEncoding.entries
-                        val next = vals[(vals.indexOf(vncConfig.encoding) + 1) % vals.size]
-                        onUpdateConfig { it.copy(encoding = next) }
-                    },
-                    label = {
-                        Text(
-                            text = "Enc · ${vncConfig.encoding.label}",
-                            style = MonoTextStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    modifier = Modifier.testTag("stream_vnc_quick_enc")
-                )
-                ChipGroupSeparator()
-                PipelineFeatureChip(
-                    selected = vncConfig.showRemoteCursor,
-                    label = "Cursor",
-                    icon = Icons.Filled.TouchApp,
-                    onClick = { onUpdateConfig { it.copy(showRemoteCursor = !it.showRemoteCursor) } },
-                    testTag = "vnc_feat_cursor"
-                )
-                PipelineFeatureChip(
-                    selected = vncConfig.lowLatencyNoDelay,
-                    label = "LowDelay",
-                    icon = Icons.Filled.Speed,
-                    onClick = { onUpdateConfig { it.copy(lowLatencyNoDelay = !it.lowLatencyNoDelay) } },
-                    testTag = "vnc_feat_nodelay"
-                )
-            }
-
-            // Row 2: JPEG Quality + Zlib Compression + Session / TLS / Awake toggles
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(3, 6, 9).forEach { level ->
-                    FilterChip(
-                        selected = vncConfig.jpegQuality == level,
-                        onClick = { onUpdateConfig { it.copy(jpegQuality = level) } },
-                        label = { Text("JPEG Q$level", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("vnc_jpeg_q$level")
-                    )
-                }
-                ChipGroupSeparator()
-                listOf(1, 6, 9).forEach { comp ->
-                    FilterChip(
-                        selected = vncConfig.compressionLevel == comp,
-                        onClick = { onUpdateConfig { it.copy(compressionLevel = comp) } },
-                        label = { Text("Zlib $comp", style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("vnc_comp_$comp")
-                    )
-                }
-                ChipGroupSeparator()
-                PipelineFeatureChip(
-                    selected = vncConfig.sharedSession,
-                    label = "Shared",
-                    icon = Icons.Filled.Computer,
-                    onClick = { onUpdateConfig { it.copy(sharedSession = !it.sharedSession) } },
-                    testTag = "vnc_feat_shared"
-                )
-                PipelineFeatureChip(
-                    selected = vncConfig.useTls,
-                    label = "TLS",
-                    icon = Icons.Filled.Security,
-                    onClick = { onUpdateConfig { it.copy(useTls = !it.useTls) } },
-                    testTag = "vnc_feat_tls"
-                )
-                PipelineFeatureChip(
-                    selected = vncConfig.autoReconnect,
-                    label = "Auto Reconnect",
-                    icon = Icons.Filled.PowerSettingsNew,
-                    onClick = { onUpdateConfig { it.copy(autoReconnect = !it.autoReconnect) } },
-                    testTag = "vnc_feat_autoreconnect"
-                )
-                PipelineFeatureChip(
-                    selected = vncConfig.keepScreenAwake,
-                    label = "Keep Awake",
-                    icon = Icons.Filled.Monitor,
-                    onClick = { onUpdateConfig { it.copy(keepScreenAwake = !it.keepScreenAwake) } },
-                    testTag = "vnc_feat_awake"
-                )
-            }
-
-            // Row 3: Input Mode + Input Flags + Quick Host Hotkeys
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VncInputMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = vncConfig.inputMode == mode,
-                        onClick = {
-                            onUpdateConfig {
-                                it.copy(inputMode = mode, viewOnly = mode == VncInputMode.VIEW_ONLY)
-                            }
-                        },
-                        label = { Text(mode.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("vnc_input_${mode.id}")
-                    )
-                }
-                ChipGroupSeparator()
-                PipelineFeatureChip(
-                    selected = vncConfig.viewOnly,
-                    label = "View Only",
-                    icon = Icons.Filled.Monitor,
-                    onClick = {
-                        onUpdateConfig {
-                            val nextViewOnly = !it.viewOnly
-                            val nextInputMode = if (nextViewOnly) {
-                                VncInputMode.VIEW_ONLY
-                            } else if (it.inputMode == VncInputMode.VIEW_ONLY) {
-                                VncInputMode.DIRECT_TOUCH
-                            } else {
-                                it.inputMode
-                            }
-                            it.copy(viewOnly = nextViewOnly, inputMode = nextInputMode)
-                        }
-                    },
-                    testTag = "vnc_feat_view_only"
-                )
-                PipelineFeatureChip(
-                    selected = vncConfig.clipboardSync,
-                    label = "Clipboard",
-                    icon = Icons.Filled.Tune,
-                    onClick = { onUpdateConfig { it.copy(clipboardSync = !it.clipboardSync) } },
-                    testTag = "vnc_feat_clipboard"
-                )
-                PipelineFeatureChip(
-                    selected = vncConfig.ignoreBell,
-                    label = "No Bell",
-                    icon = Icons.Filled.Tune,
-                    onClick = { onUpdateConfig { it.copy(ignoreBell = !it.ignoreBell) } },
-                    testTag = "vnc_feat_no_bell"
-                )
-                ChipGroupSeparator()
-                PipelineActionChip(
-                    label = "Ctrl+Alt+Del",
-                    icon = Icons.Filled.Key,
-                    onClick = { onSpecialAction("Ctrl+Alt+Del") },
-                    testTag = "stream_vnc_quick_cad"
-                )
-                PipelineActionChip(
-                    label = "Refresh",
-                    icon = Icons.Filled.Refresh,
-                    onClick = { onSpecialAction("Refresh Frame") },
-                    testTag = "stream_vnc_quick_refresh"
-                )
-            }
+                },
+                modifier = Modifier.testTag("stream_vnc_quick_enc")
+            )
+            ChipGroupSeparator()
+            PipelineFeatureChip(
+                selected = vncConfig.lowLatencyNoDelay,
+                label = "LowDelay",
+                icon = Icons.Filled.Speed,
+                onClick = { onUpdateConfig { it.copy(lowLatencyNoDelay = !it.lowLatencyNoDelay) } },
+                testTag = "vnc_feat_nodelay"
+            )
+            PipelineFeatureChip(
+                selected = vncConfig.sharedSession,
+                label = "Shared",
+                icon = Icons.Filled.Computer,
+                onClick = { onUpdateConfig { it.copy(sharedSession = !it.sharedSession) } },
+                testTag = "vnc_feat_shared"
+            )
+            PipelineFeatureChip(
+                selected = vncConfig.clipboardSync,
+                label = "Clipboard",
+                icon = Icons.Filled.Tune,
+                onClick = { onUpdateConfig { it.copy(clipboardSync = !it.clipboardSync) } },
+                testTag = "vnc_feat_clipboard"
+            )
+            PipelineFeatureChip(
+                selected = vncConfig.ignoreBell,
+                label = "No Bell",
+                icon = Icons.Filled.Tune,
+                onClick = { onUpdateConfig { it.copy(ignoreBell = !it.ignoreBell) } },
+                testTag = "vnc_feat_no_bell"
+            )
+            ChipGroupSeparator()
+            PipelineActionChip(
+                label = "Ctrl+Alt+Del",
+                icon = Icons.Filled.Key,
+                onClick = { onSpecialAction("Ctrl+Alt+Del") },
+                testTag = "stream_vnc_quick_cad"
+            )
+            PipelineActionChip(
+                label = "Refresh",
+                icon = Icons.Filled.Refresh,
+                onClick = { onSpecialAction("Refresh Frame") },
+                testTag = "stream_vnc_quick_refresh"
+            )
         }
     }
 }

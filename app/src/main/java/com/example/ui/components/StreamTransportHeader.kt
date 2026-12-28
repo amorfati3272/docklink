@@ -1,9 +1,9 @@
 package com.example.ui.components
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,15 +13,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.annotation.StringRes
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +42,13 @@ import com.example.core.model.AudioSourceType
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamConfig
 import com.example.core.moonlight.MoonlightHostRoute
+import com.example.ui.components.common.HeaderActionGrid
+import com.example.ui.components.common.HeaderActionItem
+import com.example.ui.components.common.HeaderDrawerCard
+import com.example.ui.components.common.HeaderDrawerDivider
+import com.example.ui.components.common.HeaderDrawerSectionLabel
+import com.example.ui.components.common.HeaderSegmentItem
+import com.example.ui.components.common.HeaderSegmentedRow
 import com.example.ui.icons.filled.ContentCopy
 import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.Devices
@@ -56,7 +58,6 @@ import com.example.ui.icons.filled.Fullscreen
 import com.example.ui.icons.filled.PhoneAndroid
 import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.icons.filled.Stop
-import com.example.ui.icons.filled.Terminal
 import com.example.ui.theme.MonoTextStyle
 
 enum class StreamTransportFamily(
@@ -70,10 +71,9 @@ enum class StreamTransportFamily(
 }
 
 /**
- * Pinned top bar matching ControlScreen and LinkTransportHeader:
+ * Pinned top bar matching ControlScreen, LinkTransportHeader, and HubTransportHeader:
  * Expandable mode/status pill + quick Start/Stop Stream pill + ALL/SCRCPY/RD transport cycle tile.
- * Dropdown houses Transport selector, Route switcher (Auto/LAN/Tailnet/WireGuard), Quick Actions,
- * Terminal, and a live session snapshot when streaming.
+ * Unified 3-zone drawer: Transport segmented bar, Route / Audio context, and non-clipping Quick Action grid.
  */
 @Composable
 fun StreamTransportHeader(
@@ -85,7 +85,8 @@ fun StreamTransportHeader(
     onSelectFamily: (StreamTransportFamily) -> Unit,
     onCycleFamily: () -> Unit,
     onToggleStream: () -> Unit = {},
-    onOpenTerminal: () -> Unit,
+    @Suppress("UNUSED_PARAMETER")
+    onOpenTerminal: () -> Unit = {},
     activeHostRoute: MoonlightHostRoute = MoonlightHostRoute.AUTO_DUAL,
     onSelectHostRoute: (MoonlightHostRoute) -> Unit = {},
     audioSource: AudioSourceType = AudioSourceType.OUTPUT,
@@ -223,332 +224,208 @@ fun StreamTransportHeader(
             enter = DockMotion.panelEnter,
             exit = DockMotion.panelExit
         ) {
-            val orderedFamilies = listOf(
-                StreamTransportFamily.ALL,
-                StreamTransportFamily.SCRCPY,
-                StreamTransportFamily.REMOTE_DESKTOP
-            )
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.stream_drawer_transport_header),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        orderedFamilies.forEach { family ->
-                            FilterChip(
-                                selected = activeFamily == family,
+            HeaderDrawerCard(maxHeight = 380.dp) {
+                // Zone 1: Full-width segmented Transport selector (zero clipping)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HeaderDrawerSectionLabel(text = stringResource(R.string.stream_drawer_transport_header))
+                    HeaderSegmentedRow(
+                        items = listOf(
+                            HeaderSegmentItem(
+                                label = stringResource(R.string.stream_family_all_short),
+                                icon = Icons.Filled.Devices,
+                                selected = activeFamily == StreamTransportFamily.ALL,
+                                testTag = "stream_family_chip_all",
                                 onClick = {
-                                    onSelectFamily(family)
+                                    onSelectFamily(StreamTransportFamily.ALL)
                                     drawerExpanded = false
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = when (family) {
-                                            StreamTransportFamily.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
-                                            StreamTransportFamily.SCRCPY -> Icons.Filled.PhoneAndroid
-                                            StreamTransportFamily.ALL -> Icons.Filled.Devices
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = "${stringResource(family.labelRes)} (${family.shortCode})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier.testTag("stream_family_chip_${family.shortCode.lowercase()}")
-                            )
-                        }
-                    }
-
-                    if (isMoonlight) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                        Text(
-                            text = stringResource(R.string.stream_drawer_route_header),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                MoonlightHostRoute.AUTO_DUAL,
-                                MoonlightHostRoute.TAILNET,
-                                MoonlightHostRoute.WIREGUARD
-                            ).forEach { route ->
-                                val isAutoSelected = route == MoonlightHostRoute.AUTO_DUAL &&
-                                    (activeHostRoute == MoonlightHostRoute.AUTO_DUAL || activeHostRoute == MoonlightHostRoute.LAN)
-                                FilterChip(
-                                    selected = isAutoSelected || activeHostRoute == route,
-                                    onClick = { onSelectHostRoute(route) },
-                                    label = {
-                                        Text(
-                                            text = if (route == MoonlightHostRoute.AUTO_DUAL) {
-                                                if (activeHostRoute == MoonlightHostRoute.LAN) {
-                                                    stringResource(R.string.moonlight_auto_lan_route)
-                                                } else {
-                                                    stringResource(R.string.label_auto)
-                                                }
-                                            } else route.label,
-                                            style = MonoTextStyle,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("stream_drawer_route_${route.id}")
-                                )
-                            }
-                            FilterChip(
-                                selected = activeHostRoute == MoonlightHostRoute.LAN,
+                                }
+                            ),
+                            HeaderSegmentItem(
+                                label = stringResource(R.string.stream_family_scrcpy_short),
+                                icon = Icons.Filled.PhoneAndroid,
+                                selected = activeFamily == StreamTransportFamily.SCRCPY,
+                                testTag = "stream_family_chip_scrcpy",
                                 onClick = {
-                                    onSelectHostRoute(
-                                        if (activeHostRoute == MoonlightHostRoute.LAN) MoonlightHostRoute.AUTO_DUAL
-                                        else MoonlightHostRoute.LAN
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.moonlight_lan_only),
-                                        style = MonoTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier.testTag("stream_drawer_route_lan")
+                                    onSelectFamily(StreamTransportFamily.SCRCPY)
+                                    drawerExpanded = false
+                                }
+                            ),
+                            HeaderSegmentItem(
+                                label = stringResource(R.string.stream_family_rd_short),
+                                icon = Icons.Filled.DesktopWindows,
+                                selected = activeFamily == StreamTransportFamily.REMOTE_DESKTOP,
+                                testTag = "stream_family_chip_rd",
+                                onClick = {
+                                    onSelectFamily(StreamTransportFamily.REMOTE_DESKTOP)
+                                    drawerExpanded = false
+                                }
                             )
-                        }
-                    }
-
-                    if (activeMode == RemoteMode.MIC_AUDIO) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                        Text(
-                            text = stringResource(R.string.custom_audio_codec_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            AudioSourceType.entries.forEach { src ->
-                                FilterChip(
+                    )
+                }
+
+                // Zone 2: Context row (Route for Moonlight, Audio for Mic/Audio, Live snapshot when active)
+                if (isMoonlight) {
+                    HeaderDrawerDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HeaderDrawerSectionLabel(text = stringResource(R.string.stream_drawer_route_header))
+                        HeaderSegmentedRow(
+                            items = listOf(
+                                HeaderSegmentItem(
+                                    label = stringResource(R.string.stream_route_auto_short),
+                                    selected = activeHostRoute == MoonlightHostRoute.AUTO_DUAL,
+                                    testTag = "stream_drawer_route_auto_dual",
+                                    onClick = { onSelectHostRoute(MoonlightHostRoute.AUTO_DUAL) }
+                                ),
+                                HeaderSegmentItem(
+                                    label = MoonlightHostRoute.TAILNET.label,
+                                    selected = activeHostRoute == MoonlightHostRoute.TAILNET,
+                                    testTag = "stream_drawer_route_tailnet",
+                                    onClick = { onSelectHostRoute(MoonlightHostRoute.TAILNET) }
+                                ),
+                                HeaderSegmentItem(
+                                    label = stringResource(R.string.stream_route_wg_short),
+                                    selected = activeHostRoute == MoonlightHostRoute.WIREGUARD,
+                                    testTag = "stream_drawer_route_wireguard",
+                                    onClick = { onSelectHostRoute(MoonlightHostRoute.WIREGUARD) }
+                                ),
+                                HeaderSegmentItem(
+                                    label = stringResource(R.string.stream_route_lan_short),
+                                    selected = activeHostRoute == MoonlightHostRoute.LAN,
+                                    testTag = "stream_drawer_route_lan",
+                                    onClick = { onSelectHostRoute(MoonlightHostRoute.LAN) }
+                                )
+                            )
+                        )
+                    }
+                }
+
+                if (activeMode == RemoteMode.MIC_AUDIO) {
+                    HeaderDrawerDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HeaderDrawerSectionLabel(text = stringResource(R.string.custom_audio_codec_label))
+                        HeaderSegmentedRow(
+                            items = AudioSourceType.entries.map { src ->
+                                HeaderSegmentItem(
+                                    label = src.label,
                                     selected = audioSource == src,
-                                    onClick = { onSelectAudioSource(src) },
-                                    label = {
-                                        Text(
-                                            text = src.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("stream_drawer_audio_src_${src.id}")
+                                    testTag = "stream_drawer_audio_src_${src.id}",
+                                    onClick = { onSelectAudioSource(src) }
                                 )
                             }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            AudioCodecType.entries.forEach { codec ->
+                        )
+                        HeaderSegmentedRow(
+                            items = AudioCodecType.entries.map { codec ->
                                 val shortLabel = when (codec) {
                                     AudioCodecType.OPUS -> "Opus"
                                     AudioCodecType.AAC -> "AAC"
-                                    AudioCodecType.RAW_PCM -> "Raw PCM"
+                                    AudioCodecType.RAW_PCM -> "PCM"
                                 }
-                                FilterChip(
+                                HeaderSegmentItem(
+                                    label = shortLabel,
                                     selected = audioCodec == codec,
-                                    onClick = { onSelectAudioCodec(codec) },
-                                    label = {
-                                        Text(
-                                            text = shortLabel,
-                                            style = MonoTextStyle,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("stream_drawer_audio_codec_${codec.id}")
+                                    testTag = "stream_drawer_audio_codec_${codec.id}",
+                                    onClick = { onSelectAudioCodec(codec) }
                                 )
                             }
-                            ChipGroupSeparator()
-                            StreamConfig.AUDIO_BUFFER_PRESETS_MS.forEach { ms ->
-                                FilterChip(
+                        )
+                        HeaderSegmentedRow(
+                            items = StreamConfig.AUDIO_BUFFER_PRESETS_MS.map { ms ->
+                                HeaderSegmentItem(
+                                    label = stringResource(R.string.audio_delay_ms_fmt, ms),
                                     selected = audioBufferMs == ms,
-                                    onClick = { onSelectAudioBufferMs(ms) },
-                                    label = {
-                                        Text(
-                                            text = stringResource(R.string.audio_delay_ms_fmt, ms),
-                                            style = MonoTextStyle,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("stream_drawer_audio_delay_$ms")
+                                    testTag = "stream_drawer_audio_delay_$ms",
+                                    onClick = { onSelectAudioBufferMs(ms) }
                                 )
                             }
-                        }
+                        )
                     }
+                }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                    Text(
-                        text = stringResource(R.string.stream_drawer_quick_actions_header),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = false,
+                // Zone 3: Quick Actions 2-column grid (Terminal removed, zero horizontal clipping)
+                val quickActions = buildList {
+                    add(
+                        HeaderActionItem(
+                            label = stringResource(R.string.stream_drawer_reconnect),
+                            icon = Icons.Filled.Refresh,
+                            testTag = "stream_drawer_reconnect_btn",
                             onClick = {
                                 drawerExpanded = false
                                 onReconnect()
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = { Text(stringResource(R.string.stream_drawer_reconnect), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("stream_drawer_reconnect_btn")
+                            }
                         )
-                        if (onEnterFullScreen != null && activeMode != RemoteMode.MIC_AUDIO) {
-                            FilterChip(
-                                selected = false,
+                    )
+                    if (onEnterFullScreen != null && activeMode != RemoteMode.MIC_AUDIO) {
+                        add(
+                            HeaderActionItem(
+                                label = stringResource(R.string.stream_drawer_fullscreen),
+                                icon = Icons.Filled.Fullscreen,
+                                testTag = "stream_drawer_fullscreen_btn",
                                 onClick = {
                                     drawerExpanded = false
                                     onEnterFullScreen()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(15.dp))
-                                },
-                                label = { Text(stringResource(R.string.stream_drawer_fullscreen), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
-                                modifier = Modifier.testTag("stream_drawer_fullscreen_btn")
+                                }
                             )
-                        }
-                        if (activeMode.isPcRemote && onWakeHost != null) {
-                            FilterChip(
-                                selected = false,
+                        )
+                    }
+                    if (activeMode.isPcRemote && onWakeHost != null) {
+                        add(
+                            HeaderActionItem(
+                                label = stringResource(R.string.stream_drawer_wake_pc),
+                                icon = Icons.Filled.PowerSettingsNew,
+                                testTag = "stream_drawer_wol_btn",
                                 onClick = {
                                     drawerExpanded = false
                                     onWakeHost()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(15.dp))
-                                },
-                                label = { Text(stringResource(R.string.stream_drawer_wake_pc), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
-                                modifier = Modifier.testTag("stream_drawer_wol_btn")
+                                }
                             )
-                        }
-                        if (!activeMode.isPcRemote && onCopyCommand != null) {
-                            FilterChip(
-                                selected = false,
+                        )
+                    }
+                    if (!activeMode.isPcRemote && onCopyCommand != null) {
+                        add(
+                            HeaderActionItem(
+                                label = stringResource(R.string.stream_drawer_copy_cmd),
+                                icon = Icons.Filled.ContentCopy,
+                                testTag = "stream_drawer_copy_cmd_btn",
                                 onClick = {
                                     drawerExpanded = false
                                     onCopyCommand()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                },
-                                label = { Text(stringResource(R.string.stream_drawer_copy_cmd), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
-                                modifier = Modifier.testTag("stream_drawer_copy_cmd_btn")
+                                }
                             )
-                        }
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                drawerExpanded = false
-                                onOpenTerminal()
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Filled.Terminal, contentDescription = null, modifier = Modifier.size(15.dp))
-                            },
-                            label = { Text(stringResource(R.string.stream_drawer_terminal), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
-                            modifier = Modifier.testTag("stream_header_terminal_btn")
                         )
                     }
+                }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                    if (isStreaming && !liveSnapshotText.isNullOrBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                if (quickActions.isNotEmpty()) {
+                    HeaderDrawerDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HeaderDrawerSectionLabel(text = stringResource(R.string.stream_drawer_quick_actions_header))
+                        HeaderActionGrid(items = quickActions, columns = 2)
+                    }
+                }
+
+                if (isStreaming && !liveSnapshotText.isNullOrBlank()) {
+                    HeaderDrawerDivider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("stream_drawer_live_snapshot")
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("stream_drawer_live_snapshot")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
-                            Text(
-                                text = liveSnapshotText,
-                                style = MonoTextStyle,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    } else {
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
                         Text(
-                            text = when (activeFamily) {
-                                StreamTransportFamily.ALL -> stringResource(R.string.stream_drawer_active_all, activeMode.title)
-                                StreamTransportFamily.REMOTE_DESKTOP,
-                                StreamTransportFamily.SCRCPY -> stringResource(
-                                    R.string.stream_drawer_active_family,
-                                    activeMode.title,
-                                    stringResource(activeFamily.labelRes)
-                                )
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = liveSnapshotText,
+                            style = MonoTextStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }

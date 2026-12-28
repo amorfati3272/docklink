@@ -85,6 +85,76 @@ class MoonlightProtocolTest {
     }
 
     @Test
+    fun enetUdpInputClient_sendsBinaryRelativeMousePacketAndIgnoresEmptyText() {
+        val serverSock = DatagramSocket(0).apply { soTimeout = 4_000 }
+        val serverPort = serverSock.localPort
+        val verifiedLatch = CountDownLatch(1)
+        val mousePacketLatch = CountDownLatch(1)
+        val receivedMousePayload = AtomicReference<ByteArray?>(null)
+        val receivedCmd = AtomicInteger(0)
+        val receivedChannel = AtomicInteger(0)
+
+        val serverThread = thread(isDaemon = true) {
+            val buf = ByteArray(512)
+            repeat(12) {
+                val pkt = DatagramPacket(buf, buf.size)
+                runCatching { serverSock.receive(pkt) }.onFailure { return@thread }
+                if (pkt.length < 8) return@repeat
+                val cmd = buf[4].toInt() and 0x0F
+                val channel = buf[5].toInt() and 0xFF
+                if (cmd == 2) { // CMD_CONNECT
+                    val verify = ByteBuffer.allocate(52).order(ByteOrder.BIG_ENDIAN).apply {
+                        putShort(0x8000.toShort())
+                        putShort(10)
+                        put((0x80 or 3).toByte()) // CMD_VERIFY_CONNECT | CMD_FLAG_ACKNOWLEDGE
+                        put(0xFF.toByte())
+                        putShort(1)
+                        putShort(7) // assigned peerID
+                        putInt(1400)
+                    }.array()
+                    serverSock.send(DatagramPacket(verify, verify.size, pkt.address, pkt.port))
+                    verifiedLatch.countDown()
+                } else if (cmd == 8 && pkt.length >= 20) { // CMD_SEND_UNSEQUENCED (4 hdr + 4 cmd + 4 unseq/len + 8 payload)
+                    receivedCmd.set(cmd)
+                    receivedChannel.set(channel)
+                    receivedMousePayload.set(buf.copyOfRange(12, 20))
+                    mousePacketLatch.countDown()
+                    return@thread
+                }
+            }
+        }
+
+        val client = EnetUdpInputClient()
+        try {
+            client.connect(host = "127.0.0.1", port = serverPort)
+            assertTrue("ENet handshake did not complete", verifiedLatch.await(4, TimeUnit.SECONDS))
+            val deadline = System.currentTimeMillis() + 2_000
+            while (!client.state.value.isConnected && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25)
+            }
+            assertTrue("Client did not transition to connected", client.state.value.isConnected)
+
+            val failedBefore = client.state.value.packetsFailed
+            assertTrue(!client.sendBinaryText(""))
+            assertEquals(failedBefore, client.state.value.packetsFailed)
+
+            assertTrue(client.sendBinaryMouseRelative(dx = 15, dy = -20, wheel = 2))
+            assertTrue("Relative mouse datagram not received", mousePacketLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(8, receivedCmd.get())
+            assertEquals(1, receivedChannel.get())
+            val payload = ByteBuffer.wrap(receivedMousePayload.get()!!).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(0x52.toByte(), payload.get(0)) // 'R'
+            assertEquals(2.toByte(), payload.get(1)) // wheel
+            assertEquals(15.toShort(), payload.getShort(2)) // dx
+            assertEquals((-20).toShort(), payload.getShort(4)) // dy
+        } finally {
+            client.release()
+            runCatching { serverSock.close() }
+            serverThread.join(1_000)
+        }
+    }
+
+    @Test
     fun moonlightMediaReceiver_performsRtspControlSetupAndUdpPingBurst() {
         val rtspServer = ServerSocket(0).apply { soTimeout = 5_000 }
         val videoUdpServer = DatagramSocket(0).apply { soTimeout = 5_000 }

@@ -454,6 +454,7 @@ data class StreamConfig(
     val audioBufferMs: Int = 50,
     val enableAudioWithVideo: Boolean = false,
     val vdDesktopMode: Boolean = false,
+    val vdSingleAppMode: Boolean = false,
     val audioDup: Boolean = false,
     val showTouches: Boolean = false,
     val captureOrientationLock: Boolean = false
@@ -601,15 +602,21 @@ data class StreamConfig(
         when (mode) {
             RemoteMode.VIRTUAL_DISPLAY -> {
                 parts += "--new-display=$displaySpec"
-                if (vdDesktopMode) parts += "--vd-desktop-mode"
+                if (vdSingleAppMode) {
+                    parts += "--vd-system-decorations=false"
+                } else if (vdDesktopMode) {
+                    parts += "--vd-desktop-mode"
+                }
                 if (codecArg != null) parts += "--video-codec=$codecArg"
                 if (maxFps > 0) parts += "--max-fps=$maxFps"
                 if (bitrateArg != null) parts += "--video-bit-rate=$bitrateArg"
                 parts += "--mouse=${cursorMode.scrcpyMouseArg}"
+                parts += "--gamepad=uhid"
                 parts += "--audio-codec=${audioCodec.scrcpyArg}"
                 if (audioDup) parts += "--audio-dup"
                 if (captureOrientationLock) parts += "--capture-orientation=@0"
                 if (showTouches) parts += "--show-touches"
+                if (launchAppPackage.isNotBlank()) parts += "--start-app=$launchAppPackage"
                 if (turnScreenOff) parts += "--turn-screen-off"
             }
             RemoteMode.MIRROR -> {

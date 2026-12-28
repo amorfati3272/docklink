@@ -100,7 +100,6 @@ data class ControlScreenCallbacks(
     val onSetShowKeyboardModifiers: (Boolean) -> Unit = {},
     val onSetVolumeKeyClickMode: (VolumeKeyClickMode) -> Unit = {},
     val onSetTrackpadAccelCurve: (TrackpadAccelCurve) -> Unit = {},
-    val onConsumedInitialPane: () -> Unit = {},
     val onConsumedInitialControlMode: () -> Unit = {},
     val onVolumeMouseHandlerChanged: (((keyCode: Int, isDown: Boolean) -> Boolean)?) -> Unit = {},
     val onFullScreenChanged: (fullScreen: Boolean, landscape: Boolean) -> Unit = { _, _ -> },
@@ -113,6 +112,5 @@ data class ControlScreenCallbacks(
     val onScrcpyExpandNotifs: () -> Unit = {},
     val onScrcpyRotate: () -> Unit = {},
     val onScrcpyBackOrWake: (Boolean) -> Unit = {},
-    val onAutoReconnectHid: () -> Unit = {},
-    val onOpenBluetoothSettings: () -> Unit = {}
+    val onAutoReconnectHid: () -> Unit = {}
 )

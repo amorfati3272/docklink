@@ -174,7 +174,7 @@ class DockAppRobolectricTest {
 
         // Merged total: 1 saved profile + 1 unsaved telemetry peer + 1 unsaved discovered Link peer = 3
         composeRule.onNodeWithText("DEVICES (3)").assertIsDisplayed()
-        composeRule.onNodeWithTag("saved_devices_quick_switch_prof_phone-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_device_profile_phone-1").assertIsDisplayed()
         composeRule.onNodeWithTag("link_fleet_refresh_all_btn").assertIsDisplayed()
         // Removed chips must be absent in Saved Devices
         assertEquals(0, composeRule.onAllNodesWithTag("devices_search_all_btn").fetchSemanticsNodes().size)
@@ -189,6 +189,10 @@ class DockAppRobolectricTest {
 
         composeRule.onNodeWithTag("dock_peer_save_${unsavedLinkPeer.id}").performScrollTo().performClick()
         assertEquals(unsavedLinkPeer, savedPeerFromClick)
+
+        // When collapsed, quick device switcher strip appears for 1-tap switching without duplicate rows
+        composeRule.onNodeWithTag("toggle_device_profiles_card").performScrollTo().performClick()
+        composeRule.onNodeWithTag("saved_devices_quick_switch_prof_phone-1").assertIsDisplayed()
     }
 
     @Test
@@ -446,9 +450,7 @@ class DockAppRobolectricTest {
                     onDispatchRemoteDesktopInput = { _, _ -> },
                     onEnableHid = {},
                     onDisconnectHost = {},
-                    onMakeDiscoverable = {},
                     onRefreshHosts = {},
-                    onOpenBluetoothSettings = {},
                     onConnectHost = {},
                     onConnectScrcpyControl = {},
                     onScrcpyExpandNotifs = {},
@@ -466,11 +468,12 @@ class DockAppRobolectricTest {
         composeRule.onNodeWithTag("control_input_chip_sh").performScrollTo().assertIsDisplayed()
 
         // Under ALL, merged solutions cards and Share Input header button are present
-        composeRule.onNodeWithTag("control_open_share_input_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("merged_solution_card_bt").assertIsDisplayed()
         composeRule.onNodeWithTag("merged_solution_card_scp").assertIsDisplayed()
         composeRule.onNodeWithTag("control_scrcpy_connect_chip").assertIsDisplayed()
         composeRule.onNodeWithTag("merged_solution_card_rd").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("control_open_share_input_btn").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("control_open_terminal_btn").performScrollTo().assertIsDisplayed()
     }
 
     @Test

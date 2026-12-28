@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import com.example.core.remotedesktop.ExtraRemoteState
 import com.example.core.vnc.VncConfig
 import com.example.core.vnc.VncSessionState
 import com.example.ui.icons.automirrored.filled.OpenInNew
+import com.example.ui.icons.filled.Download
 import com.example.ui.icons.filled.Language
 import com.example.ui.icons.filled.PowerSettingsNew
 import com.example.ui.theme.MonoTextStyle
@@ -280,11 +282,11 @@ fun StreamMiddleControlDeck(
                 RemoteMode.CHROME_REMOTE -> {
                     ChromeRdSetupCard(
                         isDisabled = RemoteMode.CHROME_REMOTE.id in extraRemoteConfig.disabledProtocols,
+                        routingPreference = extraRemoteConfig.chromeRemoteRouting,
                         onLaunchChromeRemote = onLaunchChromeRemote,
                         onOpenChromeRemoteInBrowser = onOpenChromeRemoteInBrowser,
                         onOpenChromeRemoteStore = onOpenChromeRemoteStore,
-                        onToggleDisabled = { onToggleRemoteAppDisabled(RemoteMode.CHROME_REMOTE) },
-                        onRemoveFromList = { onRemoveRemoteModeFromList(RemoteMode.CHROME_REMOTE) }
+                        onToggleDisabled = { onToggleRemoteAppDisabled(RemoteMode.CHROME_REMOTE) }
                     )
                 }
                 else -> adbControlBar()
@@ -294,52 +296,69 @@ fun StreamMiddleControlDeck(
 }
 
 /**
- * Slim Chrome RD card sitting directly in the middle control slot.
+ * Slim Chrome RD card sitting directly in the middle control slot,
+ * showing built-in web vs external app actions to match the active routing mode.
  */
 @Composable
 fun ChromeRdSetupCard(
     isDisabled: Boolean = false,
+    routingPreference: ClientRoutingPreference = ClientRoutingPreference.EMBEDDED,
     onLaunchChromeRemote: () -> Unit,
     onOpenChromeRemoteInBrowser: () -> Unit,
     onOpenChromeRemoteStore: () -> Unit,
     onToggleDisabled: () -> Unit = {},
-    onRemoveFromList: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isExternal = routingPreference == ClientRoutingPreference.EXTERNAL_APP
     MachinedCard(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isDisabled) {
                 PipelineActionChip(
-                    label = "Enable Chrome RD",
+                    label = stringResource(R.string.chrome_rd_enable_btn),
                     icon = Icons.Filled.PowerSettingsNew,
                     emphasized = true,
                     onClick = onToggleDisabled,
                     testTag = "chrome_rd_enable_btn"
                 )
+            } else if (isExternal) {
+                PipelineActionChip(
+                    label = stringResource(R.string.chrome_rd_open_app_btn),
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    emphasized = true,
+                    onClick = onLaunchChromeRemote,
+                    testTag = "chrome_rd_open_app_chip"
+                )
+                PipelineActionChip(
+                    label = stringResource(R.string.chrome_rd_get_app_btn),
+                    icon = Icons.Filled.Download,
+                    onClick = onOpenChromeRemoteStore,
+                    testTag = "chrome_rd_get_app_chip"
+                )
             } else {
                 PipelineActionChip(
-                    label = "Disable",
-                    icon = Icons.Filled.PowerSettingsNew,
-                    onClick = onToggleDisabled,
-                    testTag = "chrome_rd_disable_btn"
+                    label = stringResource(R.string.chrome_rd_open_browser_btn),
+                    icon = Icons.Filled.Language,
+                    emphasized = true,
+                    onClick = onOpenChromeRemoteInBrowser,
+                    testTag = "chrome_rd_open_web_chip"
+                )
+                PipelineActionChip(
+                    label = stringResource(R.string.chrome_rd_open_app_btn),
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    onClick = onLaunchChromeRemote,
+                    testTag = "chrome_rd_open_app_chip"
                 )
             }
-            PipelineActionChip(
-                label = "Remove",
-                icon = Icons.Filled.Close,
-                destructive = true,
-                onClick = onRemoveFromList,
-                testTag = "chrome_rd_remove_btn"
-            )
         }
     }
 }

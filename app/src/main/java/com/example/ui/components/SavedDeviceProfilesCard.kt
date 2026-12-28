@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import com.example.ui.icons.filled.Computer
 import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.Devices
@@ -37,6 +38,7 @@ import com.example.ui.icons.filled.Tv
 import com.example.ui.icons.filled.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -72,7 +74,6 @@ import com.example.core.model.DeviceProfileMatcher
 import com.example.core.model.DeviceRole
 import com.example.core.model.SavedDeviceProfile
 import com.example.ui.DisplayRecoveryUiState
-import com.example.ui.components.link.DevicesFleetControlsRow
 import com.example.ui.components.link.DiscoveredLinkPeerRow
 import com.example.ui.components.link.FleetDeviceTelemetryRow
 import com.example.ui.theme.MonoTextStyle
@@ -153,6 +154,7 @@ fun SavedDeviceProfilesCard(
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
+    var selectedDeviceFilter by rememberSaveable { mutableStateOf("all") }
     var editingProfile by remember { mutableStateOf<SavedDeviceProfile?>(null) }
     var infoProfile by remember { mutableStateOf<SavedDeviceProfile?>(null) }
     var showMergeDialog by remember { mutableStateOf(false) }
@@ -595,13 +597,34 @@ fun SavedDeviceProfilesCard(
             trailing = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (totalDeviceCount > 0) {
                         TelemetryPill(
                             label = "$liveDeviceCount/$totalDeviceCount LIVE",
                             dotColor = if (liveDeviceCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                         )
+                    }
+                    if (onRefreshFleetTelemetry != null) {
+                        IconButton(
+                            onClick = onRefreshFleetTelemetry,
+                            enabled = !isRefreshingFleetTelemetry,
+                            modifier = Modifier.testTag("link_fleet_refresh_all_btn")
+                        ) {
+                            if (isRefreshingFleetTelemetry) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.link_refresh_all),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     }
                     val chevronRotation by animateFloatAsState(
                         targetValue = if (expanded) 0f else -180f,
@@ -622,8 +645,8 @@ fun SavedDeviceProfilesCard(
             }
         )
 
-        // Quick Device Switcher Strip (Saved & Online Devices — never shows duplicate self ADB entries)
-        if (remoteProfiles.isNotEmpty() || unsavedDiscoveredPeers.isNotEmpty()) {
+        // Compact 1-row Quick Device Switcher only when collapsed (avoids duplicating every device when expanded)
+        if (!expanded && (remoteProfiles.isNotEmpty() || unsavedDiscoveredPeers.isNotEmpty())) {
             val switcherItems = remember(
                 remoteProfiles,
                 unsavedDiscoveredPeers,
@@ -758,6 +781,87 @@ fun SavedDeviceProfilesCard(
             }
         }
 
+        val sortedRemoteProfiles = remember(
+            remoteProfiles,
+            activeProfileIds,
+            isAdbConnected,
+            connectedEndpoint,
+            peerTelemetryByKey,
+            allLinkPeers,
+            linkTransportState.connectedPeer
+        ) {
+            remoteProfiles.sortedWith(
+                compareByDescending<SavedDeviceProfile> { profile ->
+                    val isAdbLive = isAdbConnected && profile.adbHost.isNotBlank() && (
+                        connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||
+                            connectedEndpoint?.substringBefore(":") == profile.adbHost
+                        )
+                    val isLinkLive = linkTransportState.connectedPeer?.let { cp ->
+                        DeviceProfileMatcher.findForLinkPeer(
+                            profiles = listOf(profile),
+                            peerName = cp.name,
+                            address = cp.address,
+                            transportId = cp.transport.id
+                        ) != null
+                    } == true
+                    profile.profileId in activeProfileIds || isAdbLive || isLinkLive
+                }.thenByDescending { profile ->
+                    peerTelemetryByKey[profile.profileId]?.isOnline == true ||
+                        peerTelemetryByKey.values.any {
+                            profile.adbHost.isNotBlank() && it.ipAddress.equals(profile.adbHost, ignoreCase = true) && it.isOnline
+                        }
+                }.thenByDescending { it.lastSeenAtMs }
+            )
+        }
+
+        val presentRoles = remember(sortedRemoteProfiles) {
+            sortedRemoteProfiles.map { it.role }.distinct()
+        }
+        val showFilterBar = sortedRemoteProfiles.size >= 4 || remoteProfiles.size >= 2
+        val effectiveFilter = remember(selectedDeviceFilter, presentRoles, sortedRemoteProfiles.size) {
+            if (sortedRemoteProfiles.size < 4) "all"
+            else if (selectedDeviceFilter == "all" || selectedDeviceFilter == "online" ||
+                presentRoles.any { it.id == selectedDeviceFilter }
+            ) {
+                selectedDeviceFilter
+            } else {
+                "all"
+            }
+        }
+        val filteredRemoteProfiles = remember(
+            sortedRemoteProfiles,
+            effectiveFilter,
+            activeProfileIds,
+            isAdbConnected,
+            connectedEndpoint,
+            peerTelemetryByKey,
+            linkTransportState.connectedPeer
+        ) {
+            when (effectiveFilter) {
+                "all" -> sortedRemoteProfiles
+                "online" -> sortedRemoteProfiles.filter { profile ->
+                    val isAdbLive = isAdbConnected && profile.adbHost.isNotBlank() && (
+                        connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||
+                            connectedEndpoint?.substringBefore(":") == profile.adbHost
+                        )
+                    val isLinkLive = linkTransportState.connectedPeer?.let { cp ->
+                        DeviceProfileMatcher.findForLinkPeer(
+                            profiles = listOf(profile),
+                            peerName = cp.name,
+                            address = cp.address,
+                            transportId = cp.transport.id
+                        ) != null
+                    } == true
+                    val teleOnline = peerTelemetryByKey[profile.profileId]?.isOnline == true ||
+                        peerTelemetryByKey.values.any {
+                            profile.adbHost.isNotBlank() && it.ipAddress.equals(profile.adbHost, ignoreCase = true) && it.isOnline
+                        }
+                    profile.profileId in activeProfileIds || isAdbLive || isLinkLive || teleOnline
+                }
+                else -> sortedRemoteProfiles.filter { it.role.id == effectiveFilter }
+            }
+        }
+
         AnimatedVisibility(
             visible = expanded,
             enter = DockMotion.panelEnter,
@@ -766,21 +870,64 @@ fun SavedDeviceProfilesCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (onRefreshFleetTelemetry != null || profiles.size >= 2) {
-                    DevicesFleetControlsRow(
-                        isRefreshing = isRefreshingFleetTelemetry,
-                        canMergeProfiles = profiles.size >= 2,
-                        showTelemetryToggles = false,
-                        shareTelemetryEnabled = shareTelemetryEnabled,
-                        backgroundTelemetryEnabled = backgroundTelemetryEnabled,
-                        onRefreshAll = onRefreshFleetTelemetry ?: {},
-                        onOpenMergeDialog = { showMergeDialog = true },
-                        onSetShareEnabled = onSetShareTelemetryEnabled ?: {},
-                        onSetBackgroundEnabled = onSetBackgroundTelemetryEnabled ?: {}
-                    )
+                if (showFilterBar) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (sortedRemoteProfiles.size >= 4) {
+                            FilterChip(
+                                selected = effectiveFilter == "all",
+                                onClick = { selectedDeviceFilter = "all" },
+                                label = { Text("${stringResource(R.string.saved_devices_filter_all)} (${sortedRemoteProfiles.size})", maxLines = 1) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("saved_devices_filter_all")
+                            )
+                            if (liveDeviceCount > 0) {
+                                FilterChip(
+                                    selected = effectiveFilter == "online",
+                                    onClick = { selectedDeviceFilter = "online" },
+                                    label = { Text(stringResource(R.string.saved_devices_filter_online), maxLines = 1) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("saved_devices_filter_online")
+                                )
+                            }
+                            if (presentRoles.size >= 2) {
+                                presentRoles.forEach { role ->
+                                    FilterChip(
+                                        selected = effectiveFilter == role.id,
+                                        onClick = { selectedDeviceFilter = role.id },
+                                        leadingIcon = {
+                                            Icon(role.iconVector(), contentDescription = null, modifier = Modifier.size(15.dp))
+                                        },
+                                        label = { Text(role.shortBadge, maxLines = 1) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("saved_devices_filter_${role.id}")
+                                    )
+                                }
+                            }
+                        }
+                        if (remoteProfiles.size >= 2) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { showMergeDialog = true },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.MergeType, contentDescription = null, modifier = Modifier.size(15.dp))
+                                },
+                                label = { Text(stringResource(R.string.saved_devices_merge_short), maxLines = 1) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("saved_devices_merge_chip")
+                            )
+                        }
+                    }
                 }
 
                 // Suggested Merge banner for duplicate or multi-transport connected devices
@@ -940,7 +1087,7 @@ fun SavedDeviceProfilesCard(
                         }
                     }
 
-                    remoteProfiles.forEach { profile ->
+                    filteredRemoteProfiles.forEach { profile ->
                         val isActive = profile.profileId in activeProfileIds
                         val isAdbEndpointActive = isAdbConnected && profile.adbHost.isNotBlank() && (
                             connectedEndpoint == "${profile.adbHost}:${profile.adbPort}" ||

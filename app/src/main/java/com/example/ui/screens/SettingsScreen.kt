@@ -4,32 +4,41 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,8 +49,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.ResolutionLabelStyle
 import com.example.core.model.ResolutionTier
@@ -59,12 +71,14 @@ import com.example.data.DockTileOrientation
 import com.example.data.FreeformDockDeck
 import com.example.data.local.SessionLogEntity
 import com.example.ui.DockUiState
+import com.example.ui.components.DockMotion
 import com.example.ui.components.DockTileCustomizerDialog
 import com.example.ui.components.DockWidgetStoreDialog
 import com.example.ui.components.FreeformDeckEditorDialog
 import com.example.ui.components.OpenSourceLicensesDialog
 import com.example.ui.components.settings.SettingsActivityLogCard
 import com.example.ui.components.settings.SettingsAppearanceCard
+import com.example.ui.components.settings.SettingsCollapsibleSection
 import com.example.ui.components.settings.SettingsDecksCard
 import com.example.ui.components.settings.SettingsHardwareDecodersCard
 import com.example.ui.components.settings.SettingsMaintenanceCard
@@ -72,6 +86,11 @@ import com.example.ui.components.settings.SettingsPowerManagementCard
 import com.example.ui.components.settings.SettingsPrivacySecurityCard
 import com.example.ui.components.settings.SettingsSessionSafetyCard
 import com.example.ui.components.settings.SettingsStreamDefaultsCard
+import com.example.ui.components.settings.SettingsTab
+import com.example.ui.components.settings.SettingsTransportHeader
+import com.example.ui.components.settings.SettingsViewMode
+
+@OptIn(ExperimentalMaterial3Api::class)
 
 @Composable
 fun SettingsScreen(
@@ -83,6 +102,7 @@ fun SettingsScreen(
     onSetAccentPreset: (AppAccentPreset) -> Unit,
     onSetUseDynamicColor: (Boolean) -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
+    onSetBeautifulLoadingBars: (Boolean) -> Unit = {},
     onSetAutoReconnectAdb: (Boolean) -> Unit,
     onSetAutoReconnectHid: (Boolean) -> Unit,
     onSetLowLatencyDecoder: (Boolean) -> Unit,
@@ -147,11 +167,19 @@ fun SettingsScreen(
     }
 
     val listState = rememberLazyListState()
-    var activeTabId by rememberSaveable { mutableStateOf(SettingsTab.ALL.id) }
+    var viewMode by rememberSaveable { mutableStateOf(SettingsViewMode.DECKS) }
+    var activeTabId by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE.id) }
+    var headerDrawerExpanded by rememberSaveable { mutableStateOf(false) }
+    var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
+    var decksExpanded by rememberSaveable { mutableStateOf(false) }
+    var defaultsExpanded by rememberSaveable { mutableStateOf(false) }
+    var powerExpanded by rememberSaveable { mutableStateOf(false) }
+    var privacyExpanded by rememberSaveable { mutableStateOf(false) }
+    var systemExpanded by rememberSaveable { mutableStateOf(false) }
     val activeTab = remember(activeTabId) {
-        SettingsTab.entries.firstOrNull { it.id == activeTabId } ?: SettingsTab.ALL
+        SettingsTab.entries.firstOrNull { it.id == activeTabId } ?: SettingsTab.APPEARANCE
     }
-    LaunchedEffect(activeTabId) {
+    LaunchedEffect(activeTabId, viewMode) {
         listState.scrollToItem(0)
     }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -444,225 +472,400 @@ fun SettingsScreen(
         )
     }
 
-    Box(
+    val appearanceSummary = remember(settings.themeMode, settings.accentPreset, settings.useDynamicColor) {
+        buildList {
+            add(settings.themeMode.label)
+            add(if (settings.useDynamicColor) "Dynamic Color" else settings.accentPreset.label)
+        }.joinToString(" · ")
+    }
+    val activeDeckCount = remember(editingProfile) {
+        DockDeckId.entries.count { editingProfile.isDeckVisible(it) } +
+            editingProfile.freeformDecks.count { it.isVisible }
+    }
+    val decksSummary = remember(editingProfileStyle, activeDeckCount) {
+        "${editingProfileStyle.label} · $activeDeckCount active decks"
+    }
+    val defaultsSummary = remember(
+        settings.defaultResolutionTierId,
+        settings.resolutionLabelStyle,
+        settings.defaultMaxFps,
+        settings.lowLatencyDecoder
+    ) {
+        val tier = ResolutionTier.entries.firstOrNull { it.id == settings.defaultResolutionTierId }
+            ?: ResolutionTier.P1080
+        buildList {
+            add(tier.labelFor(settings.resolutionLabelStyle))
+            add("${settings.defaultMaxFps}fps")
+            if (settings.lowLatencyDecoder) add("Low Latency")
+        }.joinToString(" · ")
+    }
+    val powerSummary = remember(settings.batteryPowerMode, powerBudgetState.summaryLabel, settings.pausePollingInBackground) {
+        buildList {
+            add(powerBudgetState.summaryLabel.ifBlank { settings.batteryPowerMode.label })
+            if (settings.pausePollingInBackground) add("Paused in BG")
+        }.joinToString(" · ")
+    }
+    val privacySummary = remember(settings.shareTelemetryWithPeers, effectiveTrustedPeerCount, effectiveTlsPinCount) {
+        val trustCount = effectiveTrustedPeerCount + effectiveTlsPinCount
+        buildList {
+            add(if (settings.shareTelemetryWithPeers) "Telemetry On" else "Telemetry Off")
+            add(if (trustCount == 1) "1 trusted peer" else "$trustCount trusted peers")
+        }.joinToString(" · ")
+    }
+    val systemSummary = remember(logCount, uiState.hardwareDecoders.size) {
+        buildList {
+            if (uiState.hardwareDecoders.isNotEmpty()) add("${uiState.hardwareDecoders.size} decoders")
+            add(if (logCount == 1) "1 log" else "$logCount logs")
+            add("Backup")
+        }.joinToString(" · ")
+    }
+
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isWideSettings = maxWidth >= 780.dp
+        val settingsMaxWidth = if (isWideSettings) 1160.dp else 680.dp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 860.dp)
+                .widthIn(max = settingsMaxWidth)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    IconButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.testTag("settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to Dock"
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Settings",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Theme, Dock decks, stream defaults, power, privacy & system",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+            SettingsTransportHeader(
+                viewMode = viewMode,
+                activeTab = activeTab,
+                drawerExpanded = headerDrawerExpanded,
+                onDrawerExpandedChange = { headerDrawerExpanded = it },
+                onSelectViewMode = { mode -> viewMode = mode },
+                onNavigateBack = onNavigateBack,
+                onOpenStartupGuide = onOpenStartupGuide,
+                onExportBackup = { exportBackupLauncher.launch("docklink-backup.json") }
+            )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (viewMode == SettingsViewMode.TABS && !isWideSettings) {
+                val selectedTabIndex = SettingsTab.entries.indexOf(activeTab).coerceAtLeast(0)
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = selectedTabIndex,
+                    edgePadding = 12.dp,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary
                 ) {
                     SettingsTab.entries.forEach { tab ->
-                        FilterChip(
-                            selected = activeTab == tab,
+                        val selected = activeTab == tab
+                        Tab(
+                            selected = selected,
                             onClick = { activeTabId = tab.id },
-                            label = { Text(tab.label, maxLines = 1, softWrap = false) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_tab_${tab.id}")
+                            icon = {
+                                Icon(
+                                    imageVector = tab.iconVector(),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = stringResource(tab.labelRes),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier.testTag("settings_tab_${tab.id}")
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
-            LazyColumn(
-                state = listState,
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth()
             ) {
-
-            if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.APPEARANCE) {
-                item(key = "settings_card_appearance") {
-                    SettingsAppearanceCard(
-                        settings = settings,
-                        onSetThemeMode = onSetThemeMode,
-                        onSetAccentPreset = onSetAccentPreset,
-                        onSetUseDynamicColor = onSetUseDynamicColor
-                    )
-                }
-            }
-
-            if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.DECKS) {
-                item(key = "settings_card_decks") {
-                    SettingsDecksCard(
-                        settings = settings,
-                        editingProfileStyle = editingProfileStyle,
-                        editingProfile = editingProfile,
-                        onSelectEditingProfileStyle = { editingProfileStyleName = it.name },
-                        onSetDeckLayoutStyle = onSetDeckLayoutStyle,
-                        onSetDeckHeroBannerStyle = onSetDeckHeroBannerStyle,
-                        onLaunchMultiPhotoPicker = {
-                            heroBannerMultiPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onClearCustomHeroBanner = onClearCustomHeroBanner,
-                        onSetShowLinkDeck = onSetShowLinkDeck,
-                        onSetShowControlDeck = onSetShowControlDeck,
-                        onSetShowStreamDeck = onSetShowStreamDeck,
-                        onSetShowTerminalDeck = onSetShowTerminalDeck,
-                        onSetShowAppsDeck = onSetShowAppsDeck,
-                        onCycleTileOrientation = onCycleTileOrientation,
-                        onCustomizeTile = { customizingDeck = it },
-                        onMoveDeckOrder = onMoveDeckOrder,
-                        onOpenWidgetStore = { showStoreDialog = true },
-                        onOpenNewFreeform = {
-                            editingFreeform = null
-                            showFreeformDialog = true
-                        },
-                        onEditFreeform = { ff ->
-                            editingFreeform = ff
-                            showFreeformDialog = true
-                        },
-                        onSetFreeformDeckVisible = onSetFreeformDeckVisible,
-                        onMoveFreeformDeck = onMoveFreeformDeck,
-                        onDeleteFreeformDeck = { style, id ->
-                            val target = editingProfile.freeformDecks.firstOrNull { it.id == id }
-                            if (target != null) pendingDeleteFreeform = style to target
+                if (isWideSettings && viewMode == SettingsViewMode.TABS) {
+                    Column(
+                        modifier = Modifier
+                            .width(224.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SettingsTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            val accent = tab.accentColor()
+                            Surface(
+                                onClick = { activeTabId = tab.id },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) accent.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accent.copy(alpha = 0.75f)
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("settings_rail_tab_${tab.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (selected) accent.copy(alpha = 0.22f)
+                                                else MaterialTheme.colorScheme.surfaceContainerHigh
+                                            )
+                                    ) {
+                                        Icon(
+                                            imageVector = tab.iconVector(),
+                                            contentDescription = null,
+                                            tint = if (selected) accent
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(tab.labelRes),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
-                    )
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                }
+
+                AnimatedContent(
+                    targetState = if (viewMode == SettingsViewMode.DECKS) null else activeTab,
+                    transitionSpec = { DockMotion.contentSwitch },
+                    label = "settingsDomainContent",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) { currentTab ->
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            horizontal = if (isWideSettings) 16.dp else 12.dp,
+                            vertical = 12.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (currentTab == null || currentTab == SettingsTab.APPEARANCE) {
+                            item(key = "settings_card_appearance") {
+                                SettingsCollapsibleSection(
+                                    title = stringResource(SettingsTab.APPEARANCE.labelRes),
+                                    summary = appearanceSummary,
+                                    icon = SettingsTab.APPEARANCE.iconVector(),
+                                    accentColor = SettingsTab.APPEARANCE.accentColor(),
+                                    expanded = appearanceExpanded,
+                                    alwaysExpanded = currentTab == SettingsTab.APPEARANCE,
+                                    onToggle = { appearanceExpanded = !appearanceExpanded },
+                                    testTag = "settings_section_toggle_appearance"
+                                ) {
+                                    SettingsAppearanceCard(
+                                        settings = settings,
+                                        onSetThemeMode = onSetThemeMode,
+                                        onSetAccentPreset = onSetAccentPreset,
+                                        onSetUseDynamicColor = onSetUseDynamicColor,
+                                        onSetBeautifulLoadingBars = onSetBeautifulLoadingBars
+                                    )
+                                }
+                            }
+                        }
+
+                        if (currentTab == null || currentTab == SettingsTab.DECKS) {
+                            item(key = "settings_card_decks") {
+                                SettingsCollapsibleSection(
+                                    title = stringResource(SettingsTab.DECKS.labelRes),
+                                    summary = decksSummary,
+                                    icon = SettingsTab.DECKS.iconVector(),
+                                    accentColor = SettingsTab.DECKS.accentColor(),
+                                    expanded = decksExpanded,
+                                    alwaysExpanded = currentTab == SettingsTab.DECKS,
+                                    onToggle = { decksExpanded = !decksExpanded },
+                                    testTag = "settings_section_toggle_decks"
+                                ) {
+                                    SettingsDecksCard(
+                                        settings = settings,
+                                        editingProfileStyle = editingProfileStyle,
+                                        editingProfile = editingProfile,
+                                        onSelectEditingProfileStyle = { editingProfileStyleName = it.name },
+                                        onSetDeckLayoutStyle = onSetDeckLayoutStyle,
+                                        onSetDeckHeroBannerStyle = onSetDeckHeroBannerStyle,
+                                        onLaunchMultiPhotoPicker = {
+                                            heroBannerMultiPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        onClearCustomHeroBanner = onClearCustomHeroBanner,
+                                        onSetShowLinkDeck = onSetShowLinkDeck,
+                                        onSetShowControlDeck = onSetShowControlDeck,
+                                        onSetShowStreamDeck = onSetShowStreamDeck,
+                                        onSetShowTerminalDeck = onSetShowTerminalDeck,
+                                        onSetShowAppsDeck = onSetShowAppsDeck,
+                                        onCycleTileOrientation = onCycleTileOrientation,
+                                        onCustomizeTile = { customizingDeck = it },
+                                        onMoveDeckOrder = onMoveDeckOrder,
+                                        onOpenWidgetStore = { showStoreDialog = true },
+                                        onOpenNewFreeform = {
+                                            editingFreeform = null
+                                            showFreeformDialog = true
+                                        },
+                                        onEditFreeform = { ff ->
+                                            editingFreeform = ff
+                                            showFreeformDialog = true
+                                        },
+                                        onSetFreeformDeckVisible = onSetFreeformDeckVisible,
+                                        onMoveFreeformDeck = onMoveFreeformDeck,
+                                        onDeleteFreeformDeck = { style, id ->
+                                            val target = editingProfile.freeformDecks.firstOrNull { it.id == id }
+                                            if (target != null) pendingDeleteFreeform = style to target
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (currentTab == null || currentTab == SettingsTab.DEFAULTS) {
+                            item(key = "settings_card_defaults") {
+                                SettingsCollapsibleSection(
+                                    title = stringResource(SettingsTab.DEFAULTS.labelRes),
+                                    summary = defaultsSummary,
+                                    icon = SettingsTab.DEFAULTS.iconVector(),
+                                    accentColor = SettingsTab.DEFAULTS.accentColor(),
+                                    expanded = defaultsExpanded,
+                                    alwaysExpanded = currentTab == SettingsTab.DEFAULTS,
+                                    onToggle = { defaultsExpanded = !defaultsExpanded },
+                                    testTag = "settings_section_toggle_defaults"
+                                ) {
+                                    SettingsSessionSafetyCard(
+                                        settings = settings,
+                                        onSetKeepScreenOn = onSetKeepScreenOn,
+                                        onSetAutoReconnectAdb = onSetAutoReconnectAdb,
+                                        onSetAutoReconnectHid = onSetAutoReconnectHid
+                                    )
+                                    SettingsStreamDefaultsCard(
+                                        settings = settings,
+                                        onSetLowLatencyDecoder = onSetLowLatencyDecoder,
+                                        onSetResolutionLabelStyle = onSetResolutionLabelStyle,
+                                        onSetDefaultResolutionTier = onSetDefaultResolutionTier,
+                                        onSetDefaultMaxFps = onSetDefaultMaxFps
+                                    )
+                                }
+                            }
+                        }
+
+                        if (currentTab == null || currentTab == SettingsTab.POWER) {
+                            item(key = "settings_card_power") {
+                                SettingsCollapsibleSection(
+                                    title = stringResource(SettingsTab.POWER.labelRes),
+                                    summary = powerSummary,
+                                    icon = SettingsTab.POWER.iconVector(),
+                                    accentColor = SettingsTab.POWER.accentColor(),
+                                    expanded = powerExpanded,
+                                    alwaysExpanded = currentTab == SettingsTab.POWER,
+                                    onToggle = { powerExpanded = !powerExpanded },
+                                    testTag = "settings_section_toggle_power"
+                                ) {
+                                    SettingsPowerManagementCard(
+                                        settings = settings,
+                                        powerBudgetState = powerBudgetState,
+                                        onSetBatteryPowerMode = onSetBatteryPowerMode,
+                                        onSetPowerSubsystemOverrides = onSetPowerSubsystemOverrides,
+                                        onResetPowerSubsystemOverrides = onResetPowerSubsystemOverrides,
+                                        onSetBackgroundTelemetryIntervalMinutes = onSetBackgroundTelemetryIntervalMinutes,
+                                        onSetPausePollingInBackground = onSetPausePollingInBackground,
+                                        onOpenPrivacyTab = {
+                                            viewMode = SettingsViewMode.TABS
+                                            activeTabId = SettingsTab.PRIVACY.id
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (currentTab == null || currentTab == SettingsTab.PRIVACY) {
+                            item(key = "settings_card_privacy") {
+                                SettingsCollapsibleSection(
+                                    title = stringResource(SettingsTab.PRIVACY.labelRes),
+                                    summary = privacySummary,
+                                    icon = SettingsTab.PRIVACY.iconVector(),
+                                    accentColor = SettingsTab.PRIVACY.accentColor(),
+                                    expanded = privacyExpanded,
+                                    alwaysExpanded = currentTab == SettingsTab.PRIVACY,
+                                    onToggle = { privacyExpanded = !privacyExpanded },
+                                    testTag = "settings_section_toggle_privacy"
+                                ) {
+                                    SettingsPrivacySecurityCard(
+                                        settings = settings,
+                                        adbKeyFingerprint = uiState.adbKeyFingerprint,
+                                        trustedPeerCount = effectiveTrustedPeerCount,
+                                        tlsPinCount = effectiveTlsPinCount,
+                                        onSetShareTelemetryWithPeers = onSetShareTelemetryWithPeers,
+                                        onSetBackgroundTelemetryEnabled = onSetBackgroundTelemetryEnabled,
+                                        onSetAllowRemoteAdbShell = { enabled ->
+                                            if (enabled) showEnableRemoteAdbConfirm = true
+                                            else onSetAllowRemoteAdbShell(false)
+                                        },
+                                        onSetAllowDestructiveLinkOps = { enabled ->
+                                            if (enabled) showEnableDestructiveOpsConfirm = true
+                                            else onSetAllowDestructiveLinkOps(false)
+                                        },
+                                        onClearTrustedLinkPeers = { showClearPeersConfirm = true }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (currentTab == null || currentTab == SettingsTab.SYSTEM) {
+                            item(key = "settings_card_system") {
+                                SettingsCollapsibleSection(
+                                    title = stringResource(SettingsTab.SYSTEM.labelRes),
+                                    summary = systemSummary,
+                                    icon = SettingsTab.SYSTEM.iconVector(),
+                                    accentColor = SettingsTab.SYSTEM.accentColor(),
+                                    expanded = systemExpanded,
+                                    alwaysExpanded = currentTab == SettingsTab.SYSTEM,
+                                    onToggle = { systemExpanded = !systemExpanded },
+                                    testTag = "settings_section_toggle_system"
+                                ) {
+                                    SettingsHardwareDecodersCard(uiState = uiState)
+                                    SettingsActivityLogCard(sessionLogs = sessionLogs)
+                                    SettingsMaintenanceCard(
+                                        logCount = logCount,
+                                        onClearLogs = { showClearLogsConfirm = true },
+                                        onRequestReset = { showResetConfirm = true },
+                                        onExportBackup = { exportBackupLauncher.launch("docklink-backup.json") },
+                                        onImportBackup = { showRestoreBackupConfirm = true },
+                                        onOpenStartupGuide = onOpenStartupGuide,
+                                        onOpenLicenses = { showLicensesDialog = true }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
-
-            if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.DEFAULTS) {
-                item(key = "settings_card_session") {
-                    SettingsSessionSafetyCard(
-                        settings = settings,
-                        onSetKeepScreenOn = onSetKeepScreenOn,
-                        onSetAutoReconnectAdb = onSetAutoReconnectAdb,
-                        onSetAutoReconnectHid = onSetAutoReconnectHid
-                    )
-                }
-
-                item(key = "settings_card_stream_defaults") {
-                    SettingsStreamDefaultsCard(
-                        settings = settings,
-                        onSetLowLatencyDecoder = onSetLowLatencyDecoder,
-                        onSetResolutionLabelStyle = onSetResolutionLabelStyle,
-                        onSetDefaultResolutionTier = onSetDefaultResolutionTier,
-                        onSetDefaultMaxFps = onSetDefaultMaxFps
-                    )
-                }
-            }
-
-            if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.POWER) {
-                item(key = "settings_card_power") {
-                    SettingsPowerManagementCard(
-                        settings = settings,
-                        powerBudgetState = powerBudgetState,
-                        onSetBatteryPowerMode = onSetBatteryPowerMode,
-                        onSetPowerSubsystemOverrides = onSetPowerSubsystemOverrides,
-                        onResetPowerSubsystemOverrides = onResetPowerSubsystemOverrides,
-                        onSetBackgroundTelemetryIntervalMinutes = onSetBackgroundTelemetryIntervalMinutes,
-                        onSetPausePollingInBackground = onSetPausePollingInBackground,
-                        onOpenPrivacyTab = { activeTabId = SettingsTab.PRIVACY.id }
-                    )
-                }
-            }
-
-            if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.PRIVACY) {
-                item(key = "settings_card_privacy") {
-                    SettingsPrivacySecurityCard(
-                        settings = settings,
-                        adbKeyFingerprint = uiState.adbKeyFingerprint,
-                        trustedPeerCount = effectiveTrustedPeerCount,
-                        tlsPinCount = effectiveTlsPinCount,
-                        onSetShareTelemetryWithPeers = onSetShareTelemetryWithPeers,
-                        onSetBackgroundTelemetryEnabled = onSetBackgroundTelemetryEnabled,
-                        onSetAllowRemoteAdbShell = { enabled ->
-                            if (enabled) showEnableRemoteAdbConfirm = true
-                            else onSetAllowRemoteAdbShell(false)
-                        },
-                        onSetAllowDestructiveLinkOps = { enabled ->
-                            if (enabled) showEnableDestructiveOpsConfirm = true
-                            else onSetAllowDestructiveLinkOps(false)
-                        },
-                        onClearTrustedLinkPeers = { showClearPeersConfirm = true }
-                    )
-                }
-            }
-
-            if (activeTab == SettingsTab.ALL || activeTab == SettingsTab.SYSTEM) {
-                item(key = "settings_card_decoders") {
-                    SettingsHardwareDecodersCard(uiState = uiState)
-                }
-
-                item(key = "settings_card_logs") {
-                    SettingsActivityLogCard(sessionLogs = sessionLogs)
-                }
-
-                item(key = "settings_card_about") {
-                    SettingsMaintenanceCard(
-                        logCount = logCount,
-                        onClearLogs = { showClearLogsConfirm = true },
-                        onRequestReset = { showResetConfirm = true },
-                        onExportBackup = { exportBackupLauncher.launch("docklink-backup.json") },
-                        onImportBackup = { showRestoreBackupConfirm = true },
-                        onOpenStartupGuide = onOpenStartupGuide,
-                        onOpenLicenses = { showLicensesDialog = true }
-                    )
-                }
-            }
-        }
         }
     }
-}
-
-private enum class SettingsTab(val id: String, val label: String) {
-    ALL("all", "All"),
-    APPEARANCE("appearance", "Appearance"),
-    DECKS("decks", "Dock Decks"),
-    DEFAULTS("defaults", "Stream Defaults"),
-    POWER("power", "Power"),
-    PRIVACY("privacy", "Privacy"),
-    SYSTEM("system", "System & Backup")
 }

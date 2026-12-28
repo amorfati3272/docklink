@@ -119,6 +119,16 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     val powerBudgetState: StateFlow<PowerBudgetState> = powerBudgetManager.state
     val moonlightHostState: StateFlow<com.example.core.moonlight.MoonlightHostState> = moonlightHostServer.state
     val wifiAudioState: StateFlow<com.example.core.link.WifiAudioState> = wifiAudioBridge.state
+    private val remoteSndcpyAudioReceiver = com.example.core.link.RemoteSndcpyAudioReceiver(
+        app = app,
+        scope = viewModelScope,
+        adbClient = adbClient,
+        logEvent = ::logEvent,
+        appendShellOutput = ::appendShellOutput,
+        showBanner = ::showBanner
+    )
+    val remoteSndcpyAudioState: StateFlow<com.example.core.link.RemoteSndcpyAudioState> =
+        remoteSndcpyAudioReceiver.state
     val castReceiverDelegate = CastReceiverDelegate(
         context = app,
         scope = viewModelScope,
@@ -194,6 +204,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                 themeMode = s.themeMode,
                 accentPreset = s.accentPreset,
                 useDynamicColor = s.useDynamicColor,
+                beautifulLoadingBars = s.beautifulLoadingBars,
                 amoledFullScreen = s.amoledFullScreen,
                 keepScreenOn = s.keepScreenOn
             )
@@ -1018,6 +1029,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startWifiAudioReceiver(config: com.example.core.link.WifiAudioConfig) {
+        if (remoteSndcpyAudioState.value.isActive || remoteSndcpyAudioState.value.isStarting) {
+            remoteSndcpyAudioReceiver.stop(silent = true)
+        }
         com.example.core.link.WifiAudioForegroundService.startReceiver(app, config)
         logEvent("WIFI_AUDIO", "Listening on UDP :${config.port}")
         showBanner("Wi-Fi Audio receiver listening on :${config.port}")
@@ -1051,6 +1065,82 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun setWifiAudioDelay(delayMs: Int) = wifiAudioBridge.setDelayMs(delayMs)
 
     fun refreshWifiAudioIp() = wifiAudioBridge.refreshLocalIp()
+
+    fun startConnectedDeviceSoundToHere(targetLabelOverride: String = "") {
+        if (wifiAudioState.value.isActive || wifiAudioState.value.isStarting) {
+            stopWifiAudio()
+        }
+        val peer = linkTransportState.value.connectedPeer
+        val resolvedLabel = targetLabelOverride.trim()
+            .ifBlank { peer?.name?.trim().orEmpty() }
+            .ifBlank { _uiState.value.selectedDevice?.name?.trim().orEmpty() }
+            .ifBlank { adbClient.connectedEndpoint.value?.substringBefore(':').orEmpty() }
+            .ifBlank { "Connected device" }
+
+        remoteSndcpyAudioReceiver.start(
+            targetLabel = resolvedLabel,
+            autoHideWhenIdle = sndcpyRemoteStatus.value.autoHideWhenIdle,
+            ensureAdbConnected = {
+                if (adbClient.isConnected()) {
+                    Result.success(Unit)
+                } else {
+                    val peerHost = peer?.address?.substringBefore(':')?.trim().orEmpty()
+                    val isIpv4OrHost = peerHost.isNotBlank() &&
+                        peerHost.contains('.') &&
+                        !Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$").matches(peerHost)
+                    val devices = savedDevices.value
+                    val candidate = when {
+                        isIpv4OrHost -> devices.firstOrNull { it.host.equals(peerHost, ignoreCase = true) }
+                            ?: TargetDeviceEntity(
+                                name = resolvedLabel,
+                                host = peerHost,
+                                adbPort = 5555,
+                                scrcpyPort = 27183
+                            )
+                        _uiState.value.selectedDevice != null -> _uiState.value.selectedDevice
+                        else -> devices.firstOrNull { it.name.equals(resolvedLabel, ignoreCase = true) }
+                    }
+                    if (candidate == null) {
+                        Result.failure(
+                            IllegalStateException("Connect Wireless ADB to $resolvedLabel to route its sound here")
+                        )
+                    } else {
+                        userRequestedAdbDisconnect = false
+                        val (_, res) = connectWithDynamicPortRecovery(candidate)
+                        if (res.isSuccess && adbClient.isConnected()) {
+                            Result.success(Unit)
+                        } else {
+                            Result.failure(
+                                IllegalStateException(
+                                    "Could not connect Wireless ADB to ${candidate.host} — enable Wireless Debugging on $resolvedLabel or pair in Dock"
+                                )
+                            )
+                        }
+                    }
+                }
+            },
+            onRemoteSndcpyInstalled = { _, _ ->
+                refreshRemoteSndcpyStatus()
+            }
+        )
+    }
+
+    fun stopConnectedDeviceSoundToHere() {
+        remoteSndcpyAudioReceiver.stop()
+    }
+
+    fun setRemoteSndcpyMuted(muted: Boolean) = remoteSndcpyAudioReceiver.setMuted(muted)
+
+    fun setRemoteSndcpyGain(gainPct: Int) = remoteSndcpyAudioReceiver.setGainPct(gainPct)
+
+    fun setRemoteSndcpyDelay(delayMs: Int) = remoteSndcpyAudioReceiver.setDelayMs(delayMs)
+
+    fun selectLinkAudioOutput(route: com.example.core.link.AudioOutputRoute) {
+        if (remoteSndcpyAudioState.value.isActive || remoteSndcpyAudioState.value.isStarting) {
+            remoteSndcpyAudioReceiver.stop(silent = true)
+        }
+        deviceLink.selectAudioOutput(route)
+    }
 
     private fun currentActiveDeviceKey(): String? =
         adbClient.connectedEndpoint.value
@@ -1422,6 +1512,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             physicalPads?.route(null, null)
         }
         scrcpyClient.stopSession()
+        remoteSndcpyAudioReceiver.stop(silent = true)
         viewModelScope.launch(Dispatchers.IO) {
             val shouldRestore = settings.value.restoreOnIntentionalDisconnect &&
                 adbClient.isConnected() &&
@@ -1766,7 +1857,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
                     scrcpyPort = cfg.scrcpyPort
                 )
                 logEvent("ADB", "Auto-connecting ADB to ${candidate.host}:${candidate.adbPort} before starting ${cfg.mode.shortLabel}...")
-                showBanner("Connecting ADB to ${candidate.host}:${candidate.adbPort}...")
+                if (!settings.value.beautifulLoadingBars) {
+                    showBanner("Connecting ADB to ${candidate.host}:${candidate.adbPort}...")
+                }
                 val (resolvedDevice, connectRes) = connectWithDynamicPortRecovery(candidate)
                 connectRes.onSuccess {
                     val endpoint = "${resolvedDevice.host}:${resolvedDevice.adbPort}"
@@ -2153,7 +2246,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         gamepadHid.sendHidGamepadReport(buttonsMask, hat, leftX, leftY, rightX, rightY, leftTrigger, rightTrigger)
         if (scrcpyClient.isInputPassthroughActive() ||
-            (scrcpyClient.telemetry.value.isStreaming && uiState.value.streamConfig.mode == RemoteMode.GAME_MODE)
+            (scrcpyClient.telemetry.value.isStreaming &&
+                (uiState.value.streamConfig.mode == RemoteMode.GAME_MODE ||
+                    uiState.value.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY))
         ) {
             scrcpyClient.forwardHardwareGamepadReport(
                 buttonsMask = buttonsMask,
@@ -2182,7 +2277,9 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             buttonsMask, hat, leftX16, leftY16, rightX16, rightY16, leftTrigger16, rightTrigger16
         )
         if (scrcpyClient.isInputPassthroughActive() ||
-            (scrcpyClient.telemetry.value.isStreaming && uiState.value.streamConfig.mode == RemoteMode.GAME_MODE)
+            (scrcpyClient.telemetry.value.isStreaming &&
+                (uiState.value.streamConfig.mode == RemoteMode.GAME_MODE ||
+                    uiState.value.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY))
         ) {
             scrcpyClient.forwardHardwareGamepadReport(
                 buttonsMask = buttonsMask,
@@ -2430,6 +2527,18 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setUseDynamicColor(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { preferences.setUseDynamicColor(enabled) }
+    }
+
+    fun setBeautifulLoadingBars(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setBeautifulLoadingBars(enabled) }
+    }
+
+    fun setBrowserToolbarAtTop(atTop: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setBrowserToolbarAtTop(atTop) }
+    }
+
+    fun setBrowserCustomBookmarksRaw(raw: String) {
+        viewModelScope.launch(Dispatchers.IO) { preferences.setBrowserCustomBookmarksRaw(raw) }
     }
 
     fun setDefaultResolutionTier(tier: ResolutionTier) {
@@ -3828,6 +3937,34 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
     fun scrcpyRotateDevice() = scrcpyClient.rotateDevice()
     fun scrcpyBackOrWake(pressed: Boolean) = scrcpyClient.sendBackOrScreenOn(pressed)
 
+    fun sendControlScrcpyTouch(action: Int, normX: Float, normY: Float) =
+        scrcpyClient.sendTouchNormalized(action, normX, normY)
+
+    fun sendControlScrcpySwipe(x1: Float, y1: Float, x2: Float, y2: Float) =
+        scrcpyClient.sendSwipeNormalized(x1, y1, x2, y2)
+
+    fun sendControlScrcpyKey(keyCode: Int) {
+        scrcpyClient.sendKeyEvent(keyCode)
+        logEvent("SCRCPY", "Sent keyevent $keyCode")
+    }
+
+    fun sendControlScrcpyKeyWithMeta(keyCode: Int, metaState: Int) {
+        if (metaState == 0) {
+            sendControlScrcpyKey(keyCode)
+        } else {
+            scrcpyClient.sendKeyEventWithMeta(keyCode, metaState)
+            logEvent("SCRCPY", "Sent keyevent $keyCode (meta=$metaState)")
+        }
+    }
+
+    fun sendControlScrcpyKeyAction(keyCode: Int, pressed: Boolean) =
+        scrcpyClient.sendKeyAction(keyCode, pressed)
+
+    fun sendControlScrcpyText(text: String) {
+        scrcpyClient.sendText(text)
+        logEvent("SCRCPY", "Sent text input")
+    }
+
     fun autoReconnectHidIfIdle() {
         bluetoothHidController.autoReconnectLastHostIfIdle()
     }
@@ -4068,6 +4205,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         scrcpyClient.attachSurface(null)
         moonlightSessionClient.attachSurface(null)
         scrcpyClient.stopSession()
+        remoteSndcpyAudioReceiver.release()
         shizukuBridge.release()
         moonlightSessionClient.release()
         vncSessionClient.release()

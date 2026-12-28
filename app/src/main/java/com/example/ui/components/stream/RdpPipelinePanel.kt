@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -15,8 +16,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,6 +94,7 @@ fun RdpPipelinePanel(
     val clipboard = LocalClipboardManager.current
     var editingRoute by rememberSaveable { mutableStateOf<String?>(null) }
     var hostDraft by rememberSaveable { mutableStateOf("") }
+    var hasTappedFindHost by rememberSaveable { mutableStateOf(false) }
 
     val effectiveLan = rdpConfig.lanHost.ifBlank { fallbackLanIp }
     val effectiveTn = rdpConfig.tailnetHost.ifBlank { fallbackTailnetIp }
@@ -108,103 +108,58 @@ fun RdpPipelinePanel(
             .animateContentSize(animationSpec = DockMotion.sizeSpring),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // Rows 1-2: Client routing + merged LAN/Tailnet/WireGuard route chips + actions
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        // Single scrollable row: Find Host (+ Host after tap) + discovered hosts + optional routing + actions + Copy xfreerdp
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Row 1: Client Routing Chip + Merged IP Route Chips (embedded mode only)
-            if (showRoutingChips || !preferExternal) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (showRoutingChips) {
-                        PipelineRoutingChips(
-                            selected = routingPreference,
-                            onSelect = onSetRoutingPreference,
-                            testTagPrefix = "rdp_routing",
-                            embeddedLabel = "RDP",
-                            externalLabel = "RDP"
-                        )
-                        if (!preferExternal) ChipGroupSeparator()
-                    }
-                    if (!preferExternal) {
-                        FindHostActionChip(
-                            isScanning = isScanningHosts,
-                            onScan = onScanHosts,
-                            testTag = "rdp_find_host_btn"
-                        )
-                        RdpHostRoute.entries.forEach { route ->
-                            val chipIp = when (route) {
-                                RdpHostRoute.AUTO -> ""
-                                RdpHostRoute.LAN -> effectiveLan
-                                RdpHostRoute.TAILNET -> effectiveTn
-                                RdpHostRoute.WIREGUARD -> effectiveWg
-                            }
-                            val isEditingThis = editingRoute == route.id
-                            val selected = rdpConfig.hostRoute == route || isEditingThis
-                            val labelText = if (chipIp.isNotBlank() && route != RdpHostRoute.AUTO) {
-                                "${route.label} · $chipIp"
+            if (!preferExternal) {
+                FindHostActionChip(
+                    isScanning = isScanningHosts,
+                    onScan = {
+                        hasTappedFindHost = true
+                        onScanHosts()
+                    },
+                    testTag = "rdp_find_host_btn"
+                )
+                if (hasTappedFindHost || discoveredHosts.isNotEmpty()) {
+                    AddHostActionChip(
+                        selected = editingRoute != null,
+                        onClick = {
+                            if (editingRoute != null) {
+                                editingRoute = null
                             } else {
-                                route.label
+                                hostDraft = effectiveLan
+                                editingRoute = RdpHostRoute.LAN.id
                             }
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    if (route == RdpHostRoute.AUTO) {
-                                        onUpdateConfig { it.copy(hostRoute = route) }
-                                        editingRoute = null
-                                    } else {
-                                        val wasSelected = rdpConfig.hostRoute == route
-                                        onUpdateConfig { it.copy(hostRoute = route) }
-                                        if (wasSelected || chipIp.isBlank()) {
-                                            if (editingRoute == route.id) {
-                                                editingRoute = null
-                                            } else {
-                                                hostDraft = chipIp
-                                                editingRoute = route.id
-                                            }
-                                        } else {
-                                            editingRoute = null
-                                        }
-                                    }
-                                },
-                                trailingIcon = if (route != RdpHostRoute.AUTO) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.Edit,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                } else null,
-                                label = {
-                                    Text(
-                                        text = labelText,
-                                        style = MonoTextStyle,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier.testTag("rdp_route_${route.id}")
-                            )
-                        }
-                    }
+                        },
+                        testTag = "rdp_add_host_chip"
+                    )
                 }
+                InlineDiscoveredHostChips(
+                    hosts = discoveredHosts,
+                    activeHost = effectiveLan,
+                    onSelectHost = onSelectDiscoveredHost,
+                    testTagPrefix = "rdp_discovered_host"
+                )
             }
-
-            // Row 2: Client Action (+ Copy xfreerdp + Ping in embedded mode only)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (showRoutingChips) {
+                if (!preferExternal) ChipGroupSeparator()
+                PipelineRoutingChips(
+                    selected = routingPreference,
+                    onSelect = onSetRoutingPreference,
+                    testTagPrefix = "rdp_routing",
+                    embeddedLabel = "RDP",
+                    externalLabel = "RDP"
+                )
+            }
+            if (!preferExternal || showRoutingChips) {
+                ChipGroupSeparator()
+            }
                 if (preferExternal) {
                     if (showRoutingChips) {
                         PipelineActionChip(
@@ -226,7 +181,7 @@ fun RdpPipelinePanel(
                     }
                 } else if (!moduleState.isReady) {
                     PipelineActionChip(
-                        label = "Enable RDP",
+                        label = stringResource(R.string.action_enable_rdp),
                         icon = Icons.Filled.Download,
                         emphasized = true,
                         enabled = !moduleState.isInstalling,
@@ -287,63 +242,7 @@ fun RdpPipelinePanel(
                         },
                         testTag = "rdp_copy_cmd_btn"
                     )
-
-                    FilterChip(
-                        selected = false,
-                        enabled = !rdpState.isProbing && resolvedHost.isNotBlank(),
-                        onClick = onProbeHost,
-                        leadingIcon = {
-                            if (rdpState.isProbing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = stringResource(R.string.action_refresh),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        },
-                        label = {
-                            Text(
-                                text = "Ping :${rdpConfig.port}",
-                                style = MonoTextStyle,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        },
-                        modifier = Modifier.testTag("rdp_probe_btn")
-                    )
                 }
-
-                ChipGroupSeparator()
-                if (moduleState.isReady) {
-                    PipelineActionChip(
-                        label = "Disable",
-                        icon = Icons.Filled.PowerSettingsNew,
-                        onClick = onDisableModule,
-                        testTag = "rdp_disable_module_btn"
-                    )
-                }
-                PipelineActionChip(
-                    label = "Remove",
-                    icon = Icons.Filled.Close,
-                    destructive = true,
-                    onClick = onRemoveFromList,
-                    testTag = "rdp_remove_mode_btn"
-                )
-            }
-        }
-
-        if (!preferExternal) {
-            DiscoveredHostsStrip(
-                hosts = discoveredHosts,
-                activeHost = effectiveLan,
-                onSelectHost = onSelectDiscoveredHost,
-                testTagPrefix = "rdp_discovered_host"
-            )
         }
 
         if (moduleState.isInstalling) {
@@ -465,129 +364,39 @@ fun FreeRdpDisplaySettingsSection(
         exit = DockMotion.panelExit,
         modifier = modifier
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        // Only settings actively wired into the embedded pure-Kotlin RDP client
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Row 1: Color Depth + GFX/AVC444, Resize, ClearType, Multi-Mon
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RdpColorDepth.entries.forEach { depth ->
-                    FilterChip(
-                        selected = rdpConfig.colorDepth == depth,
-                        onClick = { onUpdateConfig { it.copy(colorDepth = depth) } },
-                        label = { Text(depth.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("rdp_depth_${depth.id}")
-                    )
-                }
-                ChipGroupSeparator()
-                PipelineFeatureChip(
-                    selected = rdpConfig.gfxRemoteFx,
-                    label = "GFX/AVC444",
-                    icon = Icons.Filled.Speed,
-                    onClick = { onUpdateConfig { it.copy(gfxRemoteFx = !it.gfxRemoteFx) } },
-                    testTag = "rdp_feat_gfx"
-                )
-                PipelineFeatureChip(
-                    selected = rdpConfig.dynamicResize,
-                    label = "Resize",
-                    icon = Icons.Filled.Monitor,
-                    onClick = { onUpdateConfig { it.copy(dynamicResize = !it.dynamicResize) } },
-                    testTag = "rdp_feat_resize"
-                )
-                PipelineFeatureChip(
-                    selected = rdpConfig.fontSmoothing,
-                    label = "ClearType",
-                    icon = Icons.Filled.Tune,
-                    onClick = { onUpdateConfig { it.copy(fontSmoothing = !it.fontSmoothing) } },
-                    testTag = "rdp_feat_cleartype"
-                )
-                PipelineFeatureChip(
-                    selected = rdpConfig.multiMonitor,
-                    label = "Multi-Mon",
-                    icon = Icons.Filled.Monitor,
-                    onClick = { onUpdateConfig { it.copy(multiMonitor = !it.multiMonitor) } },
-                    testTag = "rdp_feat_multimon"
+            RdpColorDepth.entries.forEach { depth ->
+                FilterChip(
+                    selected = rdpConfig.colorDepth == depth,
+                    onClick = { onUpdateConfig { it.copy(colorDepth = depth) } },
+                    label = { Text(depth.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("rdp_depth_${depth.id}")
                 )
             }
-
-            // Row 2: Audio Mode + Clipboard, Drives, Mic Redirection
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RdpAudioMode.entries.forEach { audio ->
-                    FilterChip(
-                        selected = rdpConfig.audioMode == audio,
-                        onClick = { onUpdateConfig { it.copy(audioMode = audio) } },
-                        label = { Text(audio.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("rdp_audio_${audio.id}")
-                    )
-                }
-                ChipGroupSeparator()
-                PipelineFeatureChip(
-                    selected = rdpConfig.clipboardSync,
-                    label = "Clipboard",
-                    icon = Icons.Filled.Tune,
-                    onClick = { onUpdateConfig { it.copy(clipboardSync = !it.clipboardSync) } },
-                    testTag = "rdp_feat_clipboard"
-                )
-                PipelineFeatureChip(
-                    selected = rdpConfig.driveRedirect,
-                    label = "Drives",
-                    icon = Icons.Filled.Storage,
-                    onClick = { onUpdateConfig { it.copy(driveRedirect = !it.driveRedirect) } },
-                    testTag = "rdp_feat_drives"
-                )
-                PipelineFeatureChip(
-                    selected = rdpConfig.micRedirect,
-                    label = "Mic",
-                    icon = Icons.Filled.Mic,
-                    onClick = { onUpdateConfig { it.copy(micRedirect = !it.micRedirect) } },
-                    testTag = "rdp_feat_mic"
+            ChipGroupSeparator()
+            RdpSecurityMode.entries.forEach { sec ->
+                FilterChip(
+                    selected = rdpConfig.securityMode == sec,
+                    onClick = { onUpdateConfig { it.copy(securityMode = sec) } },
+                    label = { Text(sec.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("rdp_sec_${sec.id}")
                 )
             }
-
-            // Row 3: Security Negotiation Mode + Trust Cert & Compression
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RdpSecurityMode.entries.forEach { sec ->
-                    FilterChip(
-                        selected = rdpConfig.securityMode == sec,
-                        onClick = { onUpdateConfig { it.copy(securityMode = sec) } },
-                        label = { Text(sec.label, style = MonoTextStyle, maxLines = 1, softWrap = false) },
-                        modifier = Modifier.testTag("rdp_sec_${sec.id}")
-                    )
-                }
-                ChipGroupSeparator()
-                PipelineFeatureChip(
-                    selected = rdpConfig.ignoreCertErrors,
-                    label = "Ignore cert (export only)",
-                    icon = Icons.Filled.Security,
-                    onClick = { onUpdateConfig { it.copy(ignoreCertErrors = !it.ignoreCertErrors) } },
-                    testTag = "rdp_feat_trust_cert"
-                )
-                PipelineFeatureChip(
-                    selected = rdpConfig.compression,
-                    label = "Compress",
-                    icon = Icons.Filled.Tune,
-                    onClick = { onUpdateConfig { it.copy(compression = !it.compression) } },
-                    testTag = "rdp_feat_compression"
-                )
-            }
+            ChipGroupSeparator()
+            PipelineFeatureChip(
+                selected = rdpConfig.ignoreCertErrors,
+                label = "Ignore cert",
+                icon = Icons.Filled.Security,
+                onClick = { onUpdateConfig { it.copy(ignoreCertErrors = !it.ignoreCertErrors) } },
+                testTag = "rdp_feat_trust_cert"
+            )
         }
     }
 }

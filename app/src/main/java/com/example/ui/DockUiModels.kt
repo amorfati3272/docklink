@@ -78,6 +78,7 @@ data class AppearanceSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val accentPreset: AppAccentPreset = AppAccentPreset.DUCKLING,
     val useDynamicColor: Boolean = false,
+    val beautifulLoadingBars: Boolean = true,
     val amoledFullScreen: Boolean = false,
     val keepScreenOn: Boolean = true
 )

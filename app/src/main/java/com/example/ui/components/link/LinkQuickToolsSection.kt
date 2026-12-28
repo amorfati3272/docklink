@@ -109,6 +109,7 @@ fun LinkQuickToolsSection(
     onLockRemoteScreen: () -> Unit,
     isPrivilegedShellActive: Boolean = false,
     isControllingLocalDevice: Boolean = true,
+    isDirectPeerConnected: Boolean = false,
     targetDeviceName: String? = null,
     targetSdkInt: Int = 0,
     isTvTarget: Boolean = false,
@@ -118,6 +119,7 @@ fun LinkQuickToolsSection(
     onPushClipboard: () -> Unit = {},
     onPullClipboard: () -> Unit = {},
     onOpenUrlOnTarget: (String) -> Unit = {},
+    onOpenUrlOnTargetWithResult: ((String, () -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -129,27 +131,50 @@ fun LinkQuickToolsSection(
             }.getOrDefault(true)
         } else true
     }
+    val effectiveSdkInt = if (!isControllingLocalDevice && targetSdkInt > 0) targetSdkInt else Build.VERSION.SDK_INT
     val compatibilityReport = remember(
         context,
         isPrivilegedShellActive,
         showWriteSettingsHint,
-        isControllingLocalDevice
+        isControllingLocalDevice,
+        isDirectPeerConnected,
+        effectiveSdkInt,
+        targetSdkInt
     ) {
-        val canWrite = runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
-        val hasDnd = runCatching {
-            (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
-                ?.isNotificationPolicyAccessGranted == true
-        }.getOrDefault(false)
-        val hasBtConnect = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || runCatching {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
-                PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
+        val canWrite = if (isControllingLocalDevice) {
+            runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
+        } else {
+            false
+        }
+        val hasDnd = if (isControllingLocalDevice) {
+            runCatching {
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                    ?.isNotificationPolicyAccessGranted == true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        val hasBtConnect = if (isControllingLocalDevice) {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S || runCatching {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+                    PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
+        } else {
+            effectiveSdkInt < Build.VERSION_CODES.S
+        }
         LinkAndroidCompatibilityResolver.resolveForDevice(
+            sdkInt = effectiveSdkInt,
+            releaseLabel = if (!isControllingLocalDevice && targetSdkInt > 0) {
+                "API $targetSdkInt"
+            } else {
+                Build.VERSION.RELEASE ?: effectiveSdkInt.toString()
+            },
             privilegedShellActive = isPrivilegedShellActive,
             canWriteSettings = canWrite,
             hasDndPolicyAccess = hasDnd,
             hasBluetoothConnect = hasBtConnect,
-            isControllingLocalDevice = isControllingLocalDevice
+            isControllingLocalDevice = isControllingLocalDevice,
+            isDirectPeerConnected = isDirectPeerConnected
         )
     }
     Column(
@@ -231,7 +256,8 @@ fun LinkQuickToolsSection(
             onToggleShuffle = onToggleShuffle,
             onCycleRepeat = onCycleRepeat,
             onSelectMediaApp = onSelectMediaApp,
-            onTogglePinMediaApp = onTogglePinMediaApp
+            onTogglePinMediaApp = onTogglePinMediaApp,
+            showQuantizedSeekHint = !isDirectPeerConnected && !isControllingLocalDevice
         )
 
         LinkQuickBrightnessCard(
@@ -255,7 +281,10 @@ fun LinkQuickToolsSection(
             )
         }
 
-        LinkOpenUrlCard(onOpenUrlOnTarget = onOpenUrlOnTarget)
+        LinkOpenUrlCard(
+            onOpenUrlOnTarget = onOpenUrlOnTarget,
+            onOpenUrlOnTargetWithResult = onOpenUrlOnTargetWithResult
+        )
 
         LinkAndroidSupportMatrixCard(
             report = compatibilityReport,
@@ -514,9 +543,10 @@ internal fun LinkAndroidSupportMatrixCard(
     val grantedContainer = MaterialTheme.colorScheme.secondaryContainer
     val summaryText = if (isControllingLocalDevice) {
         "Android ${report.releaseLabel} (API ${report.sdkInt}) · ${report.grantedReadyCount}/${report.features.size} Ready"
+    } else if (targetSdkInt > 0) {
+        "Target API $targetSdkInt · ${report.grantedReadyCount}/${report.features.size} Ready"
     } else {
-        val sdkPart = if (targetSdkInt > 0) "Target API $targetSdkInt · " else ""
-        "${sdkPart}Controller API ${report.sdkInt} · ${report.grantedReadyCount}/${report.features.size} Ready"
+        "Estimated from API ${report.sdkInt} · ${report.grantedReadyCount}/${report.features.size} Ready"
     }
 
     CollapsibleLinkCard(
@@ -548,8 +578,8 @@ internal fun LinkAndroidSupportMatrixCard(
                         "This device: Android ${report.releaseLabel} (API ${report.sdkInt})"
                     } else {
                         val name = targetDeviceName?.takeIf { it.isNotBlank() } ?: "Remote device"
-                        val remoteSdk = if (targetSdkInt > 0) "Remote API $targetSdkInt · " else ""
-                        "Target: $name ($remoteSdk${report.grantedReadyCount}/${report.features.size} Ready)"
+                        val remoteSdk = if (targetSdkInt > 0) "API $targetSdkInt" else "target permissions unknown"
+                        "Target: $name ($remoteSdk · ${report.grantedReadyCount}/${report.features.size} Ready)"
                     }
                     Text(
                         text = headerText,
@@ -911,9 +941,20 @@ internal fun LinkClipboardCard(
 
 @Composable
 internal fun LinkOpenUrlCard(
-    onOpenUrlOnTarget: (String) -> Unit
+    onOpenUrlOnTarget: (String) -> Unit,
+    onOpenUrlOnTargetWithResult: ((String, () -> Unit) -> Unit)? = null
 ) {
     var urlDraft by rememberSaveable { mutableStateOf("") }
+    val submitUrl = {
+        val candidate = urlDraft.trim()
+        if (candidate.isNotBlank()) {
+            if (onOpenUrlOnTargetWithResult != null) {
+                onOpenUrlOnTargetWithResult(candidate) { urlDraft = "" }
+            } else {
+                onOpenUrlOnTarget(candidate)
+            }
+        }
+    }
 
     CollapsibleLinkCard(
         title = "Open URL on Target Browser",
@@ -944,24 +985,14 @@ internal fun LinkOpenUrlCard(
                     imeAction = ImeAction.Send
                 ),
                 keyboardActions = KeyboardActions(
-                    onSend = {
-                        if (urlDraft.isNotBlank()) {
-                            onOpenUrlOnTarget(urlDraft)
-                            urlDraft = ""
-                        }
-                    }
+                    onSend = { submitUrl() }
                 ),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("link_quick_url_input")
             )
             Button(
-                onClick = {
-                    if (urlDraft.isNotBlank()) {
-                        onOpenUrlOnTarget(urlDraft)
-                        urlDraft = ""
-                    }
-                },
+                onClick = { submitUrl() },
                 enabled = urlDraft.trim().isNotBlank(),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 modifier = Modifier

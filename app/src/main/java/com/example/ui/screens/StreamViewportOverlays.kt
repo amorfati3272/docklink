@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -292,86 +293,26 @@ internal fun ViewportConnectionStageCues(
     activeIndex: Int,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "stage_pulse")
-    val pulseAlpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "stage_pulse_alpha"
-    )
-    var dots by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(450L)
-            dots = (dots + 1) % 3
-        }
-    }
-
-    Row(
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         modifier = modifier
             .widthIn(max = 360.dp)
-            .clip(RoundedCornerShape(99.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f))
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .testTag("viewport_connection_stage_cues"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+            .fillMaxWidth()
+            .testTag("viewport_connection_stage_cues")
     ) {
-        stages.forEachIndexed { idx, label ->
-            val isCompleted = idx < activeIndex
-            val isActive = idx == activeIndex
-            val dotColor by animateColorAsState(
-                targetValue = when {
-                    isCompleted -> MaterialTheme.colorScheme.secondary
-                    isActive -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.outlineVariant
-                },
-                label = "stage_dot_color_$idx"
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            com.example.ui.components.common.DockStepProgressBar(
+                steps = stages,
+                activeStepIndex = activeIndex,
+                showLabels = true,
+                compact = true
             )
-            val textColor by animateColorAsState(
-                targetValue = when {
-                    isCompleted -> MaterialTheme.colorScheme.onSurface
-                    isActive -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                },
-                label = "stage_text_color_$idx"
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .alpha(if (isActive) pulseAlpha else 1f)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Text(
-                    text = if (isActive) "$label${".".repeat(dots + 1)}" else label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                    color = textColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-            if (idx < stages.lastIndex) {
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .width(14.dp)
-                        .height(1.5.dp)
-                        .background(
-                            if (idx < activeIndex) MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        )
-                )
-                Spacer(Modifier.width(8.dp))
-            }
         }
     }
 }

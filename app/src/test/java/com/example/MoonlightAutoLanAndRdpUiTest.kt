@@ -78,14 +78,18 @@ class MoonlightAutoLanAndRdpUiTest {
             }
         }
 
-        // Top-level LAN chip is merged inside Auto
+        // Auto, Tailnet, WireGuard, Disable, Remove, LAN IP, and Ping chips are removed from the strip
+        assertEquals(0, composeRule.onAllNodesWithTag("moonlight_route_auto").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("moonlight_route_tailnet").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("moonlight_route_wireguard").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("moonlight_disable_module_btn").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("moonlight_remove_mode_btn").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("moonlight_auto_lan_ip_chip").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("moonlight_route_auto").performClick()
+        assertEquals(0, composeRule.onAllNodesWithTag("moonlight_probe_host_btn").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("moonlight_add_host_chip").fetchSemanticsNodes().size)
 
-        composeRule.onNodeWithTag("moonlight_auto_lan_ip_chip").assertIsDisplayed()
-        composeRule.onNodeWithTag("moonlight_route_lan").assertIsDisplayed()
-        composeRule.onNodeWithTag("moonlight_auto_lan_ip_chip").performClick()
-        composeRule.onNodeWithTag("moonlight_host_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("moonlight_find_host_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("moonlight_add_host_chip").assertIsDisplayed()
     }
 
     @Test

@@ -91,6 +91,9 @@ import com.example.ui.icons.filled.TouchApp
 import com.example.ui.icons.filled.Touchpad
 import com.example.ui.icons.filled.Tune
 import com.example.ui.icons.filled.ViewCarousel
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -284,6 +287,9 @@ internal fun StreamViewportCard(
     freeRdpRoutingPreference: ClientRoutingPreference = ClientRoutingPreference.AUTO_PREFER_APP,
     onProbeFreeRdpHost: () -> Unit = {},
     onUpdateFreeRdpConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit = {},
+    onUpdateSunshineHost: (String) -> Unit = {},
+    onUpdateMoonlightVPlusConfig: ((MoonlightVPlusConfig) -> MoonlightVPlusConfig) -> Unit = {},
+    onUpdateExtraRemoteConfig: ((ExtraRemoteConfig) -> ExtraRemoteConfig) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var quickOverlayOpen by remember { mutableStateOf(false) }
@@ -556,6 +562,11 @@ internal fun StreamViewportCard(
                 uiState.streamConfig.mode == RemoteMode.MIC_AUDIO ||
                 isDeskflowKvmStreaming ||
                 (isSteamLinkClientStreaming && !isSteamLinkVideoLive)
+            val hasStandbyEditor = showStandby && (
+                (uiState.streamConfig.mode == RemoteMode.RDP && freeRdpRoutingPreference != ClientRoutingPreference.EXTERNAL_APP && freeRdpSessionState.needsCredentials) ||
+                    (uiState.streamConfig.mode == RemoteMode.VNC && vncRoutingPreference != ClientRoutingPreference.EXTERNAL_APP && vncSessionState.needsPassword) ||
+                    (uiState.streamConfig.mode == RemoteMode.MOONLIGHT && moonlightSessionState.activePairPin != null)
+                )
             val viewportBoxModifier = when {
                 fillViewportHeight -> Modifier
                     .fillMaxWidth()
@@ -563,9 +574,12 @@ internal fun StreamViewportCard(
                 !showStandby && isVideoMode -> Modifier
                     .fillMaxWidth()
                     .aspectRatio(if (topBarHidden) 16f / 9.2f else 16f / 10f)
+                hasStandbyEditor -> Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 248.dp)
                 else -> Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 240.dp)
+                    .height(248.dp)
             }
             Box(
                 modifier = viewportBoxModifier
@@ -664,7 +678,12 @@ internal fun StreamViewportCard(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        com.example.ui.components.common.DockStepProgressBar(
+                            steps = listOf("Connect", "Auth", "Desktop"),
+                            activeStepIndex = 2,
+                            compact = true,
+                            modifier = Modifier.widthIn(max = 280.dp)
+                        )
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = vncSessionState.statusDetail.ifBlank { "Receiving VNC desktop framebuffer…" },
@@ -738,7 +757,12 @@ internal fun StreamViewportCard(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        com.example.ui.components.common.DockStepProgressBar(
+                            steps = listOf("Connect", "Auth", "Desktop"),
+                            activeStepIndex = 2,
+                            compact = true,
+                            modifier = Modifier.widthIn(max = 280.dp)
+                        )
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = freeRdpSessionState.statusDetail.ifBlank { "Receiving RDP desktop graphics…" },
@@ -1054,15 +1078,15 @@ internal fun StreamViewportCard(
                                 Spacer(Modifier.width(8.dp))
                                 TelemetryPill(
                                     label = when {
-                                        preferExternalApp -> "EXTERNAL"
+                                        preferExternalApp -> stringResource(R.string.status_external)
                                         moonlightSessionState.activePairPin != null ->
                                             "PIN ${moonlightSessionState.activePairPin}"
-                                        moonlightSessionState.isStreaming -> "STREAMING"
-                                        moonlightSessionState.isConnected -> "CONNECTED"
-                                        moonlightSessionState.isConnecting -> "CONNECTING"
-                                        isHostPaired -> "PAIRED"
-                                        probeMatchesHost && info?.isPaired == false -> "UNPAIRED"
-                                        else -> "STANDBY"
+                                        moonlightSessionState.isStreaming -> stringResource(R.string.status_streaming)
+                                        moonlightSessionState.isConnected -> stringResource(R.string.status_connected_caps)
+                                        moonlightSessionState.isConnecting -> stringResource(R.string.status_connecting_caps)
+                                        isHostPaired -> stringResource(R.string.status_paired)
+                                        probeMatchesHost && info?.isPaired == false -> stringResource(R.string.status_unpaired)
+                                        else -> stringResource(R.string.status_standby)
                                     },
                                     dotColor = when {
                                         preferExternalApp -> MaterialTheme.colorScheme.secondary
@@ -1078,7 +1102,6 @@ internal fun StreamViewportCard(
 
                             Spacer(Modifier.height(4.dp))
                             val specSummary = buildString {
-                                if (activeHost.isNotBlank()) append("$routeLabel · $activeHost  •  ")
                                 append("${uiState.streamConfig.width}×${uiState.streamConfig.height}")
                                 append(" · ${StreamConfig.formatFpsLabel(uiState.streamConfig.maxFps)}")
                                 append(" · ${moonlightVPlusConfig.preferredCodec.label}")
@@ -1292,7 +1315,7 @@ internal fun StreamViewportCard(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (activeRdpHost.isNotBlank()) {
+                            if (preferExternalRdp && activeRdpHost.isNotBlank()) {
                                 Spacer(Modifier.height(6.dp))
                                 TelemetryPill(
                                     label = "${freeRdpConfig.hostRoute.label}: $activeRdpHost:${freeRdpConfig.port}",
@@ -1360,48 +1383,29 @@ internal fun StreamViewportCard(
                                         }
                                     }
                                 }
-                            } else if (!preferExternalRdp && activeRdpHost.isNotBlank()) {
+                            } else if (!preferExternalRdp) {
                                 Spacer(Modifier.height(6.dp))
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                OutlinedButton(
+                                    onClick = {
+                                        standbyUserDraft = freeRdpConfig.username
+                                        standbyDomainDraft = freeRdpConfig.domain
+                                        standbyPassDraft = freeRdpConfig.password
+                                        standbyCredsOpen = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_rdp_standby_creds_btn")
                                 ) {
-                                    OutlinedButton(
-                                        onClick = onProbeFreeRdpHost,
-                                        enabled = !freeRdpSessionState.isProbing,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("stream_rdp_standby_ping_btn")
-                                    ) {
-                                        Text(
-                                            text = if (freeRdpSessionState.isProbing) "Pinging…" else "Ping :${freeRdpConfig.port}",
-                                            style = MonoTextStyle,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            standbyUserDraft = freeRdpConfig.username
-                                            standbyDomainDraft = freeRdpConfig.domain
-                                            standbyPassDraft = freeRdpConfig.password
-                                            standbyCredsOpen = true
+                                    Text(
+                                        text = if (freeRdpConfig.username.isNotBlank() && freeRdpConfig.password.isNotEmpty()) {
+                                            "Credentials ✓"
+                                        } else {
+                                            "Credentials"
                                         },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("stream_rdp_standby_creds_btn")
-                                    ) {
-                                        Text(
-                                            text = if (freeRdpConfig.username.isNotBlank() && freeRdpConfig.password.isNotEmpty()) {
-                                                "Credentials ✓"
-                                            } else {
-                                                "Credentials"
-                                            },
-                                            style = MonoTextStyle,
-                                            maxLines = 1
-                                        )
-                                    }
+                                        style = MonoTextStyle,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.VNC) {
@@ -1458,7 +1462,7 @@ internal fun StreamViewportCard(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (activeVncHost.isNotBlank()) {
+                            if (preferExternalVnc && activeVncHost.isNotBlank()) {
                                 Spacer(Modifier.height(6.dp))
                                 val secSummary = if (vncSessionState.securityTypes.isNotEmpty()) {
                                     " · ${vncSessionState.securityTypes.joinToString("/")}"
@@ -1500,46 +1504,33 @@ internal fun StreamViewportCard(
                                         Text("Connect", maxLines = 1)
                                     }
                                 }
-                            } else if (!preferExternalVnc && activeVncHost.isNotBlank()) {
+                            } else if (!preferExternalVnc) {
                                 Spacer(Modifier.height(6.dp))
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                OutlinedButton(
+                                    onClick = {
+                                        standbyPwDraft = vncConfig.password
+                                        standbyPwOpen = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("stream_vnc_standby_password_btn")
                                 ) {
-                                    OutlinedButton(
-                                        onClick = onProbeVncHost,
-                                        enabled = !vncSessionState.isProbing,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("stream_vnc_standby_ping_btn")
-                                    ) {
-                                        Text(
-                                            text = if (vncSessionState.isProbing) "Pinging…" else "Ping :${vncConfig.port}",
-                                            style = MonoTextStyle,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            standbyPwDraft = vncConfig.password
-                                            standbyPwOpen = true
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("stream_vnc_standby_password_btn")
-                                    ) {
-                                        Text(
-                                            text = if (vncConfig.password.isNotEmpty()) "Password ✓" else "Password",
-                                            style = MonoTextStyle,
-                                            maxLines = 1
-                                        )
-                                    }
+                                    Text(
+                                        text = if (vncConfig.password.isNotEmpty()) "Password ✓" else "Password",
+                                        style = MonoTextStyle,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE) {
                             val chromeDisabled = RemoteMode.CHROME_REMOTE.id in extraRemoteConfig.disabledProtocols
+                            val isChromeExternal = extraRemoteConfig.chromeRemoteRouting == ClientRoutingPreference.EXTERNAL_APP
+                            val chromeAccentColor = when {
+                                chromeDisabled -> MaterialTheme.colorScheme.error
+                                isChromeExternal -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.primary
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1548,19 +1539,24 @@ internal fun StreamViewportCard(
                                     text = "CHROME RD",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (chromeDisabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    color = chromeAccentColor
                                 )
                                 TelemetryPill(
-                                    label = if (chromeDisabled) "DISABLED" else "APP / WEB",
-                                    dotColor = if (chromeDisabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    label = when {
+                                        chromeDisabled -> stringResource(R.string.status_disabled)
+                                        isChromeExternal -> stringResource(R.string.chrome_rd_badge_external)
+                                        else -> stringResource(R.string.chrome_rd_badge_embedded)
+                                    },
+                                    dotColor = chromeAccentColor
                                 )
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = if (chromeDisabled) {
-                                    "Chrome Remote Desktop is disabled"
-                                } else {
-                                    telemetry.statusDetail.ifBlank { "Launch Chrome Remote Desktop app or browser" }
+                                text = when {
+                                    chromeDisabled -> stringResource(R.string.chrome_rd_disabled_subtitle)
+                                    telemetry.statusDetail.isNotBlank() -> telemetry.statusDetail
+                                    isChromeExternal -> stringResource(R.string.chrome_rd_subtitle_external)
+                                    else -> stringResource(R.string.chrome_rd_subtitle_embedded)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -1589,17 +1585,17 @@ internal fun StreamViewportCard(
                                 )
                                 TelemetryPill(
                                     label = when {
-                                        isDisabled -> "DISABLED"
+                                        isDisabled -> stringResource(R.string.status_disabled)
                                         isSteamLinkVideoLive -> "${"%.0f".format(steamLinkState.fps)} FPS · ${"%.0f".format(steamLinkState.rttMs)}ms"
                                         isSteamLinkClientStreaming -> "RTP :${steamLinkState.localVideoPort.takeIf { it > 0 } ?: 27031} · ${"%.0f".format(steamLinkState.rttMs)}ms"
                                         extraProto == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.activePairPin != null ->
                                             "PIN ${steamLinkState.activePairPin}"
                                         extraProto == ExtraRemoteProtocol.STEAM_REMOTE && steamLinkState.discoveredHosts.isNotEmpty() ->
                                             "${steamLinkState.discoveredHosts.size} LAN"
-                                        isDeskflowKvmStreaming -> "KVM LIVE"
+                                        isDeskflowKvmStreaming -> stringResource(R.string.status_kvm_live)
                                         matchesState && extraRemoteState.latencyMs != null -> "${extraRemoteState.latencyMs}ms"
-                                        matchesState && extraRemoteState.isReachable -> "ONLINE"
-                                        else -> "STANDBY"
+                                        matchesState && extraRemoteState.isReachable -> stringResource(R.string.status_online)
+                                        else -> stringResource(R.string.status_standby)
                                     },
                                     dotColor = when {
                                         isDisabled -> MaterialTheme.colorScheme.error
@@ -1723,12 +1719,19 @@ internal fun StreamViewportCard(
                                 uiState.streamConfig.mode == RemoteMode.VNC ||
                                 uiState.streamConfig.mode == RemoteMode.XPRA ||
                                 uiState.streamConfig.mode == RemoteMode.SELKIES
-                            val stageLabels = if (isDesktopProtocol) {
-                                listOf("Connect", "Auth", "Desktop")
-                            } else {
-                                listOf("Pairing", "Video", "Audio")
+                            val isScrcpyProtocol = !uiState.streamConfig.mode.isPcRemote
+                            val stageLabels = when {
+                                isDesktopProtocol -> listOf("Connect", "Auth", "Desktop")
+                                isScrcpyProtocol -> listOf("ADB", "Server", "Tunnel", "Live")
+                                else -> listOf("Pairing", "Video", "Audio")
                             }
                             val activeStageIdx = when {
+                                isScrcpyProtocol -> when {
+                                    detailLower.contains("zero-copy") || detailLower.contains("receiving") -> 3
+                                    detailLower.contains("tunnel") || detailLower.contains("socket") || detailLower.contains("retrying") -> 2
+                                    detailLower.contains("scrcpy-server") || detailLower.contains("starting") -> 1
+                                    else -> 0
+                                }
                                 detailLower.contains("audio") || detailLower.contains("desktop") || detailLower.contains("final") -> 2
                                 isSteamLinkClientStreaming || detailLower.contains("video") || detailLower.contains("starting") || detailLower.contains("auth") -> 1
                                 else -> 0
@@ -1785,24 +1788,6 @@ internal fun StreamViewportCard(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (extraProto != ExtraRemoteProtocol.DESKFLOW && !preferExternal) {
-                                        OutlinedButton(
-                                            onClick = { onProbeExtraRemote(extraProto) },
-                                            enabled = !(extraRemoteState.isBusy && matchesState),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("stream_extra_ping_btn")
-                                        ) {
-                                            if (extraRemoteState.isBusy && matchesState) {
-                                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                                            } else {
-                                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            }
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Ping", maxLines = 1, softWrap = false)
-                                        }
-                                    }
                                     when (extraProto) {
                                         ExtraRemoteProtocol.XPRA,
                                         ExtraRemoteProtocol.SELKIES -> {
@@ -1899,17 +1884,6 @@ internal fun StreamViewportCard(
                                                     Spacer(Modifier.width(6.dp))
                                                     Text("Disconnect", fontWeight = FontWeight.Bold, maxLines = 1)
                                                 }
-                                                FilledTonalButton(
-                                                    onClick = onEmbedSteamBigPicture,
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                                    modifier = Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("stream_extra_secondary_btn")
-                                                ) {
-                                                    Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("Moonlight", maxLines = 1)
-                                                }
                                             } else {
                                                 Button(
                                                     onClick = {
@@ -1940,37 +1914,6 @@ internal fun StreamViewportCard(
                                                         maxLines = 1
                                                     )
                                                 }
-                                                FilledTonalButton(
-                                                    onClick = { onPairSteamHost("") },
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                                    modifier = Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("stream_viewport_steam_pair_btn")
-                                                ) {
-                                                    Text(
-                                                        text = steamLinkState.activePairPin?.let { "PIN $it" } ?: "Pair PIN",
-                                                        style = MonoTextStyle,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                                if (!preferExternalSteam) {
-                                                    FilledTonalButton(
-                                                        onClick = onEmbedSteamBigPicture,
-                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                                        modifier = Modifier
-                                                            .heightIn(min = 48.dp)
-                                                            .testTag("stream_extra_secondary_btn")
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.SportsEsports,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("Moonlight", maxLines = 1)
-                                                    }
-                                                }
                                             }
                                         }
                                     }
@@ -1991,61 +1934,85 @@ internal fun StreamViewportCard(
                                 Text("Enable Chrome RD", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.CHROME_REMOTE) {
+                            val isChromeExternal = extraRemoteConfig.chromeRemoteRouting == ClientRoutingPreference.EXTERNAL_APP
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
-                                    onClick = onLaunchChromeRemote,
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("stream_chrome_open_app_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.chrome_rd_open_app_btn),
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                                FilledTonalButton(
-                                    onClick = onOpenChromeRemoteInBrowser,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("stream_chrome_open_browser_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Language,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = stringResource(R.string.chrome_rd_open_browser_btn),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = onOpenChromeRemoteStore,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("stream_chrome_get_app_btn")
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.chrome_rd_get_app_btn),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                if (isChromeExternal) {
+                                    Button(
+                                        onClick = onLaunchChromeRemote,
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_chrome_open_app_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.chrome_rd_open_app_btn),
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onOpenChromeRemoteStore,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_chrome_get_app_btn")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.chrome_rd_get_app_btn),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = onOpenChromeRemoteInBrowser,
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_chrome_open_browser_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Language,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.chrome_rd_open_browser_btn),
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onLaunchChromeRemote,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("stream_chrome_open_app_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.chrome_rd_open_app_btn),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         } else if (uiState.streamConfig.mode == RemoteMode.MOONLIGHT && !telemetry.isStreaming) {
@@ -2102,34 +2069,6 @@ internal fun StreamViewportCard(
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = stringResource(R.string.moonlight_cancel_pair),
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                } else if (showEmbedded && activeHost.isNotBlank() && moonlightSessionState.apps.isEmpty()) {
-                                    OutlinedButton(
-                                        onClick = { onProbeMoonlightHost(activeHost) },
-                                        enabled = !moonlightSessionState.isQueryingHost,
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("preview_moonlight_ping_btn")
-                                    ) {
-                                        if (moonlightSessionState.isQueryingHost) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(15.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Filled.Refresh,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = stringResource(R.string.moonlight_ping_short),
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -2408,5 +2347,3 @@ internal fun StreamViewportCard(
         }
     }
 }
-
-

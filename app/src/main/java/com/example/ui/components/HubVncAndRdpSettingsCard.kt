@@ -58,6 +58,7 @@ fun HubVncSettingsCard(
     onUpdateConfig: ((VncConfig) -> VncConfig) -> Unit,
     onOpenVncApp: () -> Unit,
     onOpenInStream: (() -> Unit)? = null,
+    setupOnlyMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -103,11 +104,13 @@ fun HubVncSettingsCard(
         ) {
             if (onOpenInStream != null) {
                 Button(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_vnc_open_stream_btn")) {
-                    Text("Stream", fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(if (setupOnlyMode) "Open in Stream" else "Stream", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
-            OutlinedButton(onClick = onOpenVncApp, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Open App", maxLines = 1)
+            if (!setupOnlyMode) {
+                OutlinedButton(onClick = onOpenVncApp, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Open App", maxLines = 1)
+                }
             }
             if (moduleState.isReady) {
                 OutlinedButton(
@@ -195,6 +198,7 @@ fun HubWindowsRdpSettingsCard(
     onUpdateConfig: ((FreeRdpConfig) -> FreeRdpConfig) -> Unit,
     onOpenRdpApp: () -> Unit,
     onOpenInStream: (() -> Unit)? = null,
+    setupOnlyMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -247,11 +251,13 @@ fun HubWindowsRdpSettingsCard(
         ) {
             if (onOpenInStream != null) {
                 Button(onClick = onOpenInStream, modifier = Modifier.heightIn(min = 48.dp).testTag("hub_rdp_open_stream_btn")) {
-                    Text("Stream", fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(if (setupOnlyMode) "Open in Stream" else "Stream", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
-            OutlinedButton(onClick = onOpenRdpApp, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Open App", maxLines = 1)
+            if (!setupOnlyMode) {
+                OutlinedButton(onClick = onOpenRdpApp, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Open App", maxLines = 1)
+                }
             }
             if (moduleState.isReady) {
                 OutlinedButton(

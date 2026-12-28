@@ -45,7 +45,8 @@ object LinkAndroidCompatibilityResolver {
         canWriteSettings: Boolean = false,
         hasDndPolicyAccess: Boolean = false,
         hasBluetoothConnect: Boolean = sdkInt < Build.VERSION_CODES.S,
-        isControllingLocalDevice: Boolean = true
+        isControllingLocalDevice: Boolean = true,
+        isDirectPeerConnected: Boolean = false
     ): LinkDeviceCompatibilityReport {
         val features = listOf(
             LinkFeatureCompatibility(
@@ -108,18 +109,21 @@ object LinkAndroidCompatibilityResolver {
                 id = "flashlight",
                 featureName = "Flashlight Torch",
                 category = "Quick Toggles",
-                tier = if (isControllingLocalDevice || !privilegedShellActive) {
+                tier = if (isControllingLocalDevice || isDirectPeerConnected) {
                     LinkSupportTier.DIRECT_API
                 } else {
                     LinkSupportTier.LIMITED
                 },
-                isGrantedReady = isControllingLocalDevice || !privilegedShellActive,
-                currentBehavior = if (isControllingLocalDevice) {
-                    "Toggles directly via CameraManager on all supported Android versions"
-                } else if (!privilegedShellActive) {
-                    "Requires DockLink peer app on target to toggle CameraManager torch"
-                } else {
-                    "ADB shell cannot toggle hardware torch directly (use DockLink peer app)"
+                isGrantedReady = isControllingLocalDevice || isDirectPeerConnected,
+                currentBehavior = when {
+                    isControllingLocalDevice ->
+                        "Toggles directly via CameraManager on all supported Android versions"
+                    isDirectPeerConnected ->
+                        "Toggles target torch directly via DockLink peer app (CameraManager)"
+                    privilegedShellActive ->
+                        "ADB shell cannot toggle hardware torch directly (use DockLink peer app)"
+                    else ->
+                        "Requires DockLink peer app on target to toggle CameraManager torch"
                 },
                 versionMatrix = "Android 7–16+ (API 24+): Direct hardware torch API (peer app required remotely)"
             ),

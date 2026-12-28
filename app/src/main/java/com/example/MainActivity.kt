@@ -28,6 +28,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -62,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -389,10 +393,151 @@ private fun DockLinkApp(
     val castReceiverState by viewModel.castReceiverState.collectAsStateWithLifecycle()
     val showCastStageOverlay by viewModel.showCastStageOverlay.collectAsStateWithLifecycle()
     val powerBudgetState by viewModel.powerBudgetState.collectAsStateWithLifecycle()
+    val remoteSndcpyAudioState by viewModel.remoteSndcpyAudioState.collectAsStateWithLifecycle()
+    val moonlightSessionState by viewModel.moonlightSessionState.collectAsStateWithLifecycle()
+    val vncSessionState by viewModel.vncSessionState.collectAsStateWithLifecycle()
+    val freeRdpSessionState by viewModel.freeRdpSessionState.collectAsStateWithLifecycle()
+    val sndcpyRemoteStatus by viewModel.sndcpyRemoteStatus.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val stepAdb = stringResource(R.string.progress_step_adb)
+    val stepServer = stringResource(R.string.progress_step_server)
+    val stepTunnel = stringResource(R.string.progress_step_tunnel)
+    val stepLive = stringResource(R.string.progress_step_live)
+    val stepConnect = stringResource(R.string.progress_step_connect)
+    val stepAuth = stringResource(R.string.progress_step_auth)
+    val stepReady = stringResource(R.string.progress_step_ready)
+    val stepCapture = stringResource(R.string.progress_step_capture)
+    val stepAudio = stringResource(R.string.progress_step_audio)
+    val stepPrepare = stringResource(R.string.progress_step_prepare)
+    val stepPush = stringResource(R.string.progress_step_push)
+    val stepInstall = stringResource(R.string.progress_step_install)
+    val stepDone = stringResource(R.string.progress_step_done)
+    val stepStream = stringResource(R.string.progress_step_stream)
+
+    val activeOperationProgress = remember(
+        streamTelemetry,
+        adbState,
+        remoteSndcpyAudioState,
+        moonlightSessionState,
+        vncSessionState,
+        freeRdpSessionState,
+        uiState.isPairing,
+        uiState.pairingStatusMessage,
+        uiState.isInstallingSelf,
+        uiState.wearInstallStatus,
+        sndcpyRemoteStatus,
+        uiState.streamConfig.mode
+    ) {
+        val scrcpyConnecting = streamTelemetry.isStreaming && (
+            streamTelemetry.transportLabel.contains("Connecting", ignoreCase = true) ||
+                streamTelemetry.statusDetail.contains("Initializing", ignoreCase = true) ||
+                streamTelemetry.statusDetail.contains("scrcpy-server", ignoreCase = true) ||
+                streamTelemetry.statusDetail.contains("tunnel", ignoreCase = true) ||
+                streamTelemetry.statusDetail.contains("Retrying", ignoreCase = true)
+            )
+        when {
+            scrcpyConnecting -> {
+                val detailLower = streamTelemetry.statusDetail.lowercase()
+                val idx = when {
+                    detailLower.contains("zero-copy") || detailLower.contains("receiving") -> 3
+                    detailLower.contains("tunnel") || detailLower.contains("socket") || detailLower.contains("retrying") -> 2
+                    detailLower.contains("scrcpy-server") || detailLower.contains("starting") -> 1
+                    else -> 0
+                }
+                com.example.ui.components.common.AppOperationProgress(
+                    id = "scrcpy_connect",
+                    title = "scrcpy · ${uiState.streamConfig.mode.shortLabel}",
+                    steps = listOf(stepAdb, stepServer, stepTunnel, stepLive),
+                    activeStepIndex = idx,
+                    detail = streamTelemetry.statusDetail
+                )
+            }
+            remoteSndcpyAudioState.isStarting -> {
+                val detailLower = remoteSndcpyAudioState.statusDetail.lowercase()
+                val idx = when {
+                    detailLower.contains("connect") || detailLower.contains("audio") || detailLower.contains("stream") -> 3
+                    detailLower.contains("launch") || detailLower.contains("capture") || detailLower.contains("permission") -> 2
+                    detailLower.contains("sndcpy") || detailLower.contains("install") || detailLower.contains("download") -> 1
+                    else -> 0
+                }
+                com.example.ui.components.common.AppOperationProgress(
+                    id = "sndcpy_audio",
+                    title = "Wi-Fi Sound (sndcpy)",
+                    steps = listOf(stepAdb, "sndcpy", stepCapture, stepAudio),
+                    activeStepIndex = idx,
+                    detail = remoteSndcpyAudioState.statusDetail
+                )
+            }
+            moonlightSessionState.isConnecting || vncSessionState.isConnecting || freeRdpSessionState.isConnecting -> {
+                val (title, detail) = when {
+                    moonlightSessionState.isConnecting -> "Moonlight" to moonlightSessionState.statusMessage
+                    vncSessionState.isConnecting -> "VNC" to vncSessionState.statusDetail
+                    else -> "RDP" to freeRdpSessionState.statusDetail
+                }
+                val lower = detail.lowercase()
+                val idx = when {
+                    lower.contains("frame") || lower.contains("stream") || lower.contains("video") || lower.contains("desktop") -> 2
+                    lower.contains("auth") || lower.contains("pair") || lower.contains("handshak") || lower.contains("negotiat") -> 1
+                    else -> 0
+                }
+                com.example.ui.components.common.AppOperationProgress(
+                    id = "remote_desktop_connect",
+                    title = title,
+                    steps = listOf(stepConnect, stepAuth, stepStream),
+                    activeStepIndex = idx,
+                    detail = detail
+                )
+            }
+            adbState == com.example.core.model.AdbConnectionState.CONNECTING ||
+                adbState == com.example.core.model.AdbConnectionState.AWAITING_AUTHORIZATION ||
+                uiState.isPairing -> {
+                val idx = when {
+                    adbState == com.example.core.model.AdbConnectionState.AWAITING_AUTHORIZATION -> 1
+                    uiState.isPairing -> 1
+                    else -> 0
+                }
+                val detail = when {
+                    uiState.isPairing -> uiState.pairingStatusMessage.orEmpty().ifBlank { "Pairing Wireless ADB…" }
+                    adbState == com.example.core.model.AdbConnectionState.AWAITING_AUTHORIZATION ->
+                        "Tap Allow on target device RSA authorization prompt"
+                    else -> "Connecting Wireless ADB…"
+                }
+                com.example.ui.components.common.AppOperationProgress(
+                    id = "adb_connect",
+                    title = "Wireless ADB",
+                    steps = listOf(stepConnect, stepAuth, stepReady),
+                    activeStepIndex = idx,
+                    detail = detail
+                )
+            }
+            uiState.isInstallingSelf || sndcpyRemoteStatus.isBusy -> {
+                val detail = if (sndcpyRemoteStatus.isBusy) {
+                    sndcpyRemoteStatus.statusMessage
+                } else {
+                    uiState.wearInstallStatus.orEmpty()
+                }
+                val lower = detail.lowercase()
+                val idx = when {
+                    lower.contains("done") || lower.contains("installed") || lower.contains("launch") -> 3
+                    lower.contains("install") || lower.contains("grant") || lower.contains("pm ") -> 2
+                    lower.contains("push") || lower.contains("upload") || lower.contains("download") || lower.contains("extract") -> 1
+                    else -> 0
+                }
+                com.example.ui.components.common.AppOperationProgress(
+                    id = "remote_install",
+                    title = if (sndcpyRemoteStatus.isBusy) "sndcpy Setup" else "APK Install",
+                    steps = listOf(stepPrepare, stepPush, stepInstall, stepDone),
+                    activeStepIndex = idx,
+                    detail = detail
+                )
+            }
+            else -> null
+        }
+    }
 
     DisposableEffect(physicalPads, viewModel) {
         viewModel.attachPhysicalPads(physicalPads)
@@ -584,12 +729,34 @@ private fun DockLinkApp(
     LaunchedEffect(uiState.statusBanner) {
         val msg = uiState.statusBanner
         if (!msg.isNullOrBlank()) {
-            val isLong = msg.contains("blocks", ignoreCase = true) ||
-                msg.contains("opening", ignoreCase = true) ||
-                msg.contains("opened", ignoreCase = true) ||
-                msg.contains("requires", ignoreCase = true) ||
-                msg.contains("grant", ignoreCase = true) ||
-                msg.contains("restrict", ignoreCase = true)
+            val lower = msg.lowercase()
+            val isErrorOrWarning = lower.contains("blocks") ||
+                lower.contains("requires") ||
+                lower.contains("grant") ||
+                lower.contains("failed") ||
+                lower.contains("error") ||
+                lower.contains("unable") ||
+                lower.contains("cannot") ||
+                lower.contains("can't") ||
+                lower.contains("could not") ||
+                lower.contains("revoked") ||
+                lower.contains("denied") ||
+                lower.contains("restrict")
+            val isIntermediateProgressChime = lower.contains("connecting") ||
+                lower.contains("starting") ||
+                lower.contains("auto-connecting") ||
+                lower.contains("searching") ||
+                lower.contains("scanning")
+            // Suppress redundant intermediate toast spam while the live ●───●───◉───○ HUD is active
+            if (appearance.beautifulLoadingBars && activeOperationProgress != null && isIntermediateProgressChime && !isErrorOrWarning) {
+                viewModel.clearBanner()
+                return@LaunchedEffect
+            }
+            val isLong = isErrorOrWarning ||
+                lower.contains("opening") ||
+                lower.contains("opened")
+            // Dismiss any currently showing snackbar immediately so rapid notices never pile up in a queue
+            snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
                 message = msg,
                 duration = if (isLong) androidx.compose.material3.SnackbarDuration.Long else androidx.compose.material3.SnackbarDuration.Short
@@ -776,59 +943,52 @@ private fun DockLinkApp(
             val useNavRail = isTv || maxWidth >= 600.dp || isPhoneLandscape
             val showRailLabels = !(isPhoneLandscape && maxHeight < 420.dp)
 
-            CompositionLocalProvider(LocalIsAndroidTv provides isTv) {
+            CompositionLocalProvider(
+                LocalIsAndroidTv provides isTv,
+                com.example.ui.components.common.LocalBeautifulProgressBars provides appearance.beautifulLoadingBars
+            ) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = if (ambientDestination != null) Color.Transparent else MaterialTheme.colorScheme.background,
                 contentWindowInsets = if (isControlFullScreen || isStreamFullScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
                 snackbarHost = {
-                    SnackbarHost(hostState = snackbarHostState) { data ->
-                        val message = data.visuals.message
-                        val isWarningOrError = remember(message) {
-                            val lower = message.lowercase()
-                            lower.contains("blocks") ||
-                                lower.contains("requires") ||
-                                lower.contains("grant") ||
-                                lower.contains("failed") ||
-                                lower.contains("error") ||
-                                lower.contains("unable") ||
-                                lower.contains("cannot") ||
-                                lower.contains("can't") ||
-                                lower.contains("could not") ||
-                                lower.contains("revoked") ||
-                                lower.contains("denied") ||
-                                lower.contains("restrict")
-                        }
-                        androidx.compose.material3.Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isWarningOrError) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (isWarningOrError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            border = androidx.compose.foundation.BorderStroke(
-                                width = 1.dp,
-                                color = if (isWarningOrError) {
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
-                            tonalElevation = 4.dp,
-                            shadowElevation = 6.dp,
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .fillMaxWidth()
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        AnimatedVisibility(
+                            visible = activeOperationProgress != null && appearance.beautifulLoadingBars,
+                            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 3 },
+                            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 3 }
                         ) {
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            activeOperationProgress?.let { op ->
+                                com.example.ui.components.common.DockFloatingOperationProgressCard(
+                                    operation = op
+                                )
+                            }
+                        }
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            val message = data.visuals.message
+                            val isWarningOrError = remember(message) {
+                                val lower = message.lowercase()
+                                lower.contains("blocks") ||
+                                    lower.contains("requires") ||
+                                    lower.contains("grant") ||
+                                    lower.contains("failed") ||
+                                    lower.contains("error") ||
+                                    lower.contains("unable") ||
+                                    lower.contains("cannot") ||
+                                    lower.contains("can't") ||
+                                    lower.contains("could not") ||
+                                    lower.contains("revoked") ||
+                                    lower.contains("denied") ||
+                                    lower.contains("restrict")
+                            }
+                            com.example.ui.components.common.DockSwipeableSnackbarCard(
+                                message = message,
+                                isWarningOrError = isWarningOrError,
+                                isLongDuration = data.visuals.duration == androidx.compose.material3.SnackbarDuration.Long,
+                                onDismiss = { data.dismiss() }
                             )
                         }
                     }
@@ -1072,6 +1232,8 @@ private fun DockLinkApp(
                 },
                 onCastToAdbDevice = viewModel::castUrlToLinkedAdbDevice,
                 onNotify = viewModel::showBanner,
+                onSetToolbarAtTop = viewModel::setBrowserToolbarAtTop,
+                onSaveCustomBookmarksRaw = viewModel::setBrowserCustomBookmarksRaw,
                 resolveHomeServerHost = viewModel::resolveHomeServerHost,
                 onClose = viewModel::closeBuiltInBrowser
             )

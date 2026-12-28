@@ -191,7 +191,7 @@ fun WifiAudioCard(
         )
         Spacer(Modifier.height(10.dp))
 
-        // Role selector: Receive (Speaker) vs Send Audio
+        // Role selector: Receive (Other -> This) vs Send (This -> Other)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -220,6 +220,58 @@ fun WifiAudioCard(
                     .heightIn(min = 48.dp)
                     .testTag("wifi_audio_role_send")
             )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Unambiguous direction banner showing exact audio flow
+        val isReceiveRole = selectedRole == WifiAudioRole.RECEIVE
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (isReceiveRole) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            },
+            border = BorderStroke(
+                1.dp,
+                if (isReceiveRole) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("wifi_audio_direction_banner")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stringResource(
+                        if (isReceiveRole) R.string.wifi_audio_dir_rx_title else R.string.wifi_audio_dir_tx_title
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isReceiveRole) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                )
+                Text(
+                    text = stringResource(
+                        if (isReceiveRole) R.string.wifi_audio_dir_rx_desc else R.string.wifi_audio_dir_tx_desc
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isReceiveRole) {
+                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    }
+                )
+            }
         }
 
         Spacer(Modifier.height(8.dp))

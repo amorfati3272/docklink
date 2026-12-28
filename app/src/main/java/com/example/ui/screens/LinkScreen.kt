@@ -32,6 +32,7 @@ import com.example.ui.icons.filled.DisplaySettings
 import com.example.ui.icons.filled.Download
 import com.example.ui.icons.filled.GraphicEq
 import com.example.ui.icons.filled.Radar
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import com.example.ui.icons.filled.Stop
 import com.example.ui.icons.filled.ToggleOn
@@ -81,10 +82,9 @@ import com.example.core.link.DndMode
 import com.example.core.link.ForcedOrientation
 import com.example.core.link.LinkCategory
 import com.example.core.link.LinkScreenshotPreview
+import com.example.core.link.RemoteSndcpyAudioState
 import com.example.core.link.RingerMode
 import com.example.core.link.VolumeStreamType
-import com.example.core.link.WifiAudioConfig
-import com.example.core.link.WifiAudioState
 import com.example.core.link.transports.DiscoveredLinkPeer
 import com.example.core.link.transports.LinkTransportState
 import com.example.core.link.transports.LinkTransportType
@@ -102,8 +102,6 @@ import com.example.ui.components.link.LinkPowerSystemSection
 import com.example.ui.components.link.LinkQuickToolsSection
 import com.example.ui.components.link.LinkSoundMediaSection
 import com.example.ui.components.link.LinkTransportHeaderCard
-import com.example.ui.SndcpyRemoteStatus
-import com.example.ui.components.link.WifiAudioCard
 import androidx.compose.material3.CircularProgressIndicator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -164,21 +162,12 @@ fun LinkScreen(
     onSelectAudioOutput: (AudioOutputRoute) -> Unit,
     onOpenAudioOutputSwitcher: () -> Unit,
     onToggleFindDevice: () -> Unit,
-    wifiAudioState: WifiAudioState = WifiAudioState(),
-    onStartWifiAudioReceiver: (WifiAudioConfig) -> Unit = {},
-    onStartWifiAudioSender: (WifiAudioConfig) -> Unit = {},
-    onStopWifiAudio: () -> Unit = {},
-    onSetWifiAudioMuted: (Boolean) -> Unit = {},
-    onSetWifiAudioGain: (Int) -> Unit = {},
-    onSetWifiAudioDelay: (Int) -> Unit = {},
-    onRefreshWifiAudioIp: () -> Unit = {},
-    sndcpyRemoteStatus: SndcpyRemoteStatus = SndcpyRemoteStatus(),
-    onRefreshSndcpyStatus: () -> Unit = {},
-    onDownloadAndInstallSndcpy: () -> Unit = {},
-    onOpenSndcpyGitHub: () -> Unit = {},
-    onToggleSndcpyHiddenOnTv: (Boolean) -> Unit = {},
-    onToggleSndcpyAutoHide: (Boolean) -> Unit = {},
-    onUninstallSndcpyFromTv: () -> Unit = {},
+    remoteSndcpyAudioState: RemoteSndcpyAudioState = RemoteSndcpyAudioState(),
+    onStartConnectedDeviceSound: () -> Unit = {},
+    onStopConnectedDeviceSound: () -> Unit = {},
+    onSetRemoteSndcpyMuted: (Boolean) -> Unit = {},
+    onSetRemoteSndcpyGain: (Int) -> Unit = {},
+    onSetRemoteSndcpyDelay: (Int) -> Unit = {},
     // Display
     onSetBrightness: (Int) -> Unit,
     onSetAutoBrightness: (Boolean) -> Unit,
@@ -222,17 +211,15 @@ fun LinkScreen(
     onRunRemoteAdbShell: suspend (String) -> Result<String> = {
         Result.failure(IllegalStateException("Remote ADB is not connected"))
     },
-    onRequestShizukuPermission: () -> Unit = {},
     onRefreshShizukuStatus: () -> Unit = {},
-    onPairEmbeddedLocalAdb: (Int, String) -> Unit = { _, _ -> },
-    onConnectEmbeddedLocalAdb: (Int) -> Unit = {},
-    onDisconnectEmbeddedLocalAdb: () -> Unit = {},
+    onOpenHubAdmin: () -> Unit = {},
     // Quick Toggles & Clipboard / Quick Actions
     clipboardAllowedForTarget: Boolean = true,
     onToggleQuickSetting: (String, Boolean) -> Unit = { _, _ -> },
     onPushClipboard: () -> Unit = {},
     onPullClipboard: () -> Unit = {},
     onOpenUrlOnTarget: (String) -> Unit = {},
+    onOpenUrlOnTargetWithResult: ((String, () -> Unit) -> Unit)? = null,
     onTakeRemoteScreenshot: () -> Unit = {},
     latestScreenshot: LinkScreenshotPreview? = null,
     onDismissScreenshot: () -> Unit = {},
@@ -253,26 +240,6 @@ fun LinkScreen(
     val isConnected = transportState.isControllingLocalDevice ||
         transportState.isDirectPeerConnected ||
         adbState == AdbConnectionState.CONNECTED
-    val suggestedWifiAudioPeerIp = remember(
-        transportState.connectedPeer?.address,
-        transportState.connectedPeer?.transport,
-        adbState,
-        connectedEndpoint
-    ) {
-        val mdnsHost = if (transportState.connectedPeer?.transport == LinkTransportType.WIFI_MDNS) {
-            transportState.connectedPeer?.address?.trim().orEmpty()
-        } else ""
-        val candidate = when {
-            mdnsHost.isNotBlank() -> mdnsHost
-            adbState == AdbConnectionState.CONNECTED && !connectedEndpoint.isNullOrBlank() ->
-                connectedEndpoint.substringBefore(':').trim()
-            else -> ""
-        }
-        val looksLikeMac = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$").matches(candidate)
-        val hostPart = if (candidate.count { it == ':' } == 1) candidate.substringBefore(':') else candidate
-        if (looksLikeMac || hostPart.isBlank() || (!hostPart.contains('.') && !hostPart.contains(':'))) ""
-        else hostPart
-    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -377,8 +344,10 @@ fun LinkScreen(
         if (transportState.isControllingLocalDevice) isTv
         else activePeerProfile?.role == DeviceRole.TV
     }
-    val showSndcpyHelper = !transportState.isControllingLocalDevice &&
-        transportState.connectedPeer?.transport != LinkTransportType.WEAR_DATA_LAYER
+    val resolvedTargetDeviceName = activePeerProfile?.displayName
+        ?: transportState.connectedPeer?.name
+        ?: activeDeviceName
+        ?: ""
 
     latestScreenshot?.let { preview ->
         ScreenshotPreviewDialog(
@@ -549,100 +518,107 @@ fun LinkScreen(
                 ) {
                     if (!isConnected) {
                         val isScanning = transportState.isScanning || transportState.status == TransportLinkStatus.DISCOVERING
-                        if (isWide) {
-                            item {
+                        item {
+                            AutoConnectingLinkCard(
+                                isScanning = isScanning,
+                                peers = transportState.discoveredPeers,
+                                savedDevices = savedDevices,
+                                savedDeviceProfiles = savedDeviceProfiles,
+                                onScanPeers = onScanPeers,
+                                onStopScan = onStopScan,
+                                onConnectPeer = onConnectPeer,
+                                onConnectDevice = onConnectDevice,
+                                onSelectLocalDevice = onSelectLocalDevice,
+                                onOpenSettings = {
+                                    connectionExpanded = true
+                                    showLinkSettings = true
+                                }
+                            )
+                        }
+                    } else {
+                    if (state.lastError != null || state.isPartialSync) {
+                        item(key = "link_sync_error_banner") {
+                            val isError = state.lastError != null
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isError) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isError) {
+                                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("link_sync_status_banner")
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.Top
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        AutoConnectingLinkCard(
-                                            isScanning = isScanning,
-                                            peers = transportState.discoveredPeers,
-                                            savedDevices = savedDevices,
-                                            savedDeviceProfiles = savedDeviceProfiles,
-                                            onScanPeers = onScanPeers,
-                                            onStopScan = onStopScan,
-                                            onConnectPeer = onConnectPeer,
-                                            onConnectDevice = onConnectDevice,
-                                            onSelectLocalDevice = onSelectLocalDevice,
-                                            onOpenSettings = {
-                                                connectionExpanded = true
-                                                showLinkSettings = true
+                                    Icon(
+                                        imageVector = Icons.Filled.Warning,
+                                        contentDescription = null,
+                                        tint = if (isError) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isError) "Sync failed" else "Partial sync",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isError) {
+                                                MaterialTheme.colorScheme.onErrorContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
                                             }
                                         )
-                                    }
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        WifiAudioCard(
-                                            state = wifiAudioState,
-                                            suggestedPeerIp = suggestedWifiAudioPeerIp,
-                                            initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
-                                            onStartReceiver = onStartWifiAudioReceiver,
-                                            onStartSender = onStartWifiAudioSender,
-                                            onStop = onStopWifiAudio,
-                                            onSetMuted = onSetWifiAudioMuted,
-                                            onSetGainPct = onSetWifiAudioGain,
-                                            onSetDelayMs = onSetWifiAudioDelay,
-                                            onRefreshIp = onRefreshWifiAudioIp,
-                                            isAdbConnected = adbState == AdbConnectionState.CONNECTED,
-                                            sndcpyRemoteStatus = sndcpyRemoteStatus,
-                                            onRefreshSndcpyStatus = onRefreshSndcpyStatus,
-                                            onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
-                                            onOpenSndcpyGitHub = onOpenSndcpyGitHub,
-                                            onPickSndcpyApk = onPickCustomApkForTarget,
-                                            onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
-                                            onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
-                                            onUninstallSndcpyFromTv = onUninstallSndcpyFromTv,
-                                            showSndcpySection = showSndcpyHelper
+                                        val detail = state.lastError
+                                            ?: state.syncSummary.ifBlank { "Some target controls could not be refreshed." }
+                                        Text(
+                                            text = detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isError) {
+                                                MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.88f)
+                                            },
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    TextButton(
+                                        onClick = { onRefreshCategory(selectedCategory, true) },
+                                        enabled = !state.isRefreshing,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("link_sync_retry_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Retry", maxLines = 1, softWrap = false)
                                     }
                                 }
                             }
-                        } else {
-                            item {
-                                AutoConnectingLinkCard(
-                                    isScanning = isScanning,
-                                    peers = transportState.discoveredPeers,
-                                    savedDevices = savedDevices,
-                                    savedDeviceProfiles = savedDeviceProfiles,
-                                    onScanPeers = onScanPeers,
-                                    onStopScan = onStopScan,
-                                    onConnectPeer = onConnectPeer,
-                                    onConnectDevice = onConnectDevice,
-                                    onSelectLocalDevice = onSelectLocalDevice,
-                                    onOpenSettings = {
-                                        connectionExpanded = true
-                                        showLinkSettings = true
-                                    }
-                                )
-                            }
-                            item {
-                                WifiAudioCard(
-                                    state = wifiAudioState,
-                                    suggestedPeerIp = suggestedWifiAudioPeerIp,
-                                    initiallyExpanded = wifiAudioState.isActive || wifiAudioState.isStarting,
-                                    onStartReceiver = onStartWifiAudioReceiver,
-                                    onStartSender = onStartWifiAudioSender,
-                                    onStop = onStopWifiAudio,
-                                    onSetMuted = onSetWifiAudioMuted,
-                                    onSetGainPct = onSetWifiAudioGain,
-                                    onSetDelayMs = onSetWifiAudioDelay,
-                                    onRefreshIp = onRefreshWifiAudioIp,
-                                    isAdbConnected = adbState == AdbConnectionState.CONNECTED,
-                                    sndcpyRemoteStatus = sndcpyRemoteStatus,
-                                    onRefreshSndcpyStatus = onRefreshSndcpyStatus,
-                                    onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
-                                    onOpenSndcpyGitHub = onOpenSndcpyGitHub,
-                                    onPickSndcpyApk = onPickCustomApkForTarget,
-                                    onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
-                                    onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
-                                    onUninstallSndcpyFromTv = onUninstallSndcpyFromTv,
-                                    showSndcpySection = showSndcpyHelper
-                                )
-                            }
                         }
-                    } else {
+                    }
                     item {
                         AnimatedContent(
                             targetState = selectedCategory,
@@ -670,25 +646,14 @@ fun LinkScreen(
                                     onSelectAudioOutput = onSelectAudioOutput,
                                     onOpenAudioOutputSwitcher = onOpenAudioOutputSwitcher,
                                     onToggleFindDevice = onToggleFindDevice,
-                                    wifiAudioState = wifiAudioState,
-                                    wifiAudioPeerIp = suggestedWifiAudioPeerIp,
-                                    onStartWifiAudioReceiver = onStartWifiAudioReceiver,
-                                    onStartWifiAudioSender = onStartWifiAudioSender,
-                                    onStopWifiAudio = onStopWifiAudio,
-                                    onSetWifiAudioMuted = onSetWifiAudioMuted,
-                                    onSetWifiAudioGain = onSetWifiAudioGain,
-                                    onSetWifiAudioDelay = onSetWifiAudioDelay,
-                                    onRefreshWifiAudioIp = onRefreshWifiAudioIp,
-                                    isAdbConnected = adbState == AdbConnectionState.CONNECTED,
-                                    sndcpyRemoteStatus = sndcpyRemoteStatus,
-                                    onRefreshSndcpyStatus = onRefreshSndcpyStatus,
-                                    onDownloadAndInstallSndcpy = onDownloadAndInstallSndcpy,
-                                    onOpenSndcpyGitHub = onOpenSndcpyGitHub,
-                                    onPickSndcpyApk = onPickCustomApkForTarget,
-                                    onToggleSndcpyHiddenOnTv = onToggleSndcpyHiddenOnTv,
-                                    onToggleSndcpyAutoHide = onToggleSndcpyAutoHide,
-                                    onUninstallSndcpyFromTv = onUninstallSndcpyFromTv,
-                                    showSndcpySection = showSndcpyHelper
+                                    isControllingLocalDevice = transportState.isControllingLocalDevice,
+                                    targetDeviceName = resolvedTargetDeviceName,
+                                    remoteSndcpyAudioState = remoteSndcpyAudioState,
+                                    onStartConnectedDeviceSound = onStartConnectedDeviceSound,
+                                    onStopConnectedDeviceSound = onStopConnectedDeviceSound,
+                                    onSetRemoteSndcpyMuted = onSetRemoteSndcpyMuted,
+                                    onSetRemoteSndcpyGain = onSetRemoteSndcpyGain,
+                                    onSetRemoteSndcpyDelay = onSetRemoteSndcpyDelay
                                 )
 
                                 LinkCategory.DISPLAY -> LinkDisplaySection(
@@ -740,11 +705,9 @@ fun LinkScreen(
                                     onPickApkForLocalDevice = onPickApkForLocalDevice,
                                     onRunLocalAdbShell = onRunLocalAdbShell,
                                     onRunRemoteAdbShell = onRunRemoteAdbShell,
-                                    onRequestShizukuPermission = onRequestShizukuPermission,
+                                    isPrivilegedShellActive = isPrivilegedShellActive,
                                     onRefreshShizukuStatus = onRefreshShizukuStatus,
-                                    onPairEmbeddedLocalAdb = onPairEmbeddedLocalAdb,
-                                    onConnectEmbeddedLocalAdb = onConnectEmbeddedLocalAdb,
-                                    onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb,
+                                    onOpenHubAdmin = onOpenHubAdmin,
                                     connectedEndpoint = connectedEndpoint,
                                     isWatchTarget = isWatchTarget
                                 )
@@ -770,6 +733,7 @@ fun LinkScreen(
                                     onLockRemoteScreen = onLockRemoteScreen,
                                     isPrivilegedShellActive = isPrivilegedShellActive,
                                     isControllingLocalDevice = transportState.isControllingLocalDevice,
+                                    isDirectPeerConnected = transportState.isDirectPeerConnected,
                                     targetDeviceName = activePeerProfile?.displayName
                                         ?: transportState.connectedPeer?.name
                                         ?: activeDeviceName,
@@ -780,7 +744,8 @@ fun LinkScreen(
                                     lastClipboardPreview = state.lastClipboardPreview,
                                     onPushClipboard = onPushClipboard,
                                     onPullClipboard = onPullClipboard,
-                                    onOpenUrlOnTarget = onOpenUrlOnTarget
+                                    onOpenUrlOnTarget = onOpenUrlOnTarget,
+                                    onOpenUrlOnTargetWithResult = onOpenUrlOnTargetWithResult
                                 )
                             }
                         }
@@ -956,19 +921,13 @@ private fun AutoConnectingLinkCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (isScanning) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(32.dp),
-                    strokeWidth = 2.5.dp
-                )
                 Text(
                     text = stringResource(R.string.link_auto_connecting),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-                androidx.compose.material3.LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth(0.68f)
-                        .clip(RoundedCornerShape(99.dp))
+                com.example.ui.components.common.DockLinearProgressBar(
+                    modifier = Modifier.fillMaxWidth(0.76f)
                 )
             } else {
                 Icon(
