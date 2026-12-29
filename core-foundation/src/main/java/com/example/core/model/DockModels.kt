@@ -437,7 +437,7 @@ data class StreamConfig(
     val isCustomResolution: Boolean = false,
     val width: Int = 1920,
     val height: Int = 1080,
-    val dpi: Int = 240,
+    val dpi: Int = 0,
     val maxFps: Int = 60,
     val bitrateMbps: Float = 0f,
     val videoCodec: VideoCodecType = VideoCodecType.AUTO,

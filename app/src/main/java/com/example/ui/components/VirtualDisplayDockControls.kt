@@ -2,10 +2,10 @@ package com.example.ui.components
 
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -25,8 +24,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +39,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -51,251 +50,157 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.model.TargetAppEntry
 import com.example.ui.icons.filled.Apps
-import com.example.ui.icons.filled.Fullscreen
-import com.example.ui.icons.filled.PhoneAndroid
+import com.example.ui.icons.filled.Cast
+import com.example.ui.icons.filled.DesktopWindows
 import com.example.ui.icons.filled.ScreenRotation
-import com.example.ui.icons.filled.SportsEsports
-import com.example.ui.theme.MonoTextStyle
 
 /**
- * Fixed-height single horizontal strip for Virtual Display / Local ADB Dock mode.
- * Keeping this row at a constant 48.dp prevents vertical layout jump when toggling
- * single-app mode, fullscreen, landscape, or gamepad controls.
+ * Compact single-row mode selector for Virtual Display sessions.
+ * Picks what the virtual display shows (Display, Desktop, or a single App)
+ * without duplicating controls from the input strip (Gamepad / Fullscreen).
  */
 @Composable
 internal fun VirtualDisplaySteadyRow(
-    isLocalAdb: Boolean,
     singleAppMode: Boolean,
     desktopMode: Boolean = false,
     selectedAppLabel: String,
     isLandscapeActive: Boolean,
-    isGamepadActive: Boolean,
-    isStreaming: Boolean,
     onSelectPlainDisplay: () -> Unit = {},
     onToggleDesktopMode: () -> Unit = {},
     onOpenAppPicker: () -> Unit,
-    onToggleSingleAppMode: () -> Unit,
-    onEnterFullScreen: () -> Unit,
     onToggleLandscape: () -> Unit,
-    onOpenGamepad: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isPlainDisplay = !singleAppMode && !desktopMode && selectedAppLabel.isBlank()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val isAppMode = singleAppMode || selectedAppLabel.isNotBlank()
+    val isPlainDisplay = !isAppMode && !desktopMode
+    val appChipLabel = selectedAppLabel.ifBlank {
+        stringResource(R.string.dock_vd_app_chip)
+    }
+
+    MachinedCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
     ) {
-        if (isLocalAdb) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VirtualDisplayModeSegment(
+                label = stringResource(R.string.dock_vd_new_display_chip),
+                icon = Icons.Filled.Cast,
+                selected = isPlainDisplay,
+                testTag = "vd_plain_display_chip",
+                onClick = onSelectPlainDisplay,
+                modifier = Modifier.weight(1f)
+            )
+            VirtualDisplayModeSegment(
+                label = stringResource(R.string.dock_vd_desktop_chip),
+                icon = Icons.Filled.DesktopWindows,
+                selected = desktopMode,
+                testTag = "vd_desktop_chip",
+                onClick = onToggleDesktopMode,
+                modifier = Modifier.weight(1f)
+            )
+            VirtualDisplayModeSegment(
+                label = appChipLabel,
+                icon = Icons.Filled.Apps,
+                selected = isAppMode,
+                testTag = "vd_pick_app_chip",
+                onClick = onOpenAppPicker,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onToggleLandscape,
+                modifier = Modifier.testTag("vd_landscape_chip")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ScreenRotation,
+                    contentDescription = stringResource(
+                        if (isLandscapeActive) R.string.dock_action_portrait else R.string.dock_action_landscape
+                    ),
+                    tint = if (isLandscapeActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirtualDisplayModeSegment(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = Color.Transparent,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
-                modifier = Modifier.testTag("vd_local_adb_badge")
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(
+                    width = if (selected) 1.25.dp else 1.dp,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.PhoneAndroid,
+                        imageVector = icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(14.dp)
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = stringResource(R.string.dock_local_adb_badge),
-                        style = MonoTextStyle,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
-
-        FilterChip(
-            selected = isPlainDisplay,
-            onClick = onSelectPlainDisplay,
-            leadingIcon = if (isPlainDisplay) {
-                {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            } else {
-                null
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.dock_vd_new_display_chip),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            },
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("vd_plain_display_chip")
-        )
-
-        FilterChip(
-            selected = desktopMode,
-            onClick = onToggleDesktopMode,
-            leadingIcon = if (desktopMode) {
-                {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            } else {
-                null
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.dock_vd_desktop_chip),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            },
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("vd_desktop_chip")
-        )
-
-        FilterChip(
-            selected = singleAppMode,
-            onClick = onToggleSingleAppMode,
-            leadingIcon = if (singleAppMode) {
-                {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            } else {
-                null
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.dock_single_app_chip),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            },
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("vd_single_app_chip")
-        )
-
-        FilterChip(
-            selected = selectedAppLabel.isNotBlank(),
-            onClick = onOpenAppPicker,
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Apps,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-            },
-            label = {
-                Text(
-                    text = selectedAppLabel.ifBlank { stringResource(R.string.dock_pick_app_chip) },
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("vd_pick_app_chip")
-        )
-
-        FilterChip(
-            selected = isGamepadActive,
-            onClick = onOpenGamepad,
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.SportsEsports,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.dock_action_gamepad),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            },
-            colors = if (isStreaming && isGamepadActive) {
-                FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-            } else {
-                FilterChipDefaults.filterChipColors()
-            },
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("vd_gamepad_chip")
-        )
-
-        FilterChip(
-            selected = isLandscapeActive,
-            onClick = onToggleLandscape,
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.ScreenRotation,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-            },
-            label = {
-                Text(
-                    text = stringResource(
-                        if (isLandscapeActive) R.string.dock_action_portrait else R.string.dock_action_landscape
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            },
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("vd_landscape_chip")
-        )
-
-        FilterChip(
-            selected = false,
-            onClick = onEnterFullScreen,
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Fullscreen,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.dock_action_fullscreen),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            },
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("vd_fullscreen_chip")
-        )
     }
 }
 

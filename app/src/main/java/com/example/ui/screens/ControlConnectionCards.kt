@@ -340,12 +340,6 @@ internal fun InputDeviceShareCard(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Icon(
-                            imageVector = Icons.Filled.SwapHoriz,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
                     }
                 }
                 Surface(

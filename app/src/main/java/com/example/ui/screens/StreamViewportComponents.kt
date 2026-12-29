@@ -242,6 +242,7 @@ internal fun StreamViewportCard(
     topBarHidden: Boolean = false,
     onToggleTopBarHidden: (() -> Unit)? = null,
     fillViewportHeight: Boolean = true,
+    videoStretchMode: MoonlightVideoStretchMode? = null,
     sunshineHost: String = "",
     fallbackWireGuardIp: String = "",
     moonlightVPlusConfig: MoonlightVPlusConfig = MoonlightVPlusConfig(),
@@ -358,10 +359,15 @@ internal fun StreamViewportCard(
     val latestRotationDeg by rememberUpdatedState(effectiveRemoteRotationDeg)
     val latestOnSendTouch by rememberUpdatedState(onSendTouch)
 
-    val activeStretchMode = if (isMoonlightMode) {
+    val activeStretchMode = videoStretchMode ?: if (isMoonlightMode) {
         moonlightVPlusConfig.videoStretchMode
     } else {
         MoonlightVideoStretchMode.FIT
+    }
+    val framebufferContentScale = when (activeStretchMode) {
+        MoonlightVideoStretchMode.FIT -> ContentScale.Fit
+        MoonlightVideoStretchMode.FILL -> ContentScale.Crop
+        MoonlightVideoStretchMode.STRETCH -> ContentScale.FillBounds
     }
     val (streamScaleX, streamScaleY) = remember(
         viewportSize,
@@ -410,7 +416,7 @@ internal fun StreamViewportCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = if (isFullScreen) RectangleShape else MaterialTheme.shapes.extraLarge,
+        shape = if (isFullScreen) RectangleShape else androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
         color = if (isFullScreen || (telemetry.isStreaming && isVideoMode)) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow,
         border = if (isFullScreen) {
             null
@@ -422,141 +428,6 @@ internal fun StreamViewportCard(
         }
     ) {
         Column(modifier = if (fillViewportHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
-            // Top HUD bar placed ABOVE the video viewport so buttons never overlap the screen
-            AnimatedVisibility(
-                visible = !isFullScreen && !topBarHidden,
-                enter = DockMotion.rowEnter,
-                exit = DockMotion.rowExit
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            TelemetryPill(
-                                label = telemetry.transportLabel,
-                                dotColor = if (telemetry.isStreaming) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
-                            )
-                            if (isCameraMode) {
-                                TelemetryPill(
-                                    label = if (autoRotateCamera) "ROT ${effectiveRemoteRotationDeg}° AUTO" else "ROT ${effectiveRemoteRotationDeg}°",
-                                    dotColor = if (autoRotateCamera) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
-                                )
-                            }
-                            if (telemetry.isStreaming && isVideoMode && !isInlineWebStreaming && !isDeskflowKvmStreaming) {
-                                TelemetryPill(
-                                    label = "${"%.0f".format(telemetry.fps)} FPS",
-                                    dotColor = MaterialTheme.colorScheme.primary
-                                )
-                                TelemetryPill(
-                                    label = "${"%.1f".format(telemetry.decodeLatencyMs)} ms",
-                                    dotColor = if (telemetry.decodeLatencyMs <= 16f) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary
-                                )
-                                TelemetryPill(
-                                    label = "${"%.1f".format(telemetry.bitrateMbps)}M",
-                                    dotColor = MaterialTheme.colorScheme.primary
-                                )
-                            } else if (isInlineWebStreaming && embeddedStreamWebLabel.isNotBlank()) {
-                                TelemetryPill(
-                                    label = embeddedStreamWebLabel,
-                                    dotColor = MaterialTheme.colorScheme.primary
-                                )
-                            } else if (!telemetry.isStreaming && isMoonlightMode) {
-                                val moonlightPill = if (moonlightVPlusConfig.isSteamSelected() && moonlightVPlusConfig.steamAppId.isNotBlank()) {
-                                    "Steam #${moonlightVPlusConfig.steamAppId}"
-                                } else {
-                                    moonlightVPlusConfig.selectedAppTitle.ifBlank { "Desktop" }
-                                }
-                                TelemetryPill(
-                                    label = moonlightPill,
-                                    dotColor = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.widthIn(max = 172.dp)
-                                )
-                            }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (onOpenTerminal != null) {
-                                IconButton(
-                                    onClick = onOpenTerminal,
-                                    modifier = Modifier.testTag("viewport_terminal_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Terminal,
-                                        contentDescription = "Open Stream Terminal",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            if (onEnterFullScreen != null && uiState.streamConfig.mode != RemoteMode.MIC_AUDIO) {
-                                IconButton(
-                                    onClick = onEnterFullScreen,
-                                    modifier = Modifier.testTag("hud_fullscreen_stream_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Fullscreen,
-                                        contentDescription = "Fullscreen stream",
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                            val showStopInHeader = (telemetry.isStreaming || (isMoonlightMode && (moonlightSessionState.isConnected || moonlightSessionState.isConnecting))) &&
-                                uiState.streamConfig.mode != RemoteMode.MIC_AUDIO
-                            if (showStopInHeader) {
-                                if (isInlineWebStreaming) {
-                                    IconButton(
-                                        onClick = { inlineWebViewRef?.reload() },
-                                        modifier = Modifier.testTag("hud_inline_web_reload_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Refresh,
-                                            contentDescription = "Reload",
-                                            tint = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                                if (!isMoonlightMode && !isInlineWebStreaming && !isDeskflowKvmStreaming) {
-                                    IconButton(
-                                        onClick = { quickOverlayOpen = !quickOverlayOpen },
-                                        modifier = Modifier.testTag("hud_quick_overlay_toggle")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Tune,
-                                            contentDescription = stringResource(R.string.cd_stream_quick_overlay),
-                                            tint = if (quickOverlayOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = onStopStream,
-                                    modifier = Modifier.testTag("hud_stop_stream_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Stop,
-                                        contentDescription = stringResource(R.string.action_stop_stream),
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             // Pure unobstructed video viewport
             val showStandby = (!telemetry.isStreaming && !isSteamLinkVideoLive) ||
                 uiState.streamConfig.mode == RemoteMode.MIC_AUDIO ||
@@ -567,13 +438,32 @@ internal fun StreamViewportCard(
                     (uiState.streamConfig.mode == RemoteMode.VNC && vncRoutingPreference != ClientRoutingPreference.EXTERNAL_APP && vncSessionState.needsPassword) ||
                     (uiState.streamConfig.mode == RemoteMode.MOONLIGHT && moonlightSessionState.activePairPin != null)
                 )
+            val rawAspectW = when {
+                uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null -> vncFramebuffer.width.toFloat()
+                uiState.streamConfig.mode == RemoteMode.RDP && freeRdpFramebuffer != null -> freeRdpFramebuffer.width.toFloat()
+                else -> latestVideoW
+            }.coerceAtLeast(1f)
+            val rawAspectH = when {
+                uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null -> vncFramebuffer.height.toFloat()
+                uiState.streamConfig.mode == RemoteMode.RDP && freeRdpFramebuffer != null -> freeRdpFramebuffer.height.toFloat()
+                else -> latestVideoH
+            }.coerceAtLeast(1f)
+            val normRot = CameraRotationHelper.normalizeDegrees(effectiveRemoteRotationDeg)
+            val isQuarterRot = normRot == 90 || normRot == 270
+            val targetViewportAspect = (if (isQuarterRot) rawAspectH / rawAspectW else rawAspectW / rawAspectH)
+                .coerceIn(0.95f, 2.4f)
+            val animatedViewportAspect by animateFloatAsState(
+                targetValue = targetViewportAspect,
+                animationSpec = tween(durationMillis = 220),
+                label = "viewport_aspect_anim"
+            )
             val viewportBoxModifier = when {
                 fillViewportHeight -> Modifier
                     .fillMaxWidth()
                     .weight(1f)
                 !showStandby && isVideoMode -> Modifier
                     .fillMaxWidth()
-                    .aspectRatio(if (topBarHidden) 16f / 9.2f else 16f / 10f)
+                    .aspectRatio(animatedViewportAspect)
                 hasStandbyEditor -> Modifier
                     .fillMaxWidth()
                     .heightIn(min = 248.dp)
@@ -620,7 +510,7 @@ internal fun StreamViewportCard(
                     Image(
                         bitmap = vncImg,
                         contentDescription = "Live VNC desktop framebuffer",
-                        contentScale = ContentScale.Fit,
+                        contentScale = framebufferContentScale,
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(vncFramebuffer.width, vncFramebuffer.height) {
@@ -699,7 +589,7 @@ internal fun StreamViewportCard(
                     Image(
                         bitmap = rdpImg,
                         contentDescription = "Live Windows RD framebuffer",
-                        contentScale = ContentScale.Fit,
+                        contentScale = framebufferContentScale,
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(freeRdpFramebuffer.width, freeRdpFramebuffer.height) {
@@ -2146,8 +2036,11 @@ internal fun StreamViewportCard(
                     }
                 }
 
-                // Glowing virtual cursor reticle when Stream Touchpad mode is active
-                if (showVirtualCursor && isVideoMode) {
+                // Compact virtual cursor reticle for non-UHID touchpad modes;
+                // Android UHID uses the remote/local OS's own native cursor instead.
+                val usesNativeUhidCursor = !uiState.streamConfig.mode.isPcRemote &&
+                    uiState.streamConfig.cursorMode == com.example.core.model.CursorMode.ANDROID_UHID
+                if (showVirtualCursor && isVideoMode && !usesNativeUhidCursor) {
                     val primaryTint = MaterialTheme.colorScheme.primary
                     val tertiaryTint = MaterialTheme.colorScheme.tertiary
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -2155,76 +2048,22 @@ internal fun StreamViewportCard(
                         val cy = cursorY.coerceIn(0f, 1f) * size.height
                         val tint = if (cursorHeld) tertiaryTint else primaryTint
                         drawCircle(
-                            color = tint.copy(alpha = 0.25f),
-                            radius = (if (cursorHeld) 22.dp else 18.dp).toPx(),
+                            color = tint.copy(alpha = 0.22f),
+                            radius = (if (cursorHeld) 10.dp else 8.dp).toPx(),
                             center = Offset(cx, cy)
                         )
                         drawCircle(
                             color = tint,
-                            radius = (if (cursorHeld) 11.dp else 9.dp).toPx(),
+                            radius = (if (cursorHeld) 5.5.dp else 4.5.dp).toPx(),
                             center = Offset(cx, cy),
-                            style = Stroke(width = 2.dp.toPx())
+                            style = Stroke(width = 1.25.dp.toPx())
                         )
                         drawCircle(
                             color = Color.White,
-                            radius = 3.dp.toPx(),
+                            radius = 1.5.dp.toPx(),
                             center = Offset(cx, cy)
                         )
                     }
-                }
-                if (isLiveVideoViewport) {
-                    ViewportLiveStatusStrip(
-                        telemetry = telemetry,
-                        expanded = liveStatusExpanded,
-                        onToggleExpanded = { liveStatusExpanded = !liveStatusExpanded },
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp)
-                    )
-                    ViewportCornerQuickActions(
-                        showPip = onEnterPipMode != null,
-                        showScreenshot = textureViewRef != null ||
-                            (uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null) ||
-                            (uiState.streamConfig.mode == RemoteMode.RDP && freeRdpFramebuffer != null),
-                        onEnterPipMode = { onEnterPipMode?.invoke() },
-                        onCaptureScreenshot = {
-                            val bmp = try {
-                                if (uiState.streamConfig.mode == RemoteMode.VNC && vncFramebuffer != null) {
-                                    vncFramebuffer.copy(Bitmap.Config.ARGB_8888, false)
-                                } else if (uiState.streamConfig.mode == RemoteMode.RDP && freeRdpFramebuffer != null) {
-                                    freeRdpFramebuffer.copy(Bitmap.Config.ARGB_8888, false)
-                                } else {
-                                    textureViewRef?.bitmap
-                                }
-                            } catch (_: Throwable) {
-                                null
-                            }
-                            if (bmp == null) {
-                                Toast.makeText(context, "Screenshot unavailable right now", Toast.LENGTH_SHORT).show()
-                            } else {
-                                coroutineScope.launch {
-                                    val result = withContext(Dispatchers.IO) {
-                                        saveViewportBitmapToGallery(context, bmp)
-                                    }
-                                    val msg = result.fold(
-                                        onSuccess = { "Saved $it to Pictures/DockLink" },
-                                        onFailure = { it.message ?: "Could not save screenshot" }
-                                    )
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(4.dp)
-                    )
-                    ViewportGestureHintPill(
-                        visible = !gestureHintDismissed,
-                        onDismiss = dismissGestureHint,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 12.dp, start = 12.dp, end = 104.dp)
-                    )
                 }
                 if (!isFullScreen && topBarHidden && onToggleTopBarHidden != null) {
                     Surface(

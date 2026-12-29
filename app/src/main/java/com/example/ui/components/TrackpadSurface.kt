@@ -263,8 +263,8 @@ fun TrackpadSurface(
                 }
             }
 
-            // Live glowing touch indicator dots & fading motion trails
-            if (!amoledBlack || activePointers.isNotEmpty() || trailPoints.isNotEmpty()) {
+            // Live glowing touch indicator dots & fading motion trails (hidden on translucent video overlays)
+            if (!translucentOverlay && (!amoledBlack || activePointers.isNotEmpty() || trailPoints.isNotEmpty())) {
                 val activeRingTint = if (amoledBlack) SignalCyan else accentColor
                 val activeHoldTint = if (amoledBlack) TelemetryAmber else holdColor
                 Canvas(modifier = Modifier.fillMaxSize()) {

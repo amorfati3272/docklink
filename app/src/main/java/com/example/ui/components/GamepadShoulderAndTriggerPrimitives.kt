@@ -64,7 +64,8 @@ internal fun HoldablePadButton(
     hapticsEnabled: Boolean = true,
     isTrigger: Boolean = false,
     turbo: Boolean = false,
-    stickyLocked: Boolean = false
+    stickyLocked: Boolean = false,
+    visualHeight: androidx.compose.ui.unit.Dp? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -137,6 +138,7 @@ internal fun HoldablePadButton(
     }
 
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .pointerInput(label, turbo) {
                 awaitEachGesture {
@@ -187,8 +189,13 @@ internal fun HoldablePadButton(
             shape = innerShape,
             color = faceFill,
             border = faceBorder,
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = (if (visualHeight != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .height(visualHeight)
+            } else {
+                Modifier.fillMaxSize()
+            })
                 .offset(y = travelY)
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
@@ -252,7 +259,8 @@ internal fun AnalogTriggerSlider(
     accent: Color,
     hapticsEnabled: Boolean,
     onValueChanged: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visualHeight: androidx.compose.ui.unit.Dp? = null
 ) {
     val clamped = value.coerceIn(0f, 1f)
     val active = clamped > 0.02f
@@ -297,6 +305,7 @@ internal fun AnalogTriggerSlider(
     val pct = (clamped * 100f).roundToInt()
 
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .pointerInput(label, fillFromRight) {
@@ -342,8 +351,13 @@ internal fun AnalogTriggerSlider(
             shape = RoundedCornerShape(if (isSkinned) 10.dp else 12.dp),
             color = baseColor,
             border = BorderStroke(if (active) 2.5.dp else 1.dp, outlineColor),
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = (if (visualHeight != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .height(visualHeight)
+            } else {
+                Modifier.fillMaxSize()
+            })
                 .offset(y = travelY)
                 .clip(RoundedCornerShape(if (isSkinned) 10.dp else 12.dp))
         ) {

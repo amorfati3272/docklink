@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,14 +41,6 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.components.DockMotion
 import com.example.ui.components.SectionHeader
-import com.example.ui.components.StandardTransportCycleTile
-import com.example.ui.components.common.HeaderActionGrid
-import com.example.ui.components.common.HeaderActionItem
-import com.example.ui.components.common.HeaderDrawerCard
-import com.example.ui.components.common.HeaderDrawerDivider
-import com.example.ui.components.common.HeaderDrawerSectionLabel
-import com.example.ui.components.common.HeaderSegmentItem
-import com.example.ui.components.common.HeaderSegmentedRow
 import com.example.ui.icons.filled.Apps
 import com.example.ui.icons.filled.BatterySaver
 import com.example.ui.icons.filled.Dashboard
@@ -58,7 +49,6 @@ import com.example.ui.icons.filled.ExpandLess
 import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.GridView
 import com.example.ui.icons.filled.Palette
-import com.example.ui.icons.filled.Save
 import com.example.ui.icons.filled.Security
 import com.example.ui.icons.filled.Tune
 
@@ -99,19 +89,15 @@ enum class SettingsTab(
 }
 
 /**
- * Hub-matched pinned top bar for Settings:
- * Back button + expandable status/view-mode drawer + 1-tap Decks/Tabs switch tile.
+ * Pinned top bar for Settings:
+ * Back button + status header pill + 1-tap square Decks/Tabs switch button.
  */
 @Composable
 fun SettingsTransportHeader(
     viewMode: SettingsViewMode,
     activeTab: SettingsTab,
-    drawerExpanded: Boolean,
-    onDrawerExpandedChange: (Boolean) -> Unit,
     onSelectViewMode: (SettingsViewMode) -> Unit,
     onNavigateBack: () -> Unit,
-    onOpenStartupGuide: () -> Unit,
-    onExportBackup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dotColor = if (viewMode == SettingsViewMode.DECKS) {
@@ -163,18 +149,12 @@ fun SettingsTransportHeader(
             }
 
             Surface(
-                onClick = { onDrawerExpandedChange(!drawerExpanded) },
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (drawerExpanded) dotColor.copy(alpha = 0.5f)
-                    else MaterialTheme.colorScheme.outlineVariant
-                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
-                    .testTag("settings_view_mode_drawer_toggle")
             ) {
                 Row(
                     modifier = Modifier
@@ -205,94 +185,28 @@ fun SettingsTransportHeader(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Icon(
-                        imageVector = if (drawerExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = stringResource(
-                            if (drawerExpanded) R.string.settings_drawer_collapse_cd
-                            else R.string.settings_drawer_expand_cd
-                        ),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
             }
 
-            StandardTransportCycleTile(
-                label = stringResource(
-                    if (viewMode == SettingsViewMode.DECKS) R.string.hub_mode_decks
-                    else R.string.hub_mode_tabs
-                ),
-                icon = if (viewMode == SettingsViewMode.DECKS) Icons.Filled.Dashboard else Icons.Filled.Apps,
-                contentDescription = stringResource(R.string.settings_toggle_view_mode_cd),
+            Surface(
                 onClick = {
                     val next = if (viewMode == SettingsViewMode.DECKS) SettingsViewMode.TABS
                     else SettingsViewMode.DECKS
                     onSelectViewMode(next)
                 },
-                testTag = "settings_view_mode_cycle_btn"
-            )
-        }
-
-        AnimatedVisibility(
-            visible = drawerExpanded,
-            enter = DockMotion.panelEnter,
-            exit = DockMotion.panelExit
-        ) {
-            HeaderDrawerCard(maxHeight = 320.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HeaderDrawerSectionLabel(text = stringResource(R.string.drawer_section_view_mode))
-                    HeaderSegmentedRow(
-                        items = listOf(
-                            HeaderSegmentItem(
-                                label = stringResource(R.string.hub_mode_decks),
-                                icon = Icons.Filled.Dashboard,
-                                selected = viewMode == SettingsViewMode.DECKS,
-                                testTag = "settings_mode_decks_chip",
-                                onClick = {
-                                    onSelectViewMode(SettingsViewMode.DECKS)
-                                    onDrawerExpandedChange(false)
-                                }
-                            ),
-                            HeaderSegmentItem(
-                                label = stringResource(R.string.hub_mode_tabs),
-                                icon = Icons.Filled.Apps,
-                                selected = viewMode == SettingsViewMode.TABS,
-                                testTag = "settings_mode_tabs_chip",
-                                onClick = {
-                                    onSelectViewMode(SettingsViewMode.TABS)
-                                    onDrawerExpandedChange(false)
-                                }
-                            )
-                        )
-                    )
-                }
-
-                HeaderDrawerDivider()
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HeaderDrawerSectionLabel(text = stringResource(R.string.drawer_section_quick_actions))
-                    HeaderActionGrid(
-                        columns = 2,
-                        items = listOf(
-                            HeaderActionItem(
-                                label = stringResource(R.string.settings_action_startup_guide),
-                                icon = Icons.Filled.Info,
-                                testTag = "settings_drawer_guide_btn",
-                                onClick = {
-                                    onDrawerExpandedChange(false)
-                                    onOpenStartupGuide()
-                                }
-                            ),
-                            HeaderActionItem(
-                                label = stringResource(R.string.settings_action_export_backup),
-                                icon = Icons.Filled.Save,
-                                testTag = "settings_drawer_export_btn",
-                                onClick = {
-                                    onDrawerExpandedChange(false)
-                                    onExportBackup()
-                                }
-                            )
-                        )
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("settings_view_mode_cycle_btn")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (viewMode == SettingsViewMode.DECKS) Icons.Filled.Dashboard else Icons.Filled.Apps,
+                        contentDescription = stringResource(R.string.settings_toggle_view_mode_cd),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

@@ -182,8 +182,12 @@ object ScrcpyProtocolCodec {
                         add("camera_fps=${config.maxFps.coerceIn(15, 60)}")
                     }
                     RemoteMode.VIRTUAL_DISPLAY -> {
-                        val dpi = config.dpi.coerceIn(120, 480)
-                        add("new_display=${config.width}x${config.height}/$dpi")
+                        val displaySpec = if (config.dpi > 0) {
+                            "${config.width}x${config.height}/${config.dpi.coerceIn(120, 480)}"
+                        } else {
+                            "${config.width}x${config.height}"
+                        }
+                        add("new_display=$displaySpec")
                         add("vd_destroy_content=true")
                         add("display_ime_policy=local")
                         if (isServerVersionAtLeast(resolvedVersion, 5, 1)) {

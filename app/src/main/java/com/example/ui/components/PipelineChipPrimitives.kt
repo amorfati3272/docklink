@@ -121,7 +121,7 @@ fun StandardTransportCycleTile(
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     onClick: () -> Unit,
     testTag: String,
-    trailingIcon: ImageVector? = Icons.Filled.SwapHoriz,
+    trailingIcon: ImageVector? = null,
     stripChoices: List<StripChoice> = emptyList(),
     modifier: Modifier = Modifier
 ) {

@@ -382,13 +382,6 @@ internal fun FullScreenKeyboardStage(
                         onMechanicalModeChange(!mechanicalMode)
                     }
                 },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.SwapHoriz,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
                 label = {
                     Text(
                         text = stringResource(

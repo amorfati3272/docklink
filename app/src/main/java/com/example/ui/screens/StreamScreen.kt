@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -111,6 +113,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -175,8 +178,7 @@ import com.example.ui.theme.MonoTextStyle
 import kotlin.math.roundToInt
 
 internal enum class StreamInputMode(val label: String) {
-    TOUCH("Touch"),
-    TOUCHPAD("Touchpad"),
+    TOUCHPAD("Mouse"),
     KEYBOARD("Keyboard"),
     GAMEPAD("Gamepad"),
     MEDIA("Media")
@@ -195,6 +197,11 @@ fun StreamScreen(
     uiState: DockUiState,
     streamTelemetry: StreamTelemetry,
     connectedEndpoint: String?,
+    embeddedLocalAdbEndpoint: String = "",
+    savedDevices: List<com.example.data.local.TargetDeviceEntity> = emptyList(),
+    onSelectDevice: (com.example.data.local.TargetDeviceEntity) -> Unit = {},
+    onSelectLocalAdbDevice: (() -> Unit)? = null,
+    onDisconnectAdb: (() -> Unit)? = null,
     resolutionLabelStyle: ResolutionLabelStyle,
     activeDeviceName: String?,
     hasSavedDeviceProfile: Boolean,
@@ -228,6 +235,8 @@ fun StreamScreen(
     onSendHidKey: (Byte?, Byte, Int?) -> Unit = { _, _, adb -> if (adb != null) onSendKey(adb) },
     onSendMediaAction: (String, Int) -> Unit = { _, adb -> onSendKey(adb) },
     onSendMouseButton: (Int, Boolean) -> Unit = { _, _ -> },
+    onSendRelativeMouse: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onSendMouseClick: (Int) -> Unit = {},
     onSendWheel: (Int) -> Unit = {},
     onSendText: (String) -> Unit,
     onTogglePower: (Boolean) -> Unit,
@@ -390,23 +399,66 @@ fun StreamScreen(
     val context = LocalContext.current
     val isMoonlightMode = uiState.streamConfig.mode == RemoteMode.MOONLIGHT
     val localIps = remember(context) { com.example.ui.LocalDeviceIdentity.resolveLocalIpv4Set() }
-    val isLocalAdbSession = remember(connectedEndpoint, localIps) {
-        com.example.ui.LocalDeviceIdentity.isLocalHost(connectedEndpoint, localIps)
-    }
-    var showVdAppPicker by rememberSaveable { mutableStateOf(false) }
-    val selectedVdAppLabel = remember(uiState.streamConfig.launchAppPackage, uiState.targetApps) {
-        val pkg = uiState.streamConfig.launchAppPackage.trim()
-        if (pkg.isBlank()) ""
-        else uiState.targetApps.firstOrNull { it.packageName == pkg }?.label
-            ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    val activeDeviceEndpoint = connectedEndpoint?.takeIf { it.isNotBlank() }
+        ?: uiState.selectedDevice?.let { "${it.host}:${it.adbPort}" }
+    val isLocalAdbSession = remember(activeDeviceEndpoint, localIps) {
+        com.example.ui.LocalDeviceIdentity.isLocalHost(activeDeviceEndpoint, localIps)
     }
     var showTerminalOverlay by rememberSaveable { mutableStateOf(false) }
     var pendingTerminalPrefill by remember { mutableStateOf<String?>(null) }
-    var activeInput by rememberSaveable { mutableStateOf(StreamInputMode.TOUCH) }
+    var activeInput by rememberSaveable { mutableStateOf(StreamInputMode.TOUCHPAD) }
     val keyboardOpen = activeInput == StreamInputMode.KEYBOARD
     var fullScreenOverlay by rememberSaveable { mutableStateOf(FullScreenStreamOverlay.TOUCH) }
     var topBarHidden by rememberSaveable { mutableStateOf(false) }
     var showGamepadCustomize by remember { mutableStateOf(false) }
+    var showGamepadSlotsDialog by remember { mutableStateOf(false) }
+    var showMouseSlotsDialog by remember { mutableStateOf(false) }
+    var showKeyboardSlotsDialog by remember { mutableStateOf(false) }
+    var showMediaSlotsDialog by remember { mutableStateOf(false) }
+    var gamepadQuickSlots by remember(context) {
+        mutableStateOf(com.example.ui.components.loadGamepadQuickSlots(context))
+    }
+    var mouseQuickSlots by remember(context) {
+        mutableStateOf(com.example.ui.components.loadStreamMouseQuickSlots(context))
+    }
+    var keyboardQuickSlots by remember(context) {
+        mutableStateOf(com.example.ui.components.loadKeyboardQuickSlots(context))
+    }
+    var mediaQuickSlots by remember(context) {
+        mutableStateOf(com.example.ui.components.loadMediaQuickSlots(context))
+    }
+    var mouseLayout by rememberSaveable {
+        mutableStateOf(com.example.ui.components.MouseLayoutVariant.DIRECT_TOUCH)
+    }
+    var keyboardLayout by rememberSaveable {
+        mutableStateOf(com.example.ui.components.KeyboardLayoutVariant.LIVE)
+    }
+    var mediaLayout by rememberSaveable {
+        mutableStateOf(com.example.ui.components.MediaLayoutVariant.REMOTE)
+    }
+    var specialistSlotOverride by rememberSaveable {
+        mutableStateOf<com.example.ui.components.GamepadQuickSlot?>(null)
+    }
+    val streamPrefs = remember(context) {
+        context.getSharedPreferences("docklink_stream_device_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    val streamDeviceKey = remember(activeDeviceEndpoint, uiState.selectedDevice?.id) {
+        activeDeviceEndpoint?.takeIf { it.isNotBlank() }
+            ?: uiState.selectedDevice?.id?.let { "dev_$it" }
+            ?: "default"
+    }
+    var streamVideoStretchMode by remember(streamPrefs) {
+        val savedId = streamPrefs.getString("stretch_mode", null)
+        mutableStateOf(
+            com.example.core.moonlight.MoonlightVideoStretchMode.entries.firstOrNull { it.name == savedId }
+                ?: com.example.core.moonlight.MoonlightVideoStretchMode.FIT
+        )
+    }
+    val effectiveVideoStretchMode = if (isMoonlightMode) {
+        moonlightVPlusConfig.videoStretchMode
+    } else {
+        streamVideoStretchMode
+    }
     var gamepadEditLayoutMode by remember { mutableStateOf(false) }
     var virtualCursorX by remember { mutableFloatStateOf(0.5f) }
     var virtualCursorY by remember { mutableFloatStateOf(0.5f) }
@@ -414,6 +466,65 @@ fun StreamScreen(
     var targetScreenOn by rememberSaveable { mutableStateOf(true) }
     var fullScreenLandscape by rememberSaveable { mutableStateOf(false) }
     var fullScreenPipelineVisible by rememberSaveable { mutableStateOf(true) }
+    var matchViewportRes by remember(streamPrefs) {
+        mutableStateOf(streamPrefs.getBoolean("match_viewport_res", true))
+    }
+    val setMatchViewportRes: (Boolean) -> Unit = { enabled ->
+        matchViewportRes = enabled
+        streamPrefs.edit().putBoolean("match_viewport_res", enabled).apply()
+    }
+
+    val density = LocalDensity.current
+    val physicalScreenPx = remember(context) {
+        val wm = context.getSystemService(WindowManager::class.java)
+        if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = wm.maximumWindowMetrics.bounds
+            b.width().coerceAtLeast(480) to b.height().coerceAtLeast(480)
+        } else {
+            val dm = context.resources.displayMetrics
+            dm.widthPixels.coerceAtLeast(480) to dm.heightPixels.coerceAtLeast(480)
+        }
+    }
+    var dockAreaSizePx by remember { mutableStateOf(IntSize.Zero) }
+    val shortScreenPx = minOf(physicalScreenPx.first, physicalScreenPx.second)
+    val longScreenPx = maxOf(physicalScreenPx.first, physicalScreenPx.second)
+    val wideThresholdPx = with(density) { 760.dp.roundToPx() }
+    val fallbackDockW = if (dockAreaSizePx.width > 0) dockAreaSizePx.width else shortScreenPx
+    val fallbackDockH = if (dockAreaSizePx.height > 0) dockAreaSizePx.height else longScreenPx
+    val isDockWide = fallbackDockW >= wideThresholdPx
+    val (targetViewportW, targetViewportH) = remember(
+        isFullScreen,
+        fullScreenLandscape,
+        isDockWide,
+        fallbackDockW,
+        fallbackDockH,
+        shortScreenPx,
+        longScreenPx,
+        density.density
+    ) {
+        val (rawW, rawH) = when {
+            isFullScreen && fullScreenLandscape -> longScreenPx to shortScreenPx
+            isFullScreen -> {
+                val landH = (shortScreenPx * 9f / 16f).roundToInt().coerceAtLeast(360)
+                shortScreenPx to landH
+            }
+            isDockWide -> {
+                val padPx = with(density) { 48.dp.roundToPx() }
+                val chromePx = with(density) { 120.dp.roundToPx() }
+                val colW = ((fallbackDockW - padPx).coerceAtLeast(480) * (1.25f / 2.25f)).roundToInt()
+                val colH = (fallbackDockH - chromePx).coerceAtLeast(360)
+                colW to colH
+            }
+            else -> {
+                val padPx = with(density) { 32.dp.roundToPx() }
+                val inlineW = (fallbackDockW - padPx).coerceAtLeast(480)
+                val inlineH = with(density) { 248.dp.roundToPx() }.coerceAtLeast(360)
+                inlineW to inlineH
+            }
+        }
+        StreamConfig.alignToMacroblock(rawW, min = 480, max = StreamConfig.MAX_STREAM_EDGE) to
+            StreamConfig.alignToMacroblock(rawH, min = 360, max = StreamConfig.MAX_STREAM_EDGE)
+    }
 
     LaunchedEffect(isLocalAdbSession, uiState.streamConfig.mode) {
         if (isLocalAdbSession &&
@@ -451,14 +562,15 @@ fun StreamScreen(
 
     val enterFullScreenOverlay = {
         fullScreenOverlay = when (activeInput) {
-            StreamInputMode.TOUCHPAD -> FullScreenStreamOverlay.TOUCHPAD
+            StreamInputMode.TOUCHPAD -> if (mouseLayout == com.example.ui.components.MouseLayoutVariant.DIRECT_TOUCH) {
+                FullScreenStreamOverlay.TOUCH
+            } else {
+                FullScreenStreamOverlay.TOUCHPAD
+            }
             StreamInputMode.GAMEPAD -> FullScreenStreamOverlay.GAMEPAD
             else -> FullScreenStreamOverlay.TOUCH
         }
-        val useLandscape = streamTelemetry.isStreaming && (
-            uiState.streamConfig.mode.isPcRemote ||
-                uiState.streamConfig.orientation == DisplayOrientation.HORIZONTAL
-            )
+        val useLandscape = false
         fullScreenLandscape = useLandscape
         if (!streamTelemetry.isStreaming) {
             fullScreenPipelineVisible = true
@@ -466,69 +578,227 @@ fun StreamScreen(
         onFullScreenChanged(true, useLandscape)
     }
 
-    val toggleLandscapeViewport = {
-        val nextLand = !fullScreenLandscape
-        fullScreenLandscape = nextLand
-        if (nextLand) {
-            fullScreenOverlay = when (activeInput) {
-                StreamInputMode.TOUCHPAD -> FullScreenStreamOverlay.TOUCHPAD
-                StreamInputMode.GAMEPAD -> FullScreenStreamOverlay.GAMEPAD
-                else -> FullScreenStreamOverlay.TOUCH
-            }
-            if (!streamTelemetry.isStreaming) {
-                fullScreenPipelineVisible = true
-            }
-            onFullScreenChanged(true, true)
-        } else {
-            onFullScreenChanged(isFullScreen, false)
-        }
-    }
-
-    val openVdGamepad = {
-        if (virtualDragHeld) {
-            virtualDragHeld = false
-            onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
-        }
-        activeInput = StreamInputMode.GAMEPAD
-        fullScreenOverlay = FullScreenStreamOverlay.GAMEPAD
-        if (isFullScreen) {
-            fullScreenPipelineVisible = false
-        }
-    }
-
-    if (showVdAppPicker) {
-        com.example.ui.components.VirtualDisplaySingleAppDialog(
-            isLocalAdb = isLocalAdbSession,
-            targetApps = uiState.targetApps,
-            isLoadingApps = uiState.isLoadingApps,
-            selectedPackage = uiState.streamConfig.launchAppPackage,
-            onRefreshApps = onLoadTargetApps,
-            onSelectApp = { pkg, label ->
-                onUpdateConfig { cfg ->
-                    if (pkg.isBlank()) {
-                        cfg.copy(launchAppPackage = "")
-                    } else {
-                        cfg.copy(
-                            vdSingleAppMode = true,
-                            vdDesktopMode = false,
-                            launchAppPackage = pkg
-                        )
-                    }
+    val showScrcpyControlBar = !uiState.streamConfig.mode.isPcRemote && !isLocalAdbSession
+    val streamBottomControlBar: @Composable () -> Unit = {
+        if (showScrcpyControlBar) {
+            RemoteControlBar(
+                keyboardActive = keyboardOpen,
+                onSendKey = onSendKey,
+                onOpenKeyboard = {
+                    activeInput = if (keyboardOpen) StreamInputMode.TOUCHPAD else StreamInputMode.KEYBOARD
+                },
+                onTogglePower = {
+                    targetScreenOn = !targetScreenOn
+                    onTogglePower(targetScreenOn)
                 }
-                if (pkg.isNotBlank()) {
-                    onNotify(
-                        if (streamTelemetry.isStreaming) "Selected $label — restart stream to launch inside viewport"
-                        else "Ready to run $label inside viewport"
-                    )
-                }
-            },
-            onDismiss = { showVdAppPicker = false }
-        )
+            )
+        }
     }
 
     val cycleGamepadStyle = {
         val styles = GamepadStyle.entries
         onSetGamepadStyle(styles[(gamepadStyle.ordinal + 1) % styles.size])
+    }
+
+    val activeGamepadQuickSlot = remember(
+        specialistSlotOverride,
+        gamepadStyle,
+        gamepadGeometryLayout,
+        gamepadHidProfile
+    ) {
+        when {
+            specialistSlotOverride != null -> specialistSlotOverride!!
+            gamepadGeometryLayout == com.example.data.GamepadGeometryLayout.ARCADE_6 ->
+                com.example.ui.components.GamepadQuickSlot.ARCADE
+            gamepadGeometryLayout == com.example.data.GamepadGeometryLayout.RETRO ->
+                com.example.ui.components.GamepadQuickSlot.RETRO
+            else -> when (gamepadStyle) {
+                GamepadStyle.XBOX -> com.example.ui.components.GamepadQuickSlot.XBOX
+                GamepadStyle.NINTENDO -> com.example.ui.components.GamepadQuickSlot.SWITCH
+                GamepadStyle.DUALSENSE -> com.example.ui.components.GamepadQuickSlot.DUALSENSE
+            }
+        }
+    }
+
+    val applyGamepadQuickSlot: (com.example.ui.components.GamepadQuickSlot) -> Unit = { slot ->
+        specialistSlotOverride = if (slot.isSpecialistStage) slot else null
+        streamPrefs.edit().putString("gp_slot_$streamDeviceKey", slot.id).apply()
+        slot.mappedStyle?.let { nextStyle ->
+            onSetGamepadStyle(nextStyle)
+            if (isMoonlightMode) {
+                val mappedSpoof = when (nextStyle) {
+                    GamepadStyle.XBOX -> com.example.core.moonlight.MoonlightControllerSpoof.XBOX_360
+                    GamepadStyle.DUALSENSE -> com.example.core.moonlight.MoonlightControllerSpoof.PS5_DUALSENSE
+                    GamepadStyle.NINTENDO -> com.example.core.moonlight.MoonlightControllerSpoof.SWITCH_PRO
+                }
+                onUpdateMoonlightVPlusConfig { it.copy(controllerSpoof = mappedSpoof) }
+            }
+        }
+        slot.mappedGeometry?.let(onSetGamepadGeometryLayout)
+        slot.mappedGenrePreset?.let(onApplyGamepadGenrePreset)
+        if (slot.isSpecialistStage) {
+            onSetGamepadHidProfile(slot.mappedHidProfile)
+        } else if (gamepadHidProfile == HidControllerProfile.BUTTON_BOX ||
+            gamepadHidProfile == HidControllerProfile.FLIGHT_STICK ||
+            gamepadHidProfile == HidControllerProfile.RACING_WHEEL ||
+            gamepadHidProfile == HidControllerProfile.MOTION_CONTROLLER
+        ) {
+            onSetGamepadHidProfile(HidControllerProfile.WINDOWS_DINPUT)
+        }
+    }
+
+    val usesNativeUhidCursor = !uiState.streamConfig.mode.isPcRemote &&
+        uiState.streamConfig.cursorMode == com.example.core.model.CursorMode.ANDROID_UHID
+
+    fun moveVirtualCursor(dxPx: Float, dyPx: Float) {
+        if (usesNativeUhidCursor) {
+            val dx = dxPx.roundToInt()
+            val dy = dyPx.roundToInt()
+            if (dx != 0 || dy != 0) {
+                onSendRelativeMouse(dx, dy, 0)
+            }
+            return
+        }
+        val nextX = (virtualCursorX + dxPx / 900f).coerceIn(0f, 1f)
+        val nextY = (virtualCursorY + dyPx / 650f).coerceIn(0f, 1f)
+        virtualCursorX = nextX
+        virtualCursorY = nextY
+        val supportsHover = uiState.streamConfig.mode == RemoteMode.MOONLIGHT ||
+            uiState.streamConfig.mode == RemoteMode.VNC ||
+            uiState.streamConfig.mode == RemoteMode.RDP
+        if (virtualDragHeld || supportsHover) {
+            onSendTouch(MotionEvent.ACTION_MOVE, nextX, nextY)
+        }
+    }
+
+    fun tapAtVirtualCursor() {
+        if (usesNativeUhidCursor) {
+            onSendMouseClick(1)
+            return
+        }
+        onSendTouch(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
+        onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+    }
+
+    fun setVirtualDragHeld(held: Boolean) {
+        if (held == virtualDragHeld) return
+        virtualDragHeld = held
+        if (usesNativeUhidCursor) {
+            onSendMouseButton(1, held)
+            return
+        }
+        if (held) {
+            onSendTouch(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
+        } else {
+            onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+        }
+    }
+
+    val cycleGamepadQuickSlot = {
+        val slots = gamepadQuickSlots.ifEmpty { com.example.ui.components.GamepadQuickSlot.DEFAULT_SLOTS }
+        val currentIdx = slots.indexOf(activeGamepadQuickSlot)
+        val nextSlot = slots[(currentIdx + 1) % slots.size]
+        applyGamepadQuickSlot(nextSlot)
+    }
+
+    val cycleMouseSlot = {
+        setVirtualDragHeld(false)
+        val slots = mouseQuickSlots.ifEmpty { com.example.ui.components.MouseLayoutVariant.STREAM_DEFAULT_SLOTS }
+        val currentIdx = slots.indexOf(mouseLayout)
+        val nextLayout = slots[(currentIdx + 1) % slots.size]
+        mouseLayout = nextLayout
+        streamPrefs.edit().putString("mouse_layout_$streamDeviceKey", nextLayout.id).apply()
+    }
+
+    val cycleKeyboardSlot = {
+        val slots = keyboardQuickSlots.ifEmpty { com.example.ui.components.KeyboardLayoutVariant.DEFAULT_SLOTS }
+        val currentIdx = slots.indexOf(keyboardLayout)
+        keyboardLayout = slots[(currentIdx + 1) % slots.size]
+    }
+
+    val cycleMediaSlot = {
+        val slots = mediaQuickSlots.ifEmpty { com.example.ui.components.MediaLayoutVariant.DEFAULT_SLOTS }
+        val currentIdx = slots.indexOf(mediaLayout)
+        mediaLayout = slots[(currentIdx + 1) % slots.size]
+    }
+
+    LaunchedEffect(streamDeviceKey) {
+        val savedModeName = streamPrefs.getString("input_mode_$streamDeviceKey", null)
+        if (savedModeName == "TOUCH") {
+            activeInput = StreamInputMode.TOUCHPAD
+            mouseLayout = com.example.ui.components.MouseLayoutVariant.DIRECT_TOUCH
+        } else {
+            StreamInputMode.entries.firstOrNull { it.name == savedModeName }?.let { savedMode ->
+                activeInput = savedMode
+            }
+            val savedMouseLayoutId = streamPrefs.getString("mouse_layout_$streamDeviceKey", null)
+            com.example.ui.components.MouseLayoutVariant.entries.firstOrNull { it.id == savedMouseLayoutId }?.let { savedMouse ->
+                mouseLayout = savedMouse
+            }
+        }
+        val savedSlotId = streamPrefs.getString("gp_slot_$streamDeviceKey", null)
+        com.example.ui.components.GamepadQuickSlot.fromId(savedSlotId)?.let { savedSlot ->
+            specialistSlotOverride = if (savedSlot.isSpecialistStage) savedSlot else null
+            savedSlot.mappedStyle?.let(onSetGamepadStyle)
+            savedSlot.mappedGeometry?.let(onSetGamepadGeometryLayout)
+            savedSlot.mappedGenrePreset?.let(onApplyGamepadGenrePreset)
+            if (savedSlot.isSpecialistStage) {
+                onSetGamepadHidProfile(savedSlot.mappedHidProfile)
+            }
+        }
+    }
+
+    if (showGamepadSlotsDialog) {
+        com.example.ui.components.GamepadQuickSlotsDialog(
+            selectedSlots = gamepadQuickSlots,
+            onSave = { nextSlots ->
+                gamepadQuickSlots = nextSlots
+                com.example.ui.components.saveGamepadQuickSlots(context, nextSlots)
+            },
+            onDismiss = { showGamepadSlotsDialog = false }
+        )
+    }
+    if (showMouseSlotsDialog) {
+        com.example.ui.components.MouseQuickSlotsDialog(
+            selectedSlots = mouseQuickSlots,
+            includeDirectTouch = true,
+            onSave = { nextSlots ->
+                mouseQuickSlots = nextSlots
+                com.example.ui.components.saveStreamMouseQuickSlots(context, nextSlots)
+                if (mouseLayout !in nextSlots && nextSlots.isNotEmpty()) {
+                    setVirtualDragHeld(false)
+                    mouseLayout = nextSlots.first()
+                    streamPrefs.edit().putString("mouse_layout_$streamDeviceKey", mouseLayout.id).apply()
+                }
+            },
+            onDismiss = { showMouseSlotsDialog = false }
+        )
+    }
+    if (showKeyboardSlotsDialog) {
+        com.example.ui.components.KeyboardQuickSlotsDialog(
+            selectedSlots = keyboardQuickSlots,
+            onSave = { nextSlots ->
+                keyboardQuickSlots = nextSlots
+                com.example.ui.components.saveKeyboardQuickSlots(context, nextSlots)
+                if (keyboardLayout !in nextSlots && nextSlots.isNotEmpty()) {
+                    keyboardLayout = nextSlots.first()
+                }
+            },
+            onDismiss = { showKeyboardSlotsDialog = false }
+        )
+    }
+    if (showMediaSlotsDialog) {
+        com.example.ui.components.MediaQuickSlotsDialog(
+            selectedSlots = mediaQuickSlots,
+            onSave = { nextSlots ->
+                mediaQuickSlots = nextSlots
+                com.example.ui.components.saveMediaQuickSlots(context, nextSlots)
+                if (mediaLayout !in nextSlots && nextSlots.isNotEmpty()) {
+                    mediaLayout = nextSlots.first()
+                }
+            },
+            onDismiss = { showMediaSlotsDialog = false }
+        )
     }
 
     if (showGamepadCustomize) {
@@ -645,32 +915,113 @@ fun StreamScreen(
         }
     }
 
-    fun moveVirtualCursor(dxPx: Float, dyPx: Float) {
-        val nextX = (virtualCursorX + dxPx / 900f).coerceIn(0f, 1f)
-        val nextY = (virtualCursorY + dyPx / 650f).coerceIn(0f, 1f)
-        virtualCursorX = nextX
-        virtualCursorY = nextY
-        val supportsHover = uiState.streamConfig.mode == RemoteMode.MOONLIGHT ||
-            uiState.streamConfig.mode == RemoteMode.VNC ||
-            uiState.streamConfig.mode == RemoteMode.RDP
-        if (virtualDragHeld || supportsHover) {
-            onSendTouch(MotionEvent.ACTION_MOVE, nextX, nextY)
-        }
+
+
+    val selectStreamInputMode: (StreamInputMode) -> Unit = { mode ->
+        setVirtualDragHeld(false)
+        activeInput = mode
+        streamPrefs.edit().putString("input_mode_$streamDeviceKey", mode.name).apply()
     }
 
-    fun tapAtVirtualCursor() {
-        onSendTouch(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
-        onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
+    val streamModeStripSlot: @Composable (() -> Unit) -> Unit = { onEnterFs ->
+        StreamInputModeStrip(
+            activeInput = activeInput,
+            onSelectInput = selectStreamInputMode,
+            onEnterFullScreen = onEnterFs,
+            activeGamepadQuickSlot = activeGamepadQuickSlot,
+            gamepadQuickSlots = gamepadQuickSlots,
+            onCycleGamepadSlot = cycleGamepadQuickSlot,
+            onApplyGamepadSlot = applyGamepadQuickSlot,
+            onOpenGamepadSlots = { showGamepadSlotsDialog = true },
+            mouseLayout = mouseLayout,
+            mouseQuickSlots = mouseQuickSlots,
+            onCycleMouseSlot = cycleMouseSlot,
+            onSelectMouseLayout = { nextLayout ->
+                setVirtualDragHeld(false)
+                mouseLayout = nextLayout
+                streamPrefs.edit().putString("mouse_layout_$streamDeviceKey", nextLayout.id).apply()
+            },
+            onOpenMouseSlots = { showMouseSlotsDialog = true },
+            keyboardLayout = keyboardLayout,
+            keyboardQuickSlots = keyboardQuickSlots,
+            onCycleKeyboardSlot = cycleKeyboardSlot,
+            onSelectKeyboardLayout = { keyboardLayout = it },
+            onOpenKeyboardSlots = { showKeyboardSlotsDialog = true },
+            mediaLayout = mediaLayout,
+            mediaQuickSlots = mediaQuickSlots,
+            onCycleMediaSlot = cycleMediaSlot,
+            onSelectMediaLayout = { mediaLayout = it },
+            onOpenMediaSlots = { showMediaSlotsDialog = true }
+        )
     }
 
-    fun setVirtualDragHeld(held: Boolean) {
-        if (held == virtualDragHeld) return
-        virtualDragHeld = held
-        if (held) {
-            onSendTouch(MotionEvent.ACTION_DOWN, virtualCursorX, virtualCursorY)
-        } else {
-            onSendTouch(MotionEvent.ACTION_UP, virtualCursorX, virtualCursorY)
-        }
+    val streamActiveDeckSlot: @Composable (Int, () -> Unit) -> Unit = { padHeightDp, onEnterFs ->
+        StreamActiveInputDeck(
+            activeInput = activeInput,
+            trackpadSensitivity = trackpadSensitivity,
+            virtualDragHeld = virtualDragHeld,
+            showKeyboardModifiers = showKeyboardModifiers,
+            onToggleShowModifiers = onSetShowKeyboardModifiers,
+            gamepadState = gamepadState,
+            gamepadScale = gamepadScale,
+            gamepadOpacity = gamepadOpacity,
+            gamepadHapticsEnabled = gamepadHapticsEnabled,
+            gamepadVibrationIntensity = gamepadVibrationIntensity,
+            gamepadStyle = gamepadStyle,
+            gamepadLayoutMode = gamepadLayoutMode,
+            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
+            gamepadShowL3R3 = gamepadShowL3R3,
+            gamepadGyroEnabled = isMoonlightMode && gamepadGyroEnabled,
+            gamepadGyroSensitivity = gamepadGyroSensitivity,
+            gamepadGyroTarget = gamepadGyroTarget,
+            gamepadAnalogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers &&
+                gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
+            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
+            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
+            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
+            gamepadShowReadouts = gamepadShowReadouts,
+            gamepadControlOffsets = gamepadControlOffsets,
+            gamepadEditLayoutMode = gamepadEditLayoutMode,
+            onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
+            onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
+            gamepadHidProfile = gamepadHidProfile,
+            gamepadGeometryLayout = gamepadGeometryLayout,
+            gamepadButtonBoxCount = gamepadButtonBoxCount,
+            gamepadButtonBoxTapLanes = gamepadButtonBoxTapLanes,
+            gamepadWheelThreePedal = gamepadWheelThreePedal,
+            gamepadFlightHotas = gamepadFlightHotas,
+            gamepadButtonBoxLabels = gamepadButtonBoxLabels,
+            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
+            onCycleGamepadStyle = cycleGamepadStyle,
+            onSelectGamepadStyle = onSetGamepadStyle,
+            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
+            gamepadMacros = gamepadMacros,
+            activeRouteLabel = if (isMoonlightMode) {
+                streamTelemetry.transportLabel
+            } else {
+                connectedEndpoint?.let { "ADB • $it" }.orEmpty()
+            },
+            isMoonlightMode = isMoonlightMode,
+            isBluetoothHid = isMoonlightMode,
+            fillAvailableHeight = true,
+            onRelativeMove = ::moveVirtualCursor,
+            onRelativeTap = ::tapAtVirtualCursor,
+            onRelativeLongPressChanged = ::setVirtualDragHeld,
+            onSendKey = onSendKey,
+            onSendHidKey = onSendHidKey,
+            onSendMediaAction = onSendMediaAction,
+            onSendMouseButton = onSendMouseButton,
+            onSendWheel = onSendWheel,
+            onSendText = onSendText,
+            onCloseKeyboard = { activeInput = StreamInputMode.TOUCHPAD },
+            onOpenGamepadCustomize = { showGamepadCustomize = true },
+            onEnterFullScreen = onEnterFs,
+            padHeightDp = padHeightDp,
+            mouseLayout = mouseLayout,
+            keyboardLayout = keyboardLayout,
+            onSelectKeyboardLayout = { keyboardLayout = it },
+            mediaLayout = mediaLayout
+        )
     }
 
     var autoRotateCamera by rememberSaveable { mutableStateOf(true) }
@@ -681,25 +1032,81 @@ fun StreamScreen(
     }
 
     val isConnectedStreaming = streamTelemetry.isStreaming
+    var lastAppliedViewportModeKey by remember {
+        mutableStateOf<Triple<Boolean, Boolean, Boolean>?>(null)
+    }
+    LaunchedEffect(
+        matchViewportRes,
+        uiState.streamConfig.mode,
+        targetViewportW,
+        targetViewportH,
+        isFullScreen,
+        fullScreenLandscape,
+        isDockWide,
+        isConnectedStreaming
+    ) {
+        val modeSupportsViewport = uiState.streamConfig.mode != RemoteMode.MIC_AUDIO &&
+            uiState.streamConfig.mode != RemoteMode.REMOTE_CAM
+        if (!matchViewportRes || !modeSupportsViewport) {
+            lastAppliedViewportModeKey = null
+            return@LaunchedEffect
+        }
+        val currentKey = Triple(isFullScreen, fullScreenLandscape, isDockWide)
+        val wDiff = kotlin.math.abs(uiState.streamConfig.width - targetViewportW)
+        val hDiff = kotlin.math.abs(uiState.streamConfig.height - targetViewportH)
+        if (!isConnectedStreaming) {
+            if (wDiff >= 8 || hDiff >= 8 || !uiState.streamConfig.isCustomResolution) {
+                onUpdateConfig { cfg ->
+                    cfg.withCustomResolution(targetViewportW, targetViewportH, alignStep = 8)
+                }
+            }
+            lastAppliedViewportModeKey = currentKey
+        } else if (lastAppliedViewportModeKey != null && lastAppliedViewportModeKey != currentKey) {
+            if (wDiff >= 16 || hDiff >= 16) {
+                onApplyLiveConfigChange { cfg ->
+                    cfg.withCustomResolution(targetViewportW, targetViewportH, alignStep = 8)
+                }
+            }
+            lastAppliedViewportModeKey = currentKey
+        } else if (lastAppliedViewportModeKey == null) {
+            lastAppliedViewportModeKey = currentKey
+        }
+    }
     val showPipeline = !isConnectedStreaming && !keyboardOpen
     var selectedStreamFamilyName by rememberSaveable {
-        mutableStateOf(StreamTransportFamily.ALL.name)
+        mutableStateOf(
+            if (isLocalAdbSession) StreamTransportFamily.THIS_DEVICE.name
+            else StreamTransportFamily.ALL.name
+        )
     }
     val activeStreamFamily = StreamTransportFamily.entries.firstOrNull {
         it.name == selectedStreamFamilyName
     } ?: StreamTransportFamily.ALL
+    var prevIsLocalAdbSession by remember { mutableStateOf(isLocalAdbSession) }
+    LaunchedEffect(isLocalAdbSession) {
+        if (isLocalAdbSession && !prevIsLocalAdbSession) {
+            selectedStreamFamilyName = StreamTransportFamily.THIS_DEVICE.name
+        } else if (!isLocalAdbSession && prevIsLocalAdbSession && activeStreamFamily == StreamTransportFamily.THIS_DEVICE) {
+            selectedStreamFamilyName = StreamTransportFamily.ALL.name
+        }
+        prevIsLocalAdbSession = isLocalAdbSession
+    }
     var lastScrcpyMode by rememberSaveable { mutableStateOf(RemoteMode.VIRTUAL_DISPLAY) }
     var lastRdMode by rememberSaveable { mutableStateOf(RemoteMode.MOONLIGHT) }
     LaunchedEffect(uiState.streamConfig.mode) {
         if (uiState.streamConfig.mode.isPcRemote) {
             lastRdMode = uiState.streamConfig.mode
-            if (activeStreamFamily == StreamTransportFamily.SCRCPY) {
+            if (activeStreamFamily == StreamTransportFamily.SCRCPY || activeStreamFamily == StreamTransportFamily.THIS_DEVICE) {
                 selectedStreamFamilyName = StreamTransportFamily.REMOTE_DESKTOP.name
             }
         } else {
             lastScrcpyMode = uiState.streamConfig.mode
             if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
-                selectedStreamFamilyName = StreamTransportFamily.SCRCPY.name
+                selectedStreamFamilyName = if (isLocalAdbSession) {
+                    StreamTransportFamily.THIS_DEVICE.name
+                } else {
+                    StreamTransportFamily.SCRCPY.name
+                }
             }
         }
     }
@@ -713,12 +1120,26 @@ fun StreamScreen(
                 val nextMode = lastRdMode.takeIf { it in visibleRd } ?: visibleRd.firstOrNull() ?: RemoteMode.MOONLIGHT
                 onSelectMode(nextMode)
             }
-            StreamTransportFamily.SCRCPY -> if (uiState.streamConfig.mode.isPcRemote) {
-                val visibleScrcpy = RemoteMode.entries.filter {
-                    !it.isPcRemote && it.id !in hiddenModeIds
+            StreamTransportFamily.SCRCPY -> {
+                if (isLocalAdbSession) {
+                    if (isConnectedStreaming) onStopStream()
+                    onDisconnectAdb?.invoke()
                 }
-                val nextMode = lastScrcpyMode.takeIf { it in visibleScrcpy } ?: visibleScrcpy.firstOrNull() ?: RemoteMode.VIRTUAL_DISPLAY
-                onSelectMode(nextMode)
+                if (uiState.streamConfig.mode.isPcRemote) {
+                    val visibleScrcpy = RemoteMode.entries.filter {
+                        !it.isPcRemote && it.id !in hiddenModeIds
+                    }
+                    val nextMode = lastScrcpyMode.takeIf { it in visibleScrcpy } ?: visibleScrcpy.firstOrNull() ?: RemoteMode.VIRTUAL_DISPLAY
+                    onSelectMode(nextMode)
+                }
+            }
+            StreamTransportFamily.THIS_DEVICE -> {
+                if (uiState.streamConfig.mode != RemoteMode.VIRTUAL_DISPLAY) {
+                    onSelectMode(RemoteMode.VIRTUAL_DISPLAY)
+                }
+                if (!isLocalAdbSession || connectedEndpoint.isNullOrBlank()) {
+                    onSelectLocalAdbDevice?.invoke()
+                }
             }
             StreamTransportFamily.ALL -> Unit
         }
@@ -754,8 +1175,14 @@ fun StreamScreen(
                 onSendTouch = onSendTouch,
                 isFullScreen = true,
                 fillViewportHeight = fillHeight,
+                videoStretchMode = effectiveVideoStretchMode,
                 onEnterPipMode = onEnterPipMode,
-                showVirtualCursor = isConnectedStreaming && fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD,
+                showVirtualCursor = isConnectedStreaming && if (fullScreenLandscape) {
+                    fullScreenOverlay == FullScreenStreamOverlay.TOUCHPAD
+                } else {
+                    activeInput == StreamInputMode.TOUCHPAD &&
+                        mouseLayout != com.example.ui.components.MouseLayoutVariant.DIRECT_TOUCH
+                },
                 cursorX = virtualCursorX,
                 cursorY = virtualCursorY,
                 cursorHeld = virtualDragHeld,
@@ -816,21 +1243,12 @@ fun StreamScreen(
         }
         val fullscreenPipelineItems: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                StreamMiddleControlDeck(
-                    mode = uiState.streamConfig.mode,
-                    adbControlBar = {
-                        RemoteControlBar(
-                            keyboardActive = keyboardOpen,
-                            onSendKey = onSendKey,
-                            onOpenKeyboard = {
-                                activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
-                            },
-                            onTogglePower = {
-                                targetScreenOn = !targetScreenOn
-                                onTogglePower(targetScreenOn)
-                            }
-                        )
-                    },
+                if (uiState.streamConfig.mode.isPcRemote || showScrcpyControlBar) {
+                    StreamMiddleControlDeck(
+                        mode = uiState.streamConfig.mode,
+                        adbControlBar = {
+                            streamBottomControlBar()
+                        },
                     sunshineHost = sunshineHost,
                     moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
                     routingPreference = moonlightRoutingPreference,
@@ -904,9 +1322,10 @@ fun StreamScreen(
                     onScanRemoteHosts = onScanRemoteHosts,
                     onSelectDiscoveredRemoteHost = onSelectDiscoveredRemoteHost,
                     steamLinkState = steamLinkState,
-                    onPairSteamHost = onPairSteamHost,
-                    onNotify = onNotify
-                )
+                        onPairSteamHost = onPairSteamHost,
+                        onNotify = onNotify
+                    )
+                }
                 StreamTuningCard(
                     config = uiState.streamConfig,
                     activeCustomModeId = uiState.activeCustomModeId,
@@ -982,7 +1401,9 @@ fun StreamScreen(
                     },
                     onOpenTermux = onOpenTermux,
                     transportFamily = activeStreamFamily,
-                    isLocalAdbSession = isLocalAdbSession
+                    isLocalAdbSession = isLocalAdbSession,
+                    matchViewportRes = matchViewportRes,
+                    onToggleMatchViewportRes = setMatchViewportRes
                 )
                 AnimatedVisibility(
                     visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
@@ -1003,136 +1424,52 @@ fun StreamScreen(
             }
         }
 
+        if (!fullScreenLandscape) {
+            StreamPortraitFullscreenScaffold(
+                modeShortLabel = uiState.streamConfig.mode.shortLabel,
+                isConnectedStreaming = isConnectedStreaming,
+                fullScreenPipelineVisible = fullScreenPipelineVisible,
+                showScrcpyControlBar = showScrcpyControlBar,
+                onTogglePipeline = { fullScreenPipelineVisible = !fullScreenPipelineVisible },
+                onRotateToLandscape = {
+                    fullScreenLandscape = true
+                    onFullScreenChanged(true, true)
+                },
+                onExitFullScreen = {
+                    setVirtualDragHeld(false)
+                    fullScreenLandscape = false
+                    onFullScreenChanged(false, false)
+                },
+                viewport = fullscreenViewport,
+                pipelineItems = fullscreenPipelineItems,
+                bottomControlBar = streamBottomControlBar,
+                modeStrip = streamModeStripSlot,
+                activeDeck = streamActiveDeckSlot,
+                terminalOverlay = terminalOverlay
+            )
+            return
+        }
+
         if (!isConnectedStreaming) {
-            // Pre-stream Fullscreen Viewport + Pipeline overlay (automatically transitions to pure stream when live)
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .safeDrawingPadding()
-                    .testTag("stream_fullscreen_container")
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            TelemetryPill(
-                                label = "${uiState.streamConfig.mode.shortLabel} · FULLSCREEN",
-                                dotColor = MaterialTheme.colorScheme.primary
-                            )
-                            FilterChip(
-                                selected = fullScreenPipelineVisible,
-                                onClick = { fullScreenPipelineVisible = !fullScreenPipelineVisible },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = {
-                                    Text(
-                                        text = if (fullScreenPipelineVisible) "Pipeline On" else "Pipeline",
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("stream_fullscreen_pipeline_toggle")
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    val next = !fullScreenLandscape
-                                    fullScreenLandscape = next
-                                    onFullScreenChanged(true, next)
-                                },
-                                modifier = Modifier.testTag("stream_fullscreen_rotate_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.OrientationSwitch,
-                                    contentDescription = "Rotate fullscreen viewport",
-                                    tint = if (fullScreenLandscape) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    setVirtualDragHeld(false)
-                                    fullScreenLandscape = false
-                                    onFullScreenChanged(false, false)
-                                },
-                                modifier = Modifier.testTag("stream_fullscreen_exit_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Exit fullscreen",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    val isWideFullscreen = maxWidth >= 700.dp
-                    if (!fullScreenPipelineVisible) {
-                        fullscreenViewport(Modifier.fillMaxSize(), true)
-                    } else if (isWideFullscreen) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            fullscreenViewport(
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                true
-                            )
-                            LazyColumn(
-                                modifier = Modifier
-                                    .weight(1.05f)
-                                    .fillMaxHeight(),
-                                contentPadding = PaddingValues(bottom = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                item(key = "fullscreen_wide_pipeline") {
-                                    fullscreenPipelineItems()
-                                }
-                            }
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            item(key = "fullscreen_portrait_viewport") {
-                                fullscreenViewport(Modifier.fillMaxWidth(), false)
-                            }
-                            item(key = "fullscreen_portrait_pipeline") {
-                                fullscreenPipelineItems()
-                            }
-                        }
-                    }
-                }
-                terminalOverlay()
-            }
+            StreamLandscapePreStreamScaffold(
+                modeShortLabel = uiState.streamConfig.mode.shortLabel,
+                fullScreenPipelineVisible = fullScreenPipelineVisible,
+                fullScreenLandscape = fullScreenLandscape,
+                onTogglePipeline = { fullScreenPipelineVisible = !fullScreenPipelineVisible },
+                onToggleRotate = {
+                    val next = !fullScreenLandscape
+                    fullScreenLandscape = next
+                    onFullScreenChanged(true, next)
+                },
+                onExitFullScreen = {
+                    setVirtualDragHeld(false)
+                    fullScreenLandscape = false
+                    onFullScreenChanged(false, false)
+                },
+                viewport = fullscreenViewport,
+                pipelineItems = fullscreenPipelineItems,
+                terminalOverlay = terminalOverlay
+            )
             return
         }
 
@@ -1269,111 +1606,49 @@ fun StreamScreen(
                     }
                 )
             } else {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .safeDrawingPadding()
-                        .padding(10.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(
-                        FullScreenStreamOverlay.TOUCH to "Touch",
-                        FullScreenStreamOverlay.TOUCHPAD to "Pad",
-                        FullScreenStreamOverlay.GAMEPAD to "Pad+"
-                    ).forEach { (overlay, label) ->
-                        val selected = fullScreenOverlay == overlay
-                        Surface(
-                            onClick = {
-                                setVirtualDragHeld(false)
-                                fullScreenOverlay = overlay
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("stream_fullscreen_mode_${overlay.name.lowercase()}")
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (overlay == FullScreenStreamOverlay.GAMEPAD) "Gamepad" else label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                    Surface(
-                        onClick = {
-                            val nextLand = !fullScreenLandscape
-                            fullScreenLandscape = nextLand
-                            onFullScreenChanged(true, nextLand)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_fullscreen_rotate_btn")
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ScreenRotation,
-                                contentDescription = "Rotate screen",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = {
-                            setVirtualDragHeld(false)
-                            fullScreenLandscape = false
-                            onFullScreenChanged(false, false)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("stream_fullscreen_exit_btn")
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Exit fullscreen",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
+                StreamOverlayModeChipsRow(
+                    fullScreenOverlay = fullScreenOverlay,
+                    onSelectOverlay = { overlay ->
+                        setVirtualDragHeld(false)
+                        fullScreenOverlay = overlay
+                    },
+                    onToggleRotate = {
+                        val nextLand = !fullScreenLandscape
+                        fullScreenLandscape = nextLand
+                        onFullScreenChanged(true, nextLand)
+                    },
+                    onExitFullScreen = {
+                        setVirtualDragHeld(false)
+                        fullScreenLandscape = false
+                        onFullScreenChanged(false, false)
+                    },
+                    modifier = Modifier.align(Alignment.TopEnd)
+                )
             }
             terminalOverlay()
         }
         return
     }
-    val headerTitle = if (uiState.streamConfig.mode.isPcRemote) {
+    val liveHeaderTitle = if (isConnectedStreaming) {
+        if (isMoonlightMode) {
+            val rtt = if (moonlightSessionState.enetRttMs > 0f) moonlightSessionState.enetRttMs else moonlightSessionState.rttMs
+            val fpsVal = streamTelemetry.fps.takeIf { it > 0f }
+            if (fpsVal != null) {
+                "${"%.0f".format(rtt)}ms · ${"%.0f".format(fpsVal)} FPS"
+            } else {
+                "${"%.0f".format(rtt)}ms · LIVE"
+            }
+        } else {
+            val decMs = streamTelemetry.decodeLatencyMs
+            val fpsVal = streamTelemetry.fps
+            when {
+                fpsVal > 0f && decMs > 0f -> "${"%.0f".format(decMs)}ms · ${"%.0f".format(fpsVal)} FPS"
+                fpsVal > 0f -> "${"%.0f".format(fpsVal)} FPS · LIVE"
+                else -> "LIVE"
+            }
+        }
+    } else null
+    val headerTitle = liveHeaderTitle ?: if (uiState.streamConfig.mode.isPcRemote) {
         when (uiState.streamConfig.mode) {
             RemoteMode.MOONLIGHT -> moonlightSessionState.hostInfo?.hostName?.ifBlank { sunshineHost }
                 ?: sunshineHost.ifBlank { uiState.streamConfig.mode.title }
@@ -1387,49 +1662,67 @@ fun StreamScreen(
     val remoteDesktopLabel = stringResource(R.string.stream_family_rd)
     val readyLabel = stringResource(R.string.stream_ready)
     val headerSubtitle = buildString {
-        append(uiState.streamConfig.mode.shortLabel)
-        append(" · ")
         if (isConnectedStreaming) {
-            append(streamTelemetry.transportLabel.ifBlank { liveUpperLabel })
-        } else if (activeStreamFamily == StreamTransportFamily.ALL) {
-            append(allTransportsLabel)
-        } else if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
-            val activeEndpoint = when (uiState.streamConfig.mode) {
-                RemoteMode.MOONLIGHT -> moonlightSessionState.activeHostRouteLabel.ifBlank {
-                    moonlightVPlusConfig.hostRoute.label
+            val vw = streamTelemetry.videoWidth.takeIf { it > 0 } ?: uiState.streamConfig.width
+            val vh = streamTelemetry.videoHeight.takeIf { it > 0 } ?: uiState.streamConfig.height
+            val codec = if (isMoonlightMode) {
+                moonlightSessionState.activeCodec.ifBlank { streamTelemetry.codecName }
+            } else {
+                streamTelemetry.codecName
+            }
+            val parts = buildList {
+                if (vw > 0 && vh > 0) add("${vw}×${vh}")
+                if (codec.isNotBlank() && codec != "-") add(codec)
+                if (isMoonlightMode && moonlightSessionState.packetLossPct > 0f) {
+                    add("${"%.1f".format(moonlightSessionState.packetLossPct)}% loss")
                 }
-                RemoteMode.VNC -> vncConfig.resolveEndpoint(fallbackWg = fallbackWireGuardIp)
-                    .takeIf { it.isNotBlank() }?.let { "$it:${vncConfig.port}" }
-                    ?: vncSessionState.statusDetail.ifBlank { remoteDesktopLabel }
-                RemoteMode.RDP -> freeRdpConfig.resolveEndpoint(fallbackWg = fallbackWireGuardIp)
-                    .takeIf { it.isNotBlank() }?.let { "$it:${freeRdpConfig.port}" }
-                    ?: freeRdpSessionState.statusDetail.ifBlank { remoteDesktopLabel }
-                RemoteMode.STEAM_REMOTE -> steamLinkState.activeHostName.ifBlank {
-                    steamLinkState.activeHost.ifBlank { remoteDesktopLabel }
-                }
-                RemoteMode.CHROME_REMOTE -> extraRemoteConfig.chromeRemoteWebUrl.removePrefix("https://").removePrefix("http://").ifBlank { "remotedesktop.google.com" }
-                else -> {
-                    val proto = uiState.streamConfig.mode.toExtraRemoteProtocolOrNull()
-                    if (proto != null) {
-                        val h = extraRemoteConfig.resolveHost(fallbackWg = fallbackWireGuardIp)
-                        if (h.isNotBlank()) "$h:${extraRemoteConfig.activePort(proto)}" else remoteDesktopLabel
-                    } else {
-                        remoteDesktopLabel
+            }
+            append(if (parts.isNotEmpty()) parts.joinToString(" · ") else streamTelemetry.transportLabel.ifBlank { liveUpperLabel })
+        } else {
+            append(uiState.streamConfig.mode.shortLabel)
+            append(" · ")
+            if (activeStreamFamily == StreamTransportFamily.ALL) {
+                append(allTransportsLabel)
+            } else if (activeStreamFamily == StreamTransportFamily.THIS_DEVICE) {
+                append(connectedEndpoint?.takeIf { it.isNotBlank() } ?: stringResource(R.string.stream_drawer_device_local_adb))
+            } else if (activeStreamFamily == StreamTransportFamily.REMOTE_DESKTOP) {
+                val activeEndpoint = when (uiState.streamConfig.mode) {
+                    RemoteMode.MOONLIGHT -> moonlightSessionState.activeHostRouteLabel.ifBlank {
+                        moonlightVPlusConfig.hostRoute.label
+                    }
+                    RemoteMode.VNC -> vncConfig.resolveEndpoint(fallbackWg = fallbackWireGuardIp)
+                        .takeIf { it.isNotBlank() }?.let { "$it:${vncConfig.port}" }
+                        ?: vncSessionState.statusDetail.ifBlank { remoteDesktopLabel }
+                    RemoteMode.RDP -> freeRdpConfig.resolveEndpoint(fallbackWg = fallbackWireGuardIp)
+                        .takeIf { it.isNotBlank() }?.let { "$it:${freeRdpConfig.port}" }
+                        ?: freeRdpSessionState.statusDetail.ifBlank { remoteDesktopLabel }
+                    RemoteMode.STEAM_REMOTE -> steamLinkState.activeHostName.ifBlank {
+                        steamLinkState.activeHost.ifBlank { remoteDesktopLabel }
+                    }
+                    RemoteMode.CHROME_REMOTE -> extraRemoteConfig.chromeRemoteWebUrl.removePrefix("https://").removePrefix("http://").ifBlank { "remotedesktop.google.com" }
+                    else -> {
+                        val proto = uiState.streamConfig.mode.toExtraRemoteProtocolOrNull()
+                        if (proto != null) {
+                            val h = extraRemoteConfig.resolveHost(fallbackWg = fallbackWireGuardIp)
+                            if (h.isNotBlank()) "$h:${extraRemoteConfig.activePort(proto)}" else remoteDesktopLabel
+                        } else {
+                            remoteDesktopLabel
+                        }
                     }
                 }
-            }
-            append(activeEndpoint)
-        } else if (!connectedEndpoint.isNullOrBlank()) {
-            val role = uiState.deviceTelemetry.detectedRoleLabel
-            val os = uiState.deviceTelemetry.androidVersion.takeIf { it.isNotBlank() && it != "-" }
-            val detail = listOfNotNull(role.takeIf { it.isNotBlank() }, os).joinToString(" · ")
-            if (detail.isNotBlank()) {
-                append(detail)
+                append(activeEndpoint)
+            } else if (!connectedEndpoint.isNullOrBlank()) {
+                val role = uiState.deviceTelemetry.detectedRoleLabel
+                val os = uiState.deviceTelemetry.androidVersion.takeIf { it.isNotBlank() && it != "-" }
+                val detail = listOfNotNull(role.takeIf { it.isNotBlank() }, os).joinToString(" · ")
+                if (detail.isNotBlank()) {
+                    append(detail)
+                } else {
+                    append(connectedEndpoint)
+                }
             } else {
-                append(connectedEndpoint)
+                append(if (!uiState.streamConfig.mode.isPcRemote) stringResource(R.string.stream_adb_offline) else readyLabel)
             }
-        } else {
-            append(if (!uiState.streamConfig.mode.isPcRemote) stringResource(R.string.stream_adb_offline) else readyLabel)
         }
     }
 
@@ -1536,9 +1829,44 @@ fun StreamScreen(
                     onNotify("Copied $label")
                 },
                 liveSnapshotText = liveSnapshotText,
+                savedDevices = savedDevices,
+                selectedDeviceId = uiState.selectedDevice?.id,
+                connectedEndpoint = connectedEndpoint,
+                embeddedLocalAdbEndpoint = embeddedLocalAdbEndpoint,
+                onSelectDevice = { dev ->
+                    if (activeStreamFamily == StreamTransportFamily.THIS_DEVICE) {
+                        selectedStreamFamilyName = StreamTransportFamily.SCRCPY.name
+                    }
+                    onSelectDevice(dev)
+                },
+                onSelectLocalAdbDevice = onSelectLocalAdbDevice,
+                onDisconnectDevice = if (onDisconnectAdb != null) {
+                    {
+                        if (isConnectedStreaming) onStopStream()
+                        onDisconnectAdb()
+                        if (activeStreamFamily == StreamTransportFamily.THIS_DEVICE) {
+                            selectedStreamFamilyName = StreamTransportFamily.ALL.name
+                        }
+                        onNotify("Disconnected")
+                    }
+                } else null,
+                videoStretchMode = effectiveVideoStretchMode,
+                onSelectVideoStretchMode = { nextMode ->
+                    if (isMoonlightMode) {
+                        onUpdateMoonlightVPlusConfig { it.copy(videoStretchMode = nextMode) }
+                    } else {
+                        streamVideoStretchMode = nextMode
+                        streamPrefs.edit().putString("stretch_mode", nextMode.name).apply()
+                    }
+                },
                 isTv = rememberIsAndroidTv()
             )
-            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onSizeChanged { dockAreaSizePx = it }
+            ) {
                 val isWide = maxWidth >= 760.dp
 
             if (isWide) {
@@ -1580,12 +1908,15 @@ fun StreamScreen(
                                     onTogglePower(targetScreenOn)
                                 },
                                 onSendTouch = onSendTouch,
-                                showVirtualCursor = isConnectedStreaming && activeInput == StreamInputMode.TOUCHPAD,
+                                showVirtualCursor = isConnectedStreaming &&
+                                    activeInput == StreamInputMode.TOUCHPAD &&
+                                    mouseLayout != com.example.ui.components.MouseLayoutVariant.DIRECT_TOUCH,
                                 cursorX = virtualCursorX,
                                 cursorY = virtualCursorY,
                                 cursorHeld = virtualDragHeld,
                                 topBarHidden = topBarHidden,
                                 onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                                videoStretchMode = effectiveVideoStretchMode,
                                 onEnterFullScreen = enterFullScreenOverlay,
                                 onEnterPipMode = onEnterPipMode,
                                 onOpenTerminal = null,
@@ -1643,92 +1974,23 @@ fun StreamScreen(
                             onOpenChromeRemoteStore = onOpenChromeRemoteStore,
                             modifier = Modifier.weight(1f)
                         )
-                        if (uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY) {
-                            Spacer(Modifier.height(6.dp))
-                            com.example.ui.components.VirtualDisplaySteadyRow(
-                                isLocalAdb = isLocalAdbSession,
-                                singleAppMode = uiState.streamConfig.vdSingleAppMode,
-                                desktopMode = uiState.streamConfig.vdDesktopMode,
-                                selectedAppLabel = selectedVdAppLabel,
-                                isLandscapeActive = fullScreenLandscape,
-                                isGamepadActive = activeInput == StreamInputMode.GAMEPAD,
-                                isStreaming = isConnectedStreaming,
-                                onSelectPlainDisplay = {
-                                    onUpdateConfig { cfg ->
-                                        cfg.copy(
-                                            vdSingleAppMode = false,
-                                            vdDesktopMode = false,
-                                            launchAppPackage = ""
-                                        )
-                                    }
-                                },
-                                onToggleDesktopMode = {
-                                    onUpdateConfig { cfg ->
-                                        val next = !cfg.vdDesktopMode
-                                        cfg.copy(
-                                            vdDesktopMode = next,
-                                            vdSingleAppMode = false,
-                                            launchAppPackage = if (next) "" else cfg.launchAppPackage
-                                        )
-                                    }
-                                },
-                                onOpenAppPicker = {
-                                    if (uiState.targetApps.isEmpty() && connectedEndpoint != null) {
-                                        onLoadTargetApps()
-                                    }
-                                    showVdAppPicker = true
-                                },
-                                onToggleSingleAppMode = {
-                                    onUpdateConfig { cfg ->
-                                        val next = !cfg.vdSingleAppMode
-                                        cfg.copy(
-                                            vdSingleAppMode = next,
-                                            vdDesktopMode = if (next) false else cfg.vdDesktopMode
-                                        )
-                                    }
-                                },
-                                onEnterFullScreen = enterFullScreenOverlay,
-                                onToggleLandscape = toggleLandscapeViewport,
-                                onOpenGamepad = openVdGamepad
-                            )
-                        }
                         if (isConnectedStreaming) {
                             AnimatedVisibility(
-                                visible = !uiState.streamConfig.mode.isPcRemote,
+                                visible = showScrcpyControlBar,
                                 enter = DockMotion.panelEnter,
                                 exit = DockMotion.panelExit
                             ) {
                                 Column {
                                     Spacer(Modifier.height(12.dp))
-                                    RemoteControlBar(
-                                        keyboardActive = keyboardOpen,
-                                        onSendKey = onSendKey,
-                                        onOpenKeyboard = {
-                                            activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
-                                        },
-                                        onTogglePower = {
-                                            targetScreenOn = !targetScreenOn
-                                            onTogglePower(targetScreenOn)
-                                        }
-                                    )
+                                    streamBottomControlBar()
                                 }
                             }
-                        } else {
+                        } else if (uiState.streamConfig.mode.isPcRemote || showScrcpyControlBar) {
                             Spacer(Modifier.height(12.dp))
                             StreamMiddleControlDeck(
                                 mode = uiState.streamConfig.mode,
                                 adbControlBar = {
-                                    RemoteControlBar(
-                                        keyboardActive = keyboardOpen,
-                                        onSendKey = onSendKey,
-                                        onOpenKeyboard = {
-                                            activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
-                                        },
-                                        onTogglePower = {
-                                            targetScreenOn = !targetScreenOn
-                                            onTogglePower(targetScreenOn)
-                                        }
-                                    )
+                                    streamBottomControlBar()
                                 },
                                 sunshineHost = sunshineHost,
                                 moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
@@ -1813,14 +2075,7 @@ fun StreamScreen(
                         enter = DockMotion.rowEnter,
                         exit = DockMotion.rowExit
                     ) {
-                        StreamInputModeStrip(
-                            activeInput = activeInput,
-                            onSelectInput = { mode ->
-                                setVirtualDragHeld(false)
-                                activeInput = mode
-                            },
-                            onEnterFullScreen = enterFullScreenOverlay
-                        )
+                        streamModeStripSlot(enterFullScreenOverlay)
                     }
                 }
 
@@ -1830,68 +2085,7 @@ fun StreamScreen(
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        StreamActiveInputDeck(
-                            activeInput = activeInput,
-                            trackpadSensitivity = trackpadSensitivity,
-                            virtualDragHeld = virtualDragHeld,
-                            showKeyboardModifiers = showKeyboardModifiers,
-                            onToggleShowModifiers = onSetShowKeyboardModifiers,
-                            gamepadState = gamepadState,
-                            gamepadScale = gamepadScale,
-                            gamepadOpacity = gamepadOpacity,
-                            gamepadHapticsEnabled = gamepadHapticsEnabled,
-                            gamepadVibrationIntensity = gamepadVibrationIntensity,
-                            gamepadStyle = gamepadStyle,
-                            gamepadLayoutMode = gamepadLayoutMode,
-                            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
-                            gamepadShowL3R3 = gamepadShowL3R3,
-                            gamepadGyroEnabled = isMoonlightMode && gamepadGyroEnabled,
-                            gamepadGyroSensitivity = gamepadGyroSensitivity,
-                            gamepadGyroTarget = gamepadGyroTarget,
-                            gamepadAnalogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers &&
-                                gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
-                            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
-                            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
-                            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
-                            gamepadShowReadouts = gamepadShowReadouts,
-                            gamepadControlOffsets = gamepadControlOffsets,
-                            gamepadEditLayoutMode = gamepadEditLayoutMode,
-                            onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
-                            onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
-                            gamepadHidProfile = gamepadHidProfile,
-                            gamepadGeometryLayout = gamepadGeometryLayout,
-                            gamepadButtonBoxCount = gamepadButtonBoxCount,
-                            gamepadButtonBoxTapLanes = gamepadButtonBoxTapLanes,
-                            gamepadWheelThreePedal = gamepadWheelThreePedal,
-                            gamepadFlightHotas = gamepadFlightHotas,
-                            gamepadButtonBoxLabels = gamepadButtonBoxLabels,
-                            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
-                            onCycleGamepadStyle = cycleGamepadStyle,
-                            onSelectGamepadStyle = onSetGamepadStyle,
-                            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
-                            gamepadMacros = gamepadMacros,
-                            activeRouteLabel = if (isMoonlightMode) {
-                                streamTelemetry.transportLabel
-                            } else {
-                                connectedEndpoint?.let { "ADB • $it" }.orEmpty()
-                            },
-                            isMoonlightMode = isMoonlightMode,
-                            isBluetoothHid = isMoonlightMode,
-                            fillAvailableHeight = true,
-                            onRelativeMove = ::moveVirtualCursor,
-                            onRelativeTap = ::tapAtVirtualCursor,
-                            onRelativeLongPressChanged = ::setVirtualDragHeld,
-                            onSendKey = onSendKey,
-                            onSendHidKey = onSendHidKey,
-                            onSendMediaAction = onSendMediaAction,
-                            onSendMouseButton = onSendMouseButton,
-                            onSendWheel = onSendWheel,
-                            onSendText = onSendText,
-                            onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
-                            onOpenGamepadCustomize = { showGamepadCustomize = true },
-                            onEnterFullScreen = enterFullScreenOverlay,
-                            padHeightDp = 300
-                        )
+                        streamActiveDeckSlot(300, enterFullScreenOverlay)
                     }
                 } else LazyColumn(
                     modifier = Modifier
@@ -1908,7 +2102,7 @@ fun StreamScreen(
                                 onSendText = onSendText,
                                 onSendKey = onSendHidKey,
                                 autoFocus = true,
-                                onClose = { activeInput = StreamInputMode.TOUCH }
+                                onClose = { activeInput = StreamInputMode.TOUCHPAD }
                             )
                         }
                     }
@@ -1990,7 +2184,9 @@ fun StreamScreen(
                                     },
                                     onOpenTermux = onOpenTermux,
                                     transportFamily = activeStreamFamily,
-                                    isLocalAdbSession = isLocalAdbSession
+                                    isLocalAdbSession = isLocalAdbSession,
+                                    matchViewportRes = matchViewportRes,
+                                    onToggleMatchViewportRes = setMatchViewportRes
                                 )
                                 AnimatedVisibility(
                                     visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
@@ -2046,12 +2242,14 @@ fun StreamScreen(
                                 onTogglePower(targetScreenOn)
                             },
                             onSendTouch = onSendTouch,
-                            showVirtualCursor = activeInput == StreamInputMode.TOUCHPAD,
+                            showVirtualCursor = activeInput == StreamInputMode.TOUCHPAD &&
+                                mouseLayout != com.example.ui.components.MouseLayoutVariant.DIRECT_TOUCH,
                             cursorX = virtualCursorX,
                             cursorY = virtualCursorY,
                             cursorHeld = virtualDragHeld,
                             topBarHidden = topBarHidden,
                             onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                            videoStretchMode = effectiveVideoStretchMode,
                             onEnterFullScreen = enterFullScreenOverlay,
                             onEnterPipMode = onEnterPipMode,
                             onOpenTerminal = null,
@@ -2097,151 +2295,24 @@ fun StreamScreen(
                             onDisconnectSteamClient = onDisconnectSteamClient,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY) {
-                            Spacer(Modifier.height(6.dp))
-                            com.example.ui.components.VirtualDisplaySteadyRow(
-                                isLocalAdb = isLocalAdbSession,
-                                singleAppMode = uiState.streamConfig.vdSingleAppMode,
-                                desktopMode = uiState.streamConfig.vdDesktopMode,
-                                selectedAppLabel = selectedVdAppLabel,
-                                isLandscapeActive = fullScreenLandscape,
-                                isGamepadActive = activeInput == StreamInputMode.GAMEPAD,
-                                isStreaming = isConnectedStreaming,
-                                onSelectPlainDisplay = {
-                                    onUpdateConfig { cfg ->
-                                        cfg.copy(
-                                            vdSingleAppMode = false,
-                                            vdDesktopMode = false,
-                                            launchAppPackage = ""
-                                        )
-                                    }
-                                },
-                                onToggleDesktopMode = {
-                                    onUpdateConfig { cfg ->
-                                        val next = !cfg.vdDesktopMode
-                                        cfg.copy(
-                                            vdDesktopMode = next,
-                                            vdSingleAppMode = false,
-                                            launchAppPackage = if (next) "" else cfg.launchAppPackage
-                                        )
-                                    }
-                                },
-                                onOpenAppPicker = {
-                                    if (uiState.targetApps.isEmpty() && connectedEndpoint != null) {
-                                        onLoadTargetApps()
-                                    }
-                                    showVdAppPicker = true
-                                },
-                                onToggleSingleAppMode = {
-                                    onUpdateConfig { cfg ->
-                                        val next = !cfg.vdSingleAppMode
-                                        cfg.copy(
-                                            vdSingleAppMode = next,
-                                            vdDesktopMode = if (next) false else cfg.vdDesktopMode
-                                        )
-                                    }
-                                },
-                                onEnterFullScreen = enterFullScreenOverlay,
-                                onToggleLandscape = toggleLandscapeViewport,
-                                onOpenGamepad = openVdGamepad
-                            )
-                        }
                         AnimatedVisibility(
-                            visible = !uiState.streamConfig.mode.isPcRemote,
+                            visible = showScrcpyControlBar,
                             enter = DockMotion.panelEnter,
                             exit = DockMotion.panelExit
                         ) {
                             Column {
                                 Spacer(Modifier.height(8.dp))
-                                RemoteControlBar(
-                                    keyboardActive = keyboardOpen,
-                                    onSendKey = onSendKey,
-                                    onOpenKeyboard = {
-                                        activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
-                                    },
-                                    onTogglePower = {
-                                        targetScreenOn = !targetScreenOn
-                                        onTogglePower(targetScreenOn)
-                                    }
-                                )
+                                streamBottomControlBar()
                             }
                         }
                     }
-                    StreamInputModeStrip(
-                        activeInput = activeInput,
-                        onSelectInput = { mode ->
-                            setVirtualDragHeld(false)
-                            activeInput = mode
-                        },
-                        onEnterFullScreen = enterFullScreenOverlay
-                    )
+                    streamModeStripSlot(enterFullScreenOverlay)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
-                        StreamActiveInputDeck(
-                            activeInput = activeInput,
-                            trackpadSensitivity = trackpadSensitivity,
-                            virtualDragHeld = virtualDragHeld,
-                            showKeyboardModifiers = showKeyboardModifiers,
-                            onToggleShowModifiers = onSetShowKeyboardModifiers,
-                            gamepadState = gamepadState,
-                            gamepadScale = gamepadScale,
-                            gamepadOpacity = gamepadOpacity,
-                            gamepadHapticsEnabled = gamepadHapticsEnabled,
-                            gamepadVibrationIntensity = gamepadVibrationIntensity,
-                            gamepadStyle = gamepadStyle,
-                            gamepadLayoutMode = gamepadLayoutMode,
-                            gamepadTouchpadVisibility = gamepadTouchpadVisibility,
-                            gamepadShowL3R3 = gamepadShowL3R3,
-                            gamepadGyroEnabled = isMoonlightMode && gamepadGyroEnabled,
-                            gamepadGyroSensitivity = gamepadGyroSensitivity,
-                            gamepadGyroTarget = gamepadGyroTarget,
-                            gamepadAnalogTriggersEnabled = isMoonlightMode && moonlightVPlusConfig.controllerSpoof.analogTriggers &&
-                                gamepadStyle != GamepadStyle.NINTENDO && gamepadAnalogTriggersEnabled,
-                            gamepadFreeSticksEnabled = gamepadFreeSticksEnabled,
-                            gamepadAbxyHoldLockEnabled = gamepadAbxyHoldLockEnabled,
-                            gamepadStickClickL3R3Enabled = gamepadStickClickL3R3Enabled,
-                            gamepadShowReadouts = gamepadShowReadouts,
-                            gamepadControlOffsets = gamepadControlOffsets,
-                            gamepadEditLayoutMode = gamepadEditLayoutMode,
-                            onSetGamepadEditLayoutMode = { gamepadEditLayoutMode = it },
-                            onUpdateGamepadControlOffsets = onSetGamepadControlOffsets,
-                            gamepadHidProfile = gamepadHidProfile,
-                            gamepadGeometryLayout = gamepadGeometryLayout,
-                            gamepadButtonBoxCount = gamepadButtonBoxCount,
-                            gamepadButtonBoxTapLanes = gamepadButtonBoxTapLanes,
-                            gamepadWheelThreePedal = gamepadWheelThreePedal,
-                            gamepadFlightHotas = gamepadFlightHotas,
-                            gamepadButtonBoxLabels = gamepadButtonBoxLabels,
-                            onRenameButtonBoxLabel = onSetGamepadButtonBoxLabel,
-                            onCycleGamepadStyle = cycleGamepadStyle,
-                            onSelectGamepadStyle = onSetGamepadStyle,
-                            onToggleGamepadGyro = { onSetGamepadGyro(!gamepadGyroEnabled, gamepadGyroSensitivity) },
-                            gamepadMacros = gamepadMacros,
-                            activeRouteLabel = if (isMoonlightMode) {
-                                streamTelemetry.transportLabel
-                            } else {
-                                connectedEndpoint?.let { "ADB • $it" }.orEmpty()
-                            },
-                            isMoonlightMode = isMoonlightMode,
-                            isBluetoothHid = isMoonlightMode,
-                            fillAvailableHeight = true,
-                            onRelativeMove = ::moveVirtualCursor,
-                            onRelativeTap = ::tapAtVirtualCursor,
-                            onRelativeLongPressChanged = ::setVirtualDragHeld,
-                            onSendKey = onSendKey,
-                            onSendHidKey = onSendHidKey,
-                            onSendMediaAction = onSendMediaAction,
-                            onSendMouseButton = onSendMouseButton,
-                            onSendWheel = onSendWheel,
-                            onSendText = onSendText,
-                            onCloseKeyboard = { activeInput = StreamInputMode.TOUCH },
-                            onOpenGamepadCustomize = { showGamepadCustomize = true },
-                            onEnterFullScreen = enterFullScreenOverlay,
-                            padHeightDp = 240
-                        )
+                        streamActiveDeckSlot(240, enterFullScreenOverlay)
                     }
                 }
             } else LazyColumn(
@@ -2281,6 +2352,7 @@ fun StreamScreen(
                             cursorHeld = virtualDragHeld,
                             topBarHidden = topBarHidden,
                             onToggleTopBarHidden = { topBarHidden = !topBarHidden },
+                            videoStretchMode = effectiveVideoStretchMode,
                             onEnterFullScreen = enterFullScreenOverlay,
                             onEnterPipMode = onEnterPipMode,
                             onOpenTerminal = null,
@@ -2339,71 +2411,13 @@ fun StreamScreen(
                             onOpenChromeRemoteStore = onOpenChromeRemoteStore,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (uiState.streamConfig.mode == RemoteMode.VIRTUAL_DISPLAY) {
-                            Spacer(Modifier.height(8.dp))
-                            com.example.ui.components.VirtualDisplaySteadyRow(
-                                isLocalAdb = isLocalAdbSession,
-                                singleAppMode = uiState.streamConfig.vdSingleAppMode,
-                                desktopMode = uiState.streamConfig.vdDesktopMode,
-                                selectedAppLabel = selectedVdAppLabel,
-                                isLandscapeActive = fullScreenLandscape,
-                                isGamepadActive = activeInput == StreamInputMode.GAMEPAD,
-                                isStreaming = isConnectedStreaming,
-                                onSelectPlainDisplay = {
-                                    onUpdateConfig { cfg ->
-                                        cfg.copy(
-                                            vdSingleAppMode = false,
-                                            vdDesktopMode = false,
-                                            launchAppPackage = ""
-                                        )
-                                    }
+                        if (uiState.streamConfig.mode.isPcRemote || showScrcpyControlBar) {
+                            Spacer(Modifier.height(12.dp))
+                            StreamMiddleControlDeck(
+                                mode = uiState.streamConfig.mode,
+                                adbControlBar = {
+                                    streamBottomControlBar()
                                 },
-                                onToggleDesktopMode = {
-                                    onUpdateConfig { cfg ->
-                                        val next = !cfg.vdDesktopMode
-                                        cfg.copy(
-                                            vdDesktopMode = next,
-                                            vdSingleAppMode = false,
-                                            launchAppPackage = if (next) "" else cfg.launchAppPackage
-                                        )
-                                    }
-                                },
-                                onOpenAppPicker = {
-                                    if (uiState.targetApps.isEmpty() && connectedEndpoint != null) {
-                                        onLoadTargetApps()
-                                    }
-                                    showVdAppPicker = true
-                                },
-                                onToggleSingleAppMode = {
-                                    onUpdateConfig { cfg ->
-                                        val next = !cfg.vdSingleAppMode
-                                        cfg.copy(
-                                            vdSingleAppMode = next,
-                                            vdDesktopMode = if (next) false else cfg.vdDesktopMode
-                                        )
-                                    }
-                                },
-                                onEnterFullScreen = enterFullScreenOverlay,
-                                onToggleLandscape = toggleLandscapeViewport,
-                                onOpenGamepad = openVdGamepad
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        StreamMiddleControlDeck(
-                            mode = uiState.streamConfig.mode,
-                            adbControlBar = {
-                                RemoteControlBar(
-                                    keyboardActive = keyboardOpen,
-                                    onSendKey = onSendKey,
-                                    onOpenKeyboard = {
-                                        activeInput = if (keyboardOpen) StreamInputMode.TOUCH else StreamInputMode.KEYBOARD
-                                    },
-                                    onTogglePower = {
-                                        targetScreenOn = !targetScreenOn
-                                        onTogglePower(targetScreenOn)
-                                    }
-                                )
-                            },
                             sunshineHost = sunshineHost,
                             moonlightAppInstalled = uiState.installedStatus.moonlightInstalled,
                             routingPreference = moonlightRoutingPreference,
@@ -2480,6 +2494,7 @@ fun StreamScreen(
                             onPairSteamHost = onPairSteamHost,
                             onNotify = onNotify
                         )
+                        }
                     }
                 }
                 if (keyboardOpen) {
@@ -2491,7 +2506,7 @@ fun StreamScreen(
                             onSendText = onSendText,
                             onSendKey = onSendHidKey,
                             autoFocus = true,
-                            onClose = { activeInput = StreamInputMode.TOUCH }
+                            onClose = { activeInput = StreamInputMode.TOUCHPAD }
                         )
                     }
                 }
@@ -2573,7 +2588,9 @@ fun StreamScreen(
                                 },
                                 onOpenTermux = onOpenTermux,
                                 transportFamily = activeStreamFamily,
-                                isLocalAdbSession = isLocalAdbSession
+                                isLocalAdbSession = isLocalAdbSession,
+                                matchViewportRes = matchViewportRes,
+                                onToggleMatchViewportRes = setMatchViewportRes
                             )
                             AnimatedVisibility(
                                 visible = uiState.streamConfig.mode == RemoteMode.GAME_MODE,
@@ -2605,4 +2622,380 @@ fun StreamScreen(
         terminalOverlay()
     }
 }
+
+@Composable
+private fun StreamPortraitFullscreenScaffold(
+    modeShortLabel: String,
+    isConnectedStreaming: Boolean,
+    fullScreenPipelineVisible: Boolean,
+    showScrcpyControlBar: Boolean,
+    onTogglePipeline: () -> Unit,
+    onRotateToLandscape: () -> Unit,
+    onExitFullScreen: () -> Unit,
+    viewport: @Composable (Modifier, Boolean) -> Unit,
+    pipelineItems: @Composable () -> Unit,
+    bottomControlBar: @Composable () -> Unit,
+    modeStrip: @Composable (() -> Unit) -> Unit,
+    activeDeck: @Composable (Int, () -> Unit) -> Unit,
+    terminalOverlay: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
+            .testTag("stream_fullscreen_container")
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    TelemetryPill(
+                        label = "$modeShortLabel · ${if (isConnectedStreaming) "LIVE" else "PORTRAIT"}",
+                        dotColor = if (isConnectedStreaming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                    )
+                    if (!isConnectedStreaming) {
+                        FilterChip(
+                            selected = fullScreenPipelineVisible,
+                            onClick = onTogglePipeline,
+                            leadingIcon = {
+                                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = if (fullScreenPipelineVisible) "Pipeline On" else "Pipeline",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("stream_fullscreen_pipeline_toggle")
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onRotateToLandscape,
+                        modifier = Modifier.testTag("stream_fullscreen_rotate_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ScreenRotation,
+                            contentDescription = "Rotate to landscape fullscreen",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = onExitFullScreen,
+                        modifier = Modifier.testTag("stream_fullscreen_exit_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Exit fullscreen",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (!isConnectedStreaming) {
+            if (!fullScreenPipelineVisible) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                ) {
+                    viewport(Modifier.fillMaxWidth(), false)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "fullscreen_portrait_viewport") {
+                        viewport(Modifier.fillMaxWidth(), false)
+                    }
+                    item(key = "fullscreen_portrait_pipeline") {
+                        pipelineItems()
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                viewport(Modifier.fillMaxWidth(), false)
+                AnimatedVisibility(
+                    visible = showScrcpyControlBar,
+                    enter = DockMotion.panelEnter,
+                    exit = DockMotion.panelExit
+                ) {
+                    bottomControlBar()
+                }
+                modeStrip(onRotateToLandscape)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    activeDeck(240, onRotateToLandscape)
+                }
+            }
+        }
+        terminalOverlay()
+    }
+}
+
+@Composable
+private fun StreamLandscapePreStreamScaffold(
+    modeShortLabel: String,
+    fullScreenPipelineVisible: Boolean,
+    fullScreenLandscape: Boolean,
+    onTogglePipeline: () -> Unit,
+    onToggleRotate: () -> Unit,
+    onExitFullScreen: () -> Unit,
+    viewport: @Composable (Modifier, Boolean) -> Unit,
+    pipelineItems: @Composable () -> Unit,
+    terminalOverlay: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
+            .testTag("stream_fullscreen_container")
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    TelemetryPill(
+                        label = "$modeShortLabel · FULLSCREEN",
+                        dotColor = MaterialTheme.colorScheme.primary
+                    )
+                    FilterChip(
+                        selected = fullScreenPipelineVisible,
+                        onClick = onTogglePipeline,
+                        leadingIcon = {
+                            Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(
+                                text = if (fullScreenPipelineVisible) "Pipeline On" else "Pipeline",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("stream_fullscreen_pipeline_toggle")
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleRotate,
+                        modifier = Modifier.testTag("stream_fullscreen_rotate_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ScreenRotation,
+                            contentDescription = "Rotate fullscreen viewport",
+                            tint = if (fullScreenLandscape) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = onExitFullScreen,
+                        modifier = Modifier.testTag("stream_fullscreen_exit_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Exit fullscreen",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            val isWideFullscreen = maxWidth >= 700.dp
+            if (!fullScreenPipelineVisible) {
+                viewport(Modifier.fillMaxSize(), true)
+            } else if (isWideFullscreen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    viewport(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        true
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .fillMaxHeight(),
+                        contentPadding = PaddingValues(bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item(key = "fullscreen_wide_pipeline") {
+                            pipelineItems()
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "fullscreen_portrait_viewport") {
+                        viewport(Modifier.fillMaxWidth(), false)
+                    }
+                    item(key = "fullscreen_portrait_pipeline") {
+                        pipelineItems()
+                    }
+                }
+            }
+        }
+        terminalOverlay()
+    }
+}
+
+@Composable
+private fun StreamOverlayModeChipsRow(
+    fullScreenOverlay: FullScreenStreamOverlay,
+    onSelectOverlay: (FullScreenStreamOverlay) -> Unit,
+    onToggleRotate: () -> Unit,
+    onExitFullScreen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .safeDrawingPadding()
+            .padding(10.dp)
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf(
+            FullScreenStreamOverlay.TOUCH to "Touch",
+            FullScreenStreamOverlay.TOUCHPAD to "Pad",
+            FullScreenStreamOverlay.GAMEPAD to "Pad+"
+        ).forEach { (overlay, label) ->
+            val selected = fullScreenOverlay == overlay
+            Surface(
+                onClick = { onSelectOverlay(overlay) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("stream_fullscreen_mode_${overlay.name.lowercase()}")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (overlay == FullScreenStreamOverlay.GAMEPAD) "Gamepad" else label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Surface(
+            onClick = onToggleRotate,
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("stream_fullscreen_rotate_btn")
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ScreenRotation,
+                    contentDescription = "Rotate screen",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Surface(
+            onClick = onExitFullScreen,
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("stream_fullscreen_exit_btn")
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Exit fullscreen",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
 

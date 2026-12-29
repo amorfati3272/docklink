@@ -74,6 +74,7 @@ enum class MouseLayoutVariant(
     val id: String,
     @param:StringRes val labelRes: Int
 ) {
+    DIRECT_TOUCH("direct_touch", R.string.stream_input_touch),
     TRACKPAD("trackpad", R.string.mouse_layout_trackpad),
     AIR_MOUSE("air_mouse", R.string.mouse_layout_air_mouse),
     PRECISION("precision", R.string.mouse_layout_precision),
@@ -84,14 +85,15 @@ enum class MouseLayoutVariant(
     CAD_3D("cad_3d", R.string.mouse_layout_cad_3d);
 
     val isTouchpadOption: Boolean
-        get() = this != AIR_MOUSE
+        get() = this != AIR_MOUSE && this != DIRECT_TOUCH
 
     fun iconVector(): ImageVector = when (this) {
+        DIRECT_TOUCH -> Icons.Filled.TouchApp
         TRACKPAD -> Icons.Filled.Touchpad
         AIR_MOUSE -> Icons.Filled.Mouse
         PRECISION -> Icons.Filled.CenterFocusStrong
         LEFT_HAND -> Icons.Filled.SwapHoriz
-        CLICKPAD -> Icons.Filled.TouchApp
+        CLICKPAD -> Icons.Filled.Touchpad
         PRESENTER -> Icons.Filled.Slideshow
         DRAWING_TABLET -> Icons.Filled.Edit
         CAD_3D -> Icons.Filled.RotateRight
@@ -103,6 +105,9 @@ enum class MouseLayoutVariant(
         const val MIN_SLOTS = 2
         const val MAX_SLOTS = 5
         val DEFAULT_SLOTS: List<MouseLayoutVariant> = listOf(TRACKPAD, AIR_MOUSE)
+        val STREAM_DEFAULT_SLOTS: List<MouseLayoutVariant> = listOf(DIRECT_TOUCH, TRACKPAD, AIR_MOUSE)
+        val CONTROL_OPTIONS: List<MouseLayoutVariant>
+            get() = entries.filter { it != DIRECT_TOUCH }
 
         val TOUCHPAD_OPTIONS: List<MouseLayoutVariant> = listOf(
             TRACKPAD,
@@ -202,11 +207,13 @@ private const val KEY_MOUSE_QUICK_SLOTS = "mouse_quick_slots"
 private const val KEY_KB_QUICK_SLOTS = "kb_quick_slots"
 private const val KEY_MEDIA_QUICK_SLOTS = "media_quick_slots"
 
+private const val KEY_STREAM_MOUSE_QUICK_SLOTS = "stream_mouse_quick_slots"
+
 fun loadMouseQuickSlots(context: Context): List<MouseLayoutVariant> {
     val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
         .getString(KEY_MOUSE_QUICK_SLOTS, null)
         ?.split(',')
-        ?.mapNotNull { id -> MouseLayoutVariant.entries.firstOrNull { it.id == id.trim() } }
+        ?.mapNotNull { id -> MouseLayoutVariant.entries.firstOrNull { it.id == id.trim() && it != MouseLayoutVariant.DIRECT_TOUCH } }
         ?.distinct()
         ?.take(MouseLayoutVariant.MAX_SLOTS)
     return if (raw != null && raw.size >= MouseLayoutVariant.MIN_SLOTS) {
@@ -217,11 +224,34 @@ fun loadMouseQuickSlots(context: Context): List<MouseLayoutVariant> {
 }
 
 fun saveMouseQuickSlots(context: Context, slots: List<MouseLayoutVariant>) {
-    val clean = slots.distinct().take(MouseLayoutVariant.MAX_SLOTS)
+    val clean = slots.distinct().filter { it != MouseLayoutVariant.DIRECT_TOUCH }.take(MouseLayoutVariant.MAX_SLOTS)
         .ifEmpty { MouseLayoutVariant.DEFAULT_SLOTS }
     context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
         .edit()
         .putString(KEY_MOUSE_QUICK_SLOTS, clean.joinToString(",") { it.id })
+        .apply()
+}
+
+fun loadStreamMouseQuickSlots(context: Context): List<MouseLayoutVariant> {
+    val raw = context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_STREAM_MOUSE_QUICK_SLOTS, null)
+        ?.split(',')
+        ?.mapNotNull { id -> MouseLayoutVariant.entries.firstOrNull { it.id == id.trim() } }
+        ?.distinct()
+        ?.take(MouseLayoutVariant.MAX_SLOTS)
+    return if (raw != null && raw.size >= MouseLayoutVariant.MIN_SLOTS) {
+        raw
+    } else {
+        MouseLayoutVariant.STREAM_DEFAULT_SLOTS
+    }
+}
+
+fun saveStreamMouseQuickSlots(context: Context, slots: List<MouseLayoutVariant>) {
+    val clean = slots.distinct().take(MouseLayoutVariant.MAX_SLOTS)
+        .ifEmpty { MouseLayoutVariant.STREAM_DEFAULT_SLOTS }
+    context.getSharedPreferences(LAYOUT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_STREAM_MOUSE_QUICK_SLOTS, clean.joinToString(",") { it.id })
         .apply()
 }
 
@@ -943,8 +973,11 @@ internal fun <T> QuickSlotsPickerDialog(
 fun MouseQuickSlotsDialog(
     selectedSlots: List<MouseLayoutVariant>,
     onSave: (List<MouseLayoutVariant>) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    includeDirectTouch: Boolean = false
 ) {
+    val options = if (includeDirectTouch) MouseLayoutVariant.entries else MouseLayoutVariant.CONTROL_OPTIONS
+    val defaults = if (includeDirectTouch) MouseLayoutVariant.STREAM_DEFAULT_SLOTS else MouseLayoutVariant.DEFAULT_SLOTS
     QuickSlotsPickerDialog(
         title = stringResource(R.string.mouse_slots_dialog_title),
         hint = stringResource(
@@ -952,9 +985,9 @@ fun MouseQuickSlotsDialog(
             MouseLayoutVariant.MIN_SLOTS,
             MouseLayoutVariant.MAX_SLOTS
         ),
-        allOptions = MouseLayoutVariant.entries,
+        allOptions = options,
         selectedSlots = selectedSlots,
-        defaultSlots = MouseLayoutVariant.DEFAULT_SLOTS,
+        defaultSlots = defaults,
         minSlots = MouseLayoutVariant.MIN_SLOTS,
         maxSlots = MouseLayoutVariant.MAX_SLOTS,
         optionId = { it.id },

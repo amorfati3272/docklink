@@ -340,13 +340,6 @@ fun FullScreenVirtualController(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.SwapHoriz,
-                                    contentDescription = stringResource(R.string.gamepad_switch_style_cd),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            },
                             modifier = Modifier.testTag("fullscreen_gamepad_style_toggle_chip")
                         )
                         Row(
@@ -1333,13 +1326,6 @@ fun FullScreenVirtualController(
                                                                 maxLines = 1,
                                                                 softWrap = false,
                                                                 overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        },
-                                                        trailingIcon = {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.SwapHoriz,
-                                                                contentDescription = stringResource(R.string.gamepad_switch_style_cd),
-                                                                modifier = Modifier.size(13.dp)
                                                             )
                                                         },
                                                         modifier = Modifier.testTag("fullscreen_gamepad_style_toggle_chip")

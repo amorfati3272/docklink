@@ -220,12 +220,6 @@ internal fun ControlTrackpadPane(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Icon(
-                        imageVector = Icons.Filled.SwapHoriz,
-                        contentDescription = stringResource(R.string.control_switch_mouse_mode_cd),
-                        tint = if (airMouseMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
                 }
             }
             val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
@@ -295,51 +289,6 @@ internal fun ControlTrackpadPane(
                 }
             }
         }
-        } else if (!speedPanelExpanded) {
-            val activeSensitivity = if (airMouseMode) airMouseSensitivity else trackpadSensitivity
-            val summaryText = if (airMouseMode) {
-                "${stringResource(R.string.control_mode_air_mouse)} · ${"%.1f".format(activeSensitivity)}x"
-            } else {
-                val layoutLabel = stringResource(mouseLayout.labelRes)
-                "$layoutLabel · ${"%.1f".format(activeSensitivity)}x · ${localButtonLayout.label}"
-            }
-            Surface(
-                onClick = onToggleSpeedPanel,
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("control_portrait_tune_summary")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Tune,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = summaryText,
-                        style = MonoTextStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.SwapHoriz,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
         }
 
         AnimatedVisibility(visible = dragLocked) {

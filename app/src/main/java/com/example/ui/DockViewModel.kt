@@ -783,7 +783,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         appendShellOutput("Port ${device.adbPort} unavailable — checking mDNS for updated Wireless Debugging port...")
-        val discoveredPort = mdnsDiscovery.discoverConnectPortForHost(device.host, timeoutMs = 3_500L)
+        val isLoopback = device.host.equals("127.0.0.1", ignoreCase = true) ||
+            device.host.equals("localhost", ignoreCase = true)
+        val discoveredPort = if (isLoopback) {
+            mdnsDiscovery.discoverLocalConnectPort(timeoutMs = 4_000L)
+        } else {
+            mdnsDiscovery.discoverConnectPortForHost(device.host, timeoutMs = 3_500L)
+        }
         if (discoveredPort != null && discoveredPort != device.adbPort) {
             val updated = device.copy(adbPort = discoveredPort)
             val savedId = repository.saveDevice(updated)
@@ -962,6 +968,57 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         shizukuBridge.disconnectEmbeddedLocalAdb()
         moonlightHostServer.refreshInputBackend()
         showBanner("Local ADB disconnected")
+    }
+
+    fun autoConnectEmbeddedLocalAdb() {
+        viewModelScope.launch(Dispatchers.IO) {
+            shizukuBridge.setEmbeddedAdbBusy(true, error = null)
+            showBanner("Scanning for local Wireless Debugging port…")
+            val discoveredPort = mdnsDiscovery.discoverLocalConnectPort(timeoutMs = 4_000L)
+            val candidatePorts = buildList {
+                if (discoveredPort != null && discoveredPort in 1..65535) add(discoveredPort)
+                if (5555 !in this) add(5555)
+            }
+            for (port in candidatePorts) {
+                val res = shizukuBridge.connectEmbeddedLocalAdb(port)
+                if (res.isSuccess) {
+                    moonlightHostServer.refreshInputBackend()
+                    logEvent("SHIZUKU", "Auto-connected local ADB on 127.0.0.1:$port")
+                    showBanner("Local ADB connected on 127.0.0.1:$port")
+                    return@launch
+                }
+            }
+            val msg = "No local Wireless Debugging port found — enable Wireless Debugging (and pair once if new)."
+            shizukuBridge.setEmbeddedAdbBusy(false, error = msg)
+            showBanner(msg)
+        }
+    }
+
+    fun selectEmbeddedLocalAdbDevice() {
+        val cfg = _uiState.value.streamConfig
+        if (cfg.mode != RemoteMode.VIRTUAL_DISPLAY && cfg.mode != RemoteMode.GAME_MODE) {
+            selectRemoteMode(RemoteMode.VIRTUAL_DISPLAY)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val existingEp = shizukuBridge.status.value
+                .takeIf { it.embeddedAdbConnected }
+                ?.embeddedAdbEndpoint
+                .orEmpty()
+            val resolvedPort = if (existingEp.isNotBlank()) {
+                existingEp.substringAfterLast(":").toIntOrNull() ?: 5555
+            } else {
+                showBanner("Finding local Wireless Debugging port…")
+                mdnsDiscovery.discoverLocalConnectPort(timeoutMs = 4_000L) ?: 5555
+            }
+            connectAdb(
+                TargetDeviceEntity(
+                    name = "This Device (Local ADB)",
+                    host = "127.0.0.1",
+                    adbPort = resolvedPort,
+                    scrcpyPort = cfg.scrcpyPort
+                )
+            )
+        }
     }
 
     suspend fun runLocalAdbShell(command: String): Result<String> {
@@ -1507,6 +1564,13 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
         userRequestedAdbDisconnect = true
         adbReconnectJob?.cancel()
         adbReconnectJob = null
+        val disconnectingEndpoint = adbClient.connectedEndpoint.value
+        val disconnectingHost = _uiState.value.selectedDevice?.host
+        val wasLocalAdb = (disconnectingEndpoint != null &&
+            LocalDeviceIdentity.isLocalHost(disconnectingEndpoint, emptySet())) ||
+            (disconnectingHost != null &&
+                LocalDeviceIdentity.isLocalHost(disconnectingHost, emptySet()))
+        lastConnectedDevice = null
         if (_shareInputState.value.target == ShareInputTarget.ADB_UHID && _shareInputState.value.selectedPadId != null) {
             _shareInputState.update { it.copy(selectedPadId = null, isRoutingActive = false) }
             physicalPads?.route(null, null)
@@ -1531,10 +1595,15 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             adbClient.disconnect()
+            if (wasLocalAdb) {
+                shizukuBridge.disconnectEmbeddedLocalAdb()
+                moonlightHostServer.refreshInputBackend()
+            }
             stopLiveTelemetryPolling()
             displayRecovery.clearSessionDirtyFlag()
             _uiState.update {
                 it.copy(
+                    selectedDevice = null,
                     deviceTelemetry = DeviceTelemetry(),
                     targetApps = emptyList()
                 )
@@ -1837,8 +1906,14 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val selectedDevice = _uiState.value.selectedDevice
+        val localAdbEndpoint = shizukuBridge.status.value
+            .takeIf { it.embeddedAdbConnected }
+            ?.embeddedAdbEndpoint
+            .orEmpty()
+        val localAdbHost = localAdbEndpoint.substringBefore(":")
         val targetHost = selectedDevice?.host
             ?: adbClient.connectedEndpoint.value?.substringBefore(":")
+            ?: localAdbHost.takeIf { it.isNotBlank() }
             ?: ""
         if (targetHost.isBlank()) {
             showBanner("Select or connect a target device first")
@@ -1850,12 +1925,21 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             if (!adbClient.isConnected()) {
                 val candidate = selectedDevice ?: savedDevices.value.firstOrNull {
                     it.host.equals(targetHost, ignoreCase = true)
-                } ?: TargetDeviceEntity(
-                    name = targetHost,
-                    host = targetHost,
-                    adbPort = 5555,
-                    scrcpyPort = cfg.scrcpyPort
-                )
+                } ?: if (localAdbEndpoint.isNotBlank() && targetHost.equals(localAdbHost, ignoreCase = true)) {
+                    TargetDeviceEntity(
+                        name = "This Device (Local ADB)",
+                        host = targetHost,
+                        adbPort = localAdbEndpoint.substringAfterLast(":").toIntOrNull() ?: 5555,
+                        scrcpyPort = cfg.scrcpyPort
+                    )
+                } else {
+                    TargetDeviceEntity(
+                        name = targetHost,
+                        host = targetHost,
+                        adbPort = 5555,
+                        scrcpyPort = cfg.scrcpyPort
+                    )
+                }
                 logEvent("ADB", "Auto-connecting ADB to ${candidate.host}:${candidate.adbPort} before starting ${cfg.mode.shortLabel}...")
                 if (!settings.value.beautifulLoadingBars) {
                     showBanner("Connecting ADB to ${candidate.host}:${candidate.adbPort}...")
@@ -1998,7 +2082,7 @@ class DockViewModel(application: Application) : AndroidViewModel(application) {
             RemoteMode.RDP -> if (freeRdpSessionClient.isInputReady()) {
                 freeRdpSessionClient.setMouseButton(buttonBit, pressed)
             }
-            else -> Unit
+            else -> scrcpyClient.setVirtualMouseButton(buttonBit, pressed)
         }
     }
 

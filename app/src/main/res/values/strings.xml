@@ -983,6 +983,9 @@
     <string name="stream_drawer_terminal">Terminal</string>
     <string name="stream_drawer_active_all">Active: %1$s · Showing all transports</string>
     <string name="stream_drawer_active_family">Active: %1$s · %2$s</string>
+    <string name="stream_drawer_device_header">DEVICE</string>
+    <string name="stream_drawer_device_local_adb">This Device (Local ADB)</string>
+    <string name="stream_drawer_device_empty">No saved devices yet</string>
     <string name="stream_ready">Ready</string>
     <string name="moonlight_auto_lan_route">Auto (LAN)</string>
     <string name="moonlight_lan_only">LAN Only</string>
@@ -1735,7 +1738,12 @@
     <string name="dock_single_app_chip">Single App</string>
     <string name="dock_vd_new_display_chip">Display</string>
     <string name="dock_vd_desktop_chip">Desktop</string>
+    <string name="dock_vd_app_chip">App</string>
     <string name="dock_pick_app_chip">Pick App</string>
+    <string name="resolution_auto_viewport">Viewport</string>
+    <string name="stream_family_local">This Device</string>
+    <string name="stream_family_local_short">Local</string>
+    <string name="pipeline_dpi_short_label">DPI</string>
     <string name="dock_single_app_dialog_title">Run App in Viewport</string>
     <string name="dock_single_app_dialog_hint">Launches the selected app on a clean --new-display without taskbar chrome. UHID Gamepad is enabled automatically.</string>
     <string name="dock_single_app_search_hint">Filter apps…</string>

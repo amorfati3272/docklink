@@ -235,6 +235,7 @@ internal fun SharedShoulderTriggerGroup(
     effectiveAnalogTriggers: Boolean,
     hapticsEnabled: Boolean,
     buttonHeight: Dp = 48.dp,
+    visualHeight: Dp? = null,
     triggerWeight: Float = 1.35f,
     bumperWeight: Float = 0.85f,
     testTagPrefix: String = "gamepad",
@@ -262,6 +263,7 @@ internal fun SharedShoulderTriggerGroup(
                 accent = accent,
                 hapticsEnabled = hapticsEnabled,
                 onPressChanged = { p -> gamepadState.setButton(bumperBit, bumperKey, p) },
+                visualHeight = visualHeight,
                 modifier = Modifier
                     .weight(bumperWeight)
                     .height(buttonHeight)
@@ -275,6 +277,7 @@ internal fun SharedShoulderTriggerGroup(
                 accent = accent,
                 hapticsEnabled = hapticsEnabled,
                 onValueChanged = { f -> gamepadState.setAnalogTrigger(isLeft = isLeft, fraction = f) },
+                visualHeight = visualHeight,
                 modifier = Modifier
                     .weight(triggerWeight)
                     .height(buttonHeight)
@@ -288,6 +291,7 @@ internal fun SharedShoulderTriggerGroup(
                 isTrigger = true,
                 hapticsEnabled = hapticsEnabled,
                 onPressChanged = { p -> gamepadState.setButton(triggerBit, triggerKey, p) },
+                visualHeight = visualHeight,
                 modifier = Modifier
                     .weight(triggerWeight)
                     .height(buttonHeight)
@@ -301,6 +305,7 @@ internal fun SharedShoulderTriggerGroup(
                 accent = accent,
                 hapticsEnabled = hapticsEnabled,
                 onPressChanged = { p -> gamepadState.setButton(bumperBit, bumperKey, p) },
+                visualHeight = visualHeight,
                 modifier = Modifier
                     .weight(bumperWeight)
                     .height(buttonHeight)

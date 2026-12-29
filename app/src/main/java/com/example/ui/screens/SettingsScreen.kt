@@ -169,7 +169,6 @@ fun SettingsScreen(
     val listState = rememberLazyListState()
     var viewMode by rememberSaveable { mutableStateOf(SettingsViewMode.DECKS) }
     var activeTabId by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE.id) }
-    var headerDrawerExpanded by rememberSaveable { mutableStateOf(false) }
     var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
     var decksExpanded by rememberSaveable { mutableStateOf(false) }
     var defaultsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -535,12 +534,8 @@ fun SettingsScreen(
             SettingsTransportHeader(
                 viewMode = viewMode,
                 activeTab = activeTab,
-                drawerExpanded = headerDrawerExpanded,
-                onDrawerExpandedChange = { headerDrawerExpanded = it },
                 onSelectViewMode = { mode -> viewMode = mode },
-                onNavigateBack = onNavigateBack,
-                onOpenStartupGuide = onOpenStartupGuide,
-                onExportBackup = { exportBackupLauncher.launch("docklink-backup.json") }
+                onNavigateBack = onNavigateBack
             )
 
             if (viewMode == SettingsViewMode.TABS && !isWideSettings) {

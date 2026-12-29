@@ -1141,7 +1141,11 @@ class ScrcpySessionClient(
         if (config.mode != RemoteMode.VIRTUAL_DISPLAY || !adbClient.isConnected()) return null
         val w = config.width.coerceIn(640, 1920)
         val h = config.height.coerceIn(480, 1920)
-        val dpi = config.dpi.coerceIn(120, 480)
+        val dpi = if (config.dpi > 0) {
+            config.dpi.coerceIn(120, 480)
+        } else {
+            (minOf(w, h) * 0.25f).toInt().coerceIn(160, 420)
+        }
         onLog("Creating Android overlay virtual display (${w}x${h}/${dpi}dpi) via ADB...")
         adbClient.shell("settings put global overlay_display_devices \"${w}x${h}/$dpi\"", timeoutMs = 3_000L)
         managedOverlayDisplayCreated = true
@@ -1623,12 +1627,6 @@ class ScrcpySessionClient(
                     } else if (config.cursorMode == CursorMode.ANDROID_UHID) {
                         registerUhidDevicesForSubset(InputSubset.MOUSE)
                     }
-                    if (config.mode == RemoteMode.VIRTUAL_DISPLAY && config.launchAppPackage.isNotBlank()) {
-                        ScrcpyProtocolCodec.buildStartAppPacket(config.launchAppPackage)?.let { pkt ->
-                            sendRawControlPacket(controlOut!!, pkt)
-                            onLog("Virtual Display: launching ${config.launchAppPackage} on --new-display...")
-                        }
-                    }
                 }
             }
 
@@ -1664,6 +1662,7 @@ class ScrcpySessionClient(
                 )
             }
             onLog("scrcpy ${if (handshake.isV5Protocol) "5.2" else "v2+"} tunnel OK: ${handshake.deviceName.ifBlank { "target" }} (${w}x${h}, ${resolvedCodec.label})")
+            scheduleVirtualDisplayStartApp(config, controlOut, onLog)
 
             runScrcpyVideoDecodeLoop(
                 input = input,
@@ -1684,6 +1683,29 @@ class ScrcpySessionClient(
                 controlOut = null
             }
             return false
+        }
+    }
+
+    private fun scheduleVirtualDisplayStartApp(
+        config: StreamConfig,
+        expectedControlOut: BufferedOutputStream?,
+        onLog: (String) -> Unit
+    ) {
+        if (config.mode != RemoteMode.VIRTUAL_DISPLAY) return
+        val targetPkg = config.launchAppPackage.trim()
+        if (targetPkg.isBlank() || expectedControlOut == null) return
+        scope.launch {
+            delay(180L)
+            val activeOut = controlOut ?: return@launch
+            if (activeOut !== expectedControlOut) return@launch
+            ScrcpyProtocolCodec.buildStartAppPacket(targetPkg)?.let { pkt ->
+                runCatching {
+                    sendRawControlPacket(activeOut, pkt)
+                    onLog("Virtual Display: launching $targetPkg on --new-display...")
+                }.onFailure { err ->
+                    onLog("Virtual Display: failed to launch $targetPkg (${err.message ?: err::class.simpleName})")
+                }
+            }
         }
     }
 
@@ -1735,12 +1757,6 @@ class ScrcpySessionClient(
                     } else if (config.cursorMode == CursorMode.ANDROID_UHID) {
                         registerUhidDevicesForSubset(InputSubset.MOUSE)
                     }
-                    if (config.mode == RemoteMode.VIRTUAL_DISPLAY && config.launchAppPackage.isNotBlank()) {
-                        ScrcpyProtocolCodec.buildStartAppPacket(config.launchAppPackage)?.let { pkt ->
-                            sendRawControlPacket(controlOut!!, pkt)
-                            onLog("Virtual Display: launching ${config.launchAppPackage} on --new-display...")
-                        }
-                    }
                 }
             }
 
@@ -1790,6 +1806,7 @@ class ScrcpySessionClient(
             if (handshake.deviceName.isNotBlank()) {
                 onLog("scrcpy ${if (handshake.isV5Protocol) "5.2" else "v2+"} handshake OK: ${handshake.deviceName} (${w}x${h}, ${resolvedCodec.label})")
             }
+            scheduleVirtualDisplayStartApp(config, controlOut, onLog)
 
             runScrcpyVideoDecodeLoop(
                 input = input,

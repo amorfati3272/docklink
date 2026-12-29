@@ -2123,7 +2123,7 @@ internal fun ControlModeTabBar(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = paneLabel,
+                        text = if (selected) paneContentDescription else paneLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,

@@ -201,7 +201,9 @@ internal fun StreamTuningCard(
     } else {
         StreamTransportFamily.SCRCPY
     },
-    isLocalAdbSession: Boolean = false
+    isLocalAdbSession: Boolean = false,
+    matchViewportRes: Boolean = false,
+    onToggleMatchViewportRes: (Boolean) -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     val cmd = remember(
@@ -341,7 +343,10 @@ internal fun StreamTuningCard(
                         exit = DockMotion.chipExit
                     ) {
                         TextButton(
-                            onClick = onResetDeviceProfile,
+                            onClick = {
+                                onToggleMatchViewportRes(true)
+                                onResetDeviceProfile()
+                            },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier.testTag("reset_active_device_profile_button")
                         ) {
@@ -365,8 +370,9 @@ internal fun StreamTuningCard(
                         enter = DockMotion.chipEnter,
                         exit = DockMotion.chipExit
                     ) {
+                        val isViewportAuto = matchViewportRes && config.mode != RemoteMode.REMOTE_CAM
                         Surface(
-                            color = if (showCustomDisplayPanel || config.isCustomResolution || config.aspectRatioOption.isCustom) {
+                            color = if (!isViewportAuto && (showCustomDisplayPanel || config.isCustomResolution || config.aspectRatioOption.isCustom)) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                             } else {
                                 Color.Transparent
@@ -436,9 +442,11 @@ internal fun StreamTuningCard(
                 QuickCustomDisplayPanel(
                     config = config,
                     onApplyCustomResolution = { w, h, alignStep ->
+                        onToggleMatchViewportRes(false)
                         onUpdateConfig { it.withCustomResolution(w, h, alignStep) }
                     },
                     onApplyCustomRatio = { wPart, hPart, alignStep ->
+                        onToggleMatchViewportRes(false)
                         onUpdateConfig { it.withCustomAspectRatio(wPart, hPart, alignStep) }
                     },
                     onSetDpi = { dpi ->
@@ -469,6 +477,7 @@ internal fun StreamTuningCard(
                         onApplyTargetResolution(null, null, null)
                     },
                     onResetToStandard = {
+                        onToggleMatchViewportRes(true)
                         onUpdateConfig {
                             it.withDisplayGeometry(
                                 ratioOption = AspectRatioOption.DEFAULT_16_9
@@ -556,9 +565,10 @@ internal fun StreamTuningCard(
             )
         }
 
-        // Remote Mode selector rows separated by active transport family (scrcpy, Remote Desktop, or All):
-        val showScrcpyModes = transportFamily != StreamTransportFamily.REMOTE_DESKTOP || isCreatingCustomMode
-        val showRdModes = transportFamily != StreamTransportFamily.SCRCPY || isCreatingCustomMode
+        // Remote Mode selector rows separated by active transport family (scrcpy, Remote Desktop, This Device, or All):
+        val isThisDeviceFamily = transportFamily == StreamTransportFamily.THIS_DEVICE
+        val showScrcpyModes = (!isThisDeviceFamily && transportFamily != StreamTransportFamily.REMOTE_DESKTOP) || isCreatingCustomMode
+        val showRdModes = (!isThisDeviceFamily && transportFamily != StreamTransportFamily.SCRCPY) || isCreatingCustomMode
         val visibleBuiltInModes = remember(isCreatingCustomMode, hiddenModeIds, isLocalAdbSession) {
             val base = if (isCreatingCustomMode) RemoteMode.entries
             else RemoteMode.entries.filterNot { it.id in hiddenModeIds }
@@ -1565,16 +1575,35 @@ internal fun StreamTuningCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
             // Base Resolution Tiers (labeled according to Settings: 480p-2160p, SD-UHD, or 1K-4K)
+            val isViewportAuto = matchViewportRes && config.mode != RemoteMode.REMOTE_CAM
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (config.mode != RemoteMode.REMOTE_CAM) {
+                    FilterChip(
+                        selected = isViewportAuto,
+                        onClick = { onToggleMatchViewportRes(true) },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.resolution_auto_viewport),
+                                style = MonoTextStyle,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("resolution_chip_viewport")
+                    )
+                }
                 ResolutionTier.entries.forEach { tier ->
                     FilterChip(
-                        selected = !config.isCustomResolution && config.resolutionTier == tier,
-                        onClick = { onUpdateConfig { it.withDisplayGeometry(tier = tier) } },
+                        selected = !isViewportAuto && !config.isCustomResolution && config.resolutionTier == tier,
+                        onClick = {
+                            onToggleMatchViewportRes(false)
+                            onUpdateConfig { it.withDisplayGeometry(tier = tier) }
+                        },
                         label = { Text(tier.labelFor(resolutionLabelStyle), style = MonoTextStyle) },
                         modifier = Modifier.testTag("resolution_chip_${tier.id}")
                     )
@@ -1591,8 +1620,11 @@ internal fun StreamTuningCard(
             ) {
                 aspectRatioOptions.forEach { ratioOpt ->
                     FilterChip(
-                        selected = config.aspectRatioOption.id == ratioOpt.id,
-                        onClick = { onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) } },
+                        selected = !isViewportAuto && config.aspectRatioOption.id == ratioOpt.id,
+                        onClick = {
+                            onToggleMatchViewportRes(false)
+                            onUpdateConfig { it.withDisplayGeometry(ratioOption = ratioOpt) }
+                        },
                         label = { Text(ratioOpt.label, style = MonoTextStyle) },
                         modifier = Modifier.testTag("aspect_ratio_chip_${ratioOpt.id}")
                     )
@@ -1600,8 +1632,11 @@ internal fun StreamTuningCard(
                 ChipGroupSeparator()
                 DisplayOrientation.entries.forEach { orient ->
                     FilterChip(
-                        selected = config.orientation == orient,
-                        onClick = { onUpdateConfig { it.withOrientation(orient) } },
+                        selected = !isViewportAuto && config.orientation == orient,
+                        onClick = {
+                            onToggleMatchViewportRes(false)
+                            onUpdateConfig { it.withOrientation(orient) }
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (orient == DisplayOrientation.HORIZONTAL) {
@@ -1726,6 +1761,52 @@ internal fun StreamTuningCard(
                             },
                             modifier = Modifier.testTag("moonlight_vplus_abr")
                         )
+                    }
+                }
+
+                if (!config.mode.isPcRemote && config.mode != RemoteMode.REMOTE_CAM) {
+                    val dpiPresets = remember { listOf(0, 160, 200, 240, 320, 400) }
+                    val isNonPresetDpi = config.dpi > 0 && config.dpi !in dpiPresets
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        dpiPresets.forEach { presetDpi ->
+                            val selected = if (presetDpi == 0) config.dpi <= 0 else config.dpi == presetDpi
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onUpdateConfig { it.copy(dpi = presetDpi) } },
+                                label = {
+                                    Text(
+                                        text = if (presetDpi == 0) stringResource(R.string.custom_dpi_auto) else "${presetDpi}dpi",
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag(
+                                    if (presetDpi == 0) "pipeline_dpi_chip_auto" else "pipeline_dpi_chip_$presetDpi"
+                                )
+                            )
+                        }
+                        if (isNonPresetDpi) {
+                            FilterChip(
+                                selected = true,
+                                onClick = { showCustomDisplayPanel = true },
+                                label = {
+                                    Text(
+                                        text = "${config.dpi}dpi",
+                                        style = MonoTextStyle,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("pipeline_dpi_chip_custom_active")
+                            )
+                        }
                     }
                 }
 

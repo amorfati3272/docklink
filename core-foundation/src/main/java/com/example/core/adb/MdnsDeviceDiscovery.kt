@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.NetworkInterface
 import kotlin.coroutines.resume
 
 /**
@@ -126,6 +127,93 @@ class MdnsDeviceDiscovery(context: Context) {
                 stopDiscovery()
             }
         }
+    }
+
+    /**
+     * Discovers this device's own Wireless Debugging connect port (`_adb-tls-connect._tcp.` or
+     * `_adb._tcp.`) by matching mDNS responses against every local network interface IP
+     * (IPv4, IPv6 without zone suffix, and loopback), mirroring Shizuku Next's local discovery.
+     */
+    suspend fun discoverLocalConnectPort(timeoutMs: Long = 3_500L): Int? {
+        if (nsdManager == null) return null
+        val localIps = resolveAllLocalAddresses()
+        fun matchesLocal(svc: DiscoveredAdbService): Boolean {
+            if (svc.isPairingService || svc.port !in 1..65535) return false
+            val normalized = svc.host.substringBefore('%').trim().lowercase()
+            return normalized in localIps || normalized == "127.0.0.1" || normalized == "::1" || normalized == "localhost"
+        }
+
+        _discoveredServices.value.firstOrNull { matchesLocal(it) && it.serviceType == SERVICE_ADB_TLS_CONNECT }?.let {
+            return it.port
+        }
+        _discoveredServices.value.firstOrNull(::matchesLocal)?.let {
+            return it.port
+        }
+
+        val wasAlreadyScanning = _isScanning.value
+        if (!wasAlreadyScanning) {
+            startDiscovery()
+        }
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                _discoveredServices.firstOrNull { list ->
+                    list.any(::matchesLocal)
+                }?.let { list ->
+                    list.firstOrNull { matchesLocal(it) && it.serviceType == SERVICE_ADB_TLS_CONNECT }?.port
+                        ?: list.firstOrNull(::matchesLocal)?.port
+                }
+            }
+        } finally {
+            if (!wasAlreadyScanning) {
+                stopDiscovery()
+            }
+        }
+    }
+
+    /**
+     * Discovers this device's active Wireless Debugging pairing service (`_adb-tls-pairing._tcp.`).
+     */
+    suspend fun discoverLocalPairingPort(timeoutMs: Long = 3_500L): Int? {
+        if (nsdManager == null) return null
+        val localIps = resolveAllLocalAddresses()
+        fun matchesLocalPairing(svc: DiscoveredAdbService): Boolean {
+            if (!svc.isPairingService || svc.port !in 1..65535) return false
+            val normalized = svc.host.substringBefore('%').trim().lowercase()
+            return normalized in localIps || normalized == "127.0.0.1" || normalized == "::1" || normalized == "localhost"
+        }
+
+        _discoveredServices.value.firstOrNull(::matchesLocalPairing)?.let { return it.port }
+        val wasAlreadyScanning = _isScanning.value
+        if (!wasAlreadyScanning) {
+            startDiscovery()
+        }
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                _discoveredServices.firstOrNull { list -> list.any(::matchesLocalPairing) }
+                    ?.firstOrNull(::matchesLocalPairing)?.port
+            }
+        } finally {
+            if (!wasAlreadyScanning) {
+                stopDiscovery()
+            }
+        }
+    }
+
+    private fun resolveAllLocalAddresses(): Set<String> {
+        val result = mutableSetOf("127.0.0.1", "::1", "localhost")
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!runCatching { iface.isUp }.getOrDefault(false)) continue
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val raw = addrs.nextElement().hostAddress ?: continue
+                    result += raw.substringBefore('%').trim().lowercase()
+                }
+            }
+        }
+        return result
     }
 
     @Suppress("DEPRECATION")

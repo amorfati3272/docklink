@@ -152,21 +152,13 @@ fun LinkDisplaySection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Brightness & Screen Power
-        var isDraggingBrightness by remember { mutableStateOf(false) }
-        var localBright by remember { mutableFloatStateOf(state.brightness.toFloat()) }
-        androidx.compose.runtime.LaunchedEffect(state.brightness, isDraggingBrightness) {
-            if (!isDraggingBrightness) {
-                localBright = state.brightness.toFloat()
-            }
-        }
-        val pct = ((localBright / 255f) * 100f).roundToInt().coerceIn(0, 100)
+        // 1. Screen Power (brightness removed from Display screen; remains in Quick Tools)
         CollapsibleLinkCard(
-            title = stringResource(R.string.link_brightness_power),
-            icon = Icons.Filled.BrightnessHigh,
-            testTag = "link_card_brightness_power",
+            title = stringResource(R.string.link_screen_awake_badge).let { "Screen Power" },
+            icon = Icons.Filled.PowerSettingsNew,
+            testTag = "link_card_screen_power",
             initiallyExpanded = true,
-            collapsedSummary = "$pct% • ${if (state.autoBrightness) stringResource(R.string.label_auto) else stringResource(R.string.label_manual)}",
+            collapsedSummary = if (state.keepScreenAwake) stringResource(R.string.link_keep_awake) else null,
             trailing = {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -184,108 +176,50 @@ fun LinkDisplaySection(
                 }
             }
         ) {
-            if (showWriteSettingsHint) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                if (showWriteSettingsHint) {
+                    AssistChip(
+                        onClick = onOpenWriteSettings,
+                        label = {
+                            Text(
+                                text = "Allow Modify System Settings",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("link_display_write_settings_chip")
+                    )
+                }
+                SettingToggleChip(
+                    label = stringResource(R.string.link_keep_awake),
+                    selected = state.keepScreenAwake,
+                    onToggle = onSetKeepScreenAwake,
+                    testTag = "link_keep_awake_switch"
+                )
                 AssistChip(
-                    onClick = onOpenWriteSettings,
-                    label = {
-                        Text(
-                            text = "Allow Modify System Settings",
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_display_write_settings_chip")
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(stringResource(R.string.link_brightness_label), style = MaterialTheme.typography.bodyMedium)
-                Text("$pct%", style = MonoTextStyle, color = MaterialTheme.colorScheme.primary)
-            }
-            Slider(
-                value = localBright,
-                onValueChange = {
-                    isDraggingBrightness = true
-                    localBright = it
-                },
-                onValueChangeFinished = {
-                    isDraggingBrightness = false
-                    onSetBrightness(localBright.roundToInt())
-                },
-                valueRange = 1f..255f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("link_brightness_slider")
-            )
-
-            SettingToggleChipFlow(
-                items = listOf(
-                    ToggleChipSpec(
-                        label = stringResource(R.string.link_auto_brightness),
-                        selected = state.autoBrightness,
-                        onToggle = onSetAutoBrightness,
-                        testTag = "link_auto_brightness_switch",
-                        icon = Icons.Filled.BrightnessAuto
-                    ),
-                    ToggleChipSpec(
-                        label = stringResource(R.string.link_keep_awake),
-                        selected = state.keepScreenAwake,
-                        onToggle = onSetKeepScreenAwake,
-                        testTag = "link_keep_awake_switch"
-                    )
-                )
-            )
-
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilledTonalButton(
                     onClick = { onSetScreenAwake(true) },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("link_screen_wake_btn")
-                ) {
-                    Icon(Icons.Filled.WbSunny, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.link_wake_screen),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
+                    leadingIcon = {
+                        Icon(Icons.Filled.WbSunny, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text(stringResource(R.string.link_wake_screen), maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_screen_wake_btn")
+                )
+                AssistChip(
                     onClick = { onSetScreenAwake(false) },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("link_screen_sleep_btn")
-                ) {
-                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.link_sleep_screen),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    leadingIcon = {
+                        Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text(stringResource(R.string.link_sleep_screen), maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_screen_sleep_btn")
+                )
             }
         }
 
-        // 2. Screen Timeout & Orientation
+        // 2. Screen Timeout & Orientation (sleek native 32dp chips)
         val timeoutLabel = TIMEOUT_OPTIONS.firstOrNull { it.first == state.screenTimeoutMs }?.second
             ?: "${(state.screenTimeoutMs / 1000L).coerceAtLeast(0L)}s"
         CollapsibleLinkCard(
@@ -300,24 +234,28 @@ fun LinkDisplaySection(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 TIMEOUT_OPTIONS.forEach { (ms, label) ->
                     FilterChip(
                         selected = state.screenTimeoutMs == ms,
                         onClick = { onSetScreenTimeout(ms) },
-                        label = { Text(label, maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_timeout_$label")
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("link_timeout_$label")
                     )
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -334,10 +272,9 @@ fun LinkDisplaySection(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            Spacer(Modifier.height(4.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 FilterChip(
                     selected = state.autoRotation,
@@ -349,15 +286,20 @@ fun LinkDisplaySection(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text(stringResource(R.string.label_auto), maxLines = 1, softWrap = false) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.label_auto),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
                     ),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_auto_rotation_switch")
+                    modifier = Modifier.testTag("link_auto_rotation_switch")
                 )
                 FilterChip(
                     selected = false,
@@ -365,10 +307,15 @@ fun LinkDisplaySection(
                         val nextRot = (state.forcedOrientation.rotationValue + 3) % 4
                         onSetForcedOrientation(ForcedOrientation.fromInt(nextRot))
                     },
-                    label = { Text("-90°", maxLines = 1, softWrap = false) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_orient_minus_90")
+                    label = {
+                        Text(
+                            text = "-90°",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("link_orient_minus_90")
                 )
                 FilterChip(
                     selected = false,
@@ -376,31 +323,46 @@ fun LinkDisplaySection(
                         val nextRot = (state.forcedOrientation.rotationValue + 1) % 4
                         onSetForcedOrientation(ForcedOrientation.fromInt(nextRot))
                     },
-                    label = { Text("+90°", maxLines = 1, softWrap = false) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_orient_plus_90")
+                    label = {
+                        Text(
+                            text = "+90°",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("link_orient_plus_90")
                 )
                 FilterChip(
                     selected = !state.autoRotation && state.forcedOrientation == ForcedOrientation.REVERSE_PORTRAIT,
                     onClick = { onSetForcedOrientation(ForcedOrientation.REVERSE_PORTRAIT) },
-                    label = { Text("Flip", maxLines = 1, softWrap = false) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_orient_flip")
+                    label = {
+                        Text(
+                            text = "Flip",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("link_orient_flip")
                 )
                 FilterChip(
                     selected = !state.autoRotation && state.forcedOrientation == ForcedOrientation.PORTRAIT,
                     onClick = { onSetForcedOrientation(ForcedOrientation.PORTRAIT) },
-                    label = { Text("Reset", maxLines = 1, softWrap = false) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_orient_reset")
+                    label = {
+                        Text(
+                            text = "Reset",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    modifier = Modifier.testTag("link_orient_reset")
                 )
             }
         }
 
-        // 3. Appearance & Eye Comfort (Dark Mode, Night Light, Extra Dim, AOD)
+        // 3. Appearance & Eye Comfort (sleek native 32dp chips)
         val appearanceSummary = buildList {
             add(state.darkMode.label)
             if (state.nightLightEnabled) add("Night Light")
@@ -419,24 +381,28 @@ fun LinkDisplaySection(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(4.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 DarkModeState.entries.forEach { mode ->
                     FilterChip(
                         selected = state.darkMode == mode,
                         onClick = { onSetDarkMode(mode) },
-                        label = { Text(mode.label, maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_dark_mode_${mode.cmdArg}")
+                        label = {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("link_dark_mode_${mode.cmdArg}")
                     )
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             SettingToggleChipFlow(
                 items = buildList {
                     add(
@@ -485,7 +451,7 @@ fun LinkDisplaySection(
             }
         }
 
-        // 4. Resolution, Density & Refresh Rate (collapsed by default)
+        // Resolution, Density & Refresh Rate (collapsed by default)
         val geometrySummary = buildList {
             if (state.effectiveResolution.isNotBlank()) add(state.effectiveResolution)
             if (state.effectiveDensity > 0) add("${state.effectiveDensity}dpi")
@@ -532,24 +498,20 @@ fun LinkDisplaySection(
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 FilterChip(
                     selected = state.overrideResolution == null,
                     onClick = { onSetResolution(null) },
-                    label = { Text(stringResource(R.string.action_reset), maxLines = 1, softWrap = false) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_res_reset")
+                    label = { Text(stringResource(R.string.action_reset), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_res_reset")
                 )
                 resolutionPresets.forEach { preset ->
                     FilterChip(
                         selected = state.overrideResolution == preset.resolution,
                         onClick = { onSetResolution(preset.resolution) },
-                        label = { Text("${preset.label} · ${preset.resolution}", maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_res_${preset.resolution}")
+                        label = { Text("${preset.label} · ${preset.resolution}", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("link_res_${preset.resolution}")
                     )
                 }
             }
@@ -598,22 +560,19 @@ fun LinkDisplaySection(
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 FilterChip(
                     selected = state.overrideDensity == null,
                     onClick = { onSetDensity(null) },
-                    label = { Text(stringResource(R.string.action_reset), maxLines = 1, softWrap = false) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_dpi_reset")
+                    label = { Text(stringResource(R.string.action_reset), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_dpi_reset")
                 )
                 DENSITY_PRESETS.forEach { dpi ->
                     FilterChip(
                         selected = state.overrideDensity == dpi,
                         onClick = { onSetDensity(dpi) },
-                        label = { Text("${dpi}dpi", maxLines = 1, softWrap = false) },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        label = { Text("${dpi}dpi", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) }
                     )
                 }
             }
@@ -652,24 +611,20 @@ fun LinkDisplaySection(
             val rates = (state.supportedRefreshRatesHz + listOf(60, 90, 120)).distinct().sorted()
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 FilterChip(
                     selected = state.peakRefreshRateHz <= 0f,
                     onClick = { onSetRefreshRate(null) },
-                    label = { Text(stringResource(R.string.label_auto), maxLines = 1, softWrap = false) },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("link_hz_auto")
+                    label = { Text(stringResource(R.string.label_auto), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("link_hz_auto")
                 )
                 rates.forEach { hz ->
                     FilterChip(
                         selected = state.peakRefreshRateHz.roundToInt() == hz,
                         onClick = { onSetRefreshRate(hz) },
-                        label = { Text("${hz}Hz", maxLines = 1, softWrap = false) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("link_hz_$hz")
+                        label = { Text("${hz}Hz", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("link_hz_$hz")
                     )
                 }
             }

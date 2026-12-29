@@ -179,12 +179,27 @@ fun VirtualControllerPanel(
         LocalGamepadStyle provides gamepadStyle,
         LocalGyroDrivenStickLabel provides gyroDrivenStick
     ) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .alpha(safeOpacity)
+            .testTag(if (isStreamMidPanel) "virtual_controller_stream_mid_panel" else "virtual_controller_pinned_panel")
+    ) {
+        val totalPanelH = maxHeight
+        val dynamicRowVisualH = when {
+            totalPanelH >= 520.dp -> 44.dp
+            totalPanelH >= 420.dp -> 40.dp
+            else -> (32.dp + ((totalPanelH - 280.dp) * 0.057f)).coerceIn(32.dp, 40.dp)
+        }
+        val dynamicRowTouchH = if (totalPanelH < 360.dp) 42.dp else 48.dp
+        val outerGap = when {
+            totalPanelH < 340.dp -> 0.dp
+            isStreamMidPanel -> 2.dp
+            else -> 6.dp
+        }
         Column(
-            modifier = modifier
-                .fillMaxSize()
-                .alpha(safeOpacity)
-                .testTag(if (isStreamMidPanel) "virtual_controller_stream_mid_panel" else "virtual_controller_pinned_panel"),
-            verticalArrangement = Arrangement.spacedBy(if (isStreamMidPanel) 4.dp else 8.dp)
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(outerGap)
         ) {
             // 1. Pinned Top Toolbar (swaps to Edit Layout bar while repositioning)
             if (editLayoutMode && !isSpecialistStage) {
@@ -296,32 +311,6 @@ fun VirtualControllerPanel(
                                 Icon(
                                     imageVector = if (styleDrawerExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                                     contentDescription = if (styleDrawerExpanded) "Collapse controller style menu" else "Expand controller style menu",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        // Icon-only tap-to-change style cycle button right next to the dropdown
-                        Surface(
-                            onClick = {
-                                styleDrawerExpanded = false
-                                onCycleStyle()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .widthIn(min = 48.dp)
-                                .heightIn(min = 48.dp)
-                                .testTag("gamepad_style_toggle_chip")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.SwapHoriz,
-                                    contentDescription = stringResource(R.string.gamepad_switch_style_cd),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -484,10 +473,11 @@ fun VirtualControllerPanel(
                         accent = MaterialTheme.colorScheme.primary,
                         cornerRadiusDp = 24,
                         hapticsEnabled = hapticsEnabled,
+                        visualHeight = dynamicRowVisualH,
                         onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_SELECT, 109, p) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(dynamicRowTouchH)
                             .testTag("gamepad_btn_select")
                     )
                     HoldablePadButton(
@@ -497,10 +487,11 @@ fun VirtualControllerPanel(
                         accent = MaterialTheme.colorScheme.secondary,
                         cornerRadiusDp = 24,
                         hapticsEnabled = hapticsEnabled,
+                        visualHeight = dynamicRowVisualH,
                         onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_HOME, 3, p) },
                         modifier = Modifier
                             .weight(1.15f)
-                            .height(48.dp)
+                            .height(dynamicRowTouchH)
                             .testTag("gamepad_btn_home")
                     )
                     HoldablePadButton(
@@ -509,10 +500,11 @@ fun VirtualControllerPanel(
                         accent = MaterialTheme.colorScheme.primary,
                         cornerRadiusDp = 24,
                         hapticsEnabled = hapticsEnabled,
+                        visualHeight = dynamicRowVisualH,
                         onPressChanged = { p -> gamepadState.setButton(BluetoothHidController.GAMEPAD_BTN_START, 108, p) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(dynamicRowTouchH)
                             .testTag("gamepad_btn_start")
                     )
                 }
@@ -611,17 +603,22 @@ fun VirtualControllerPanel(
                                 val stageMaxWidth = maxWidth
                                 val stageMaxHeight = maxHeight
                                 val compactHeight = maxHeight < 460.dp || (showTouchpad && maxHeight < 520.dp)
-                                val dpadSize = (48.dp * safeScale).coerceAtLeast(48.dp)
-                                val abxySize = ((if (compactHeight) 48.dp else 50.dp) * safeScale).coerceAtLeast(48.dp)
+                                val touchpadBudget = if (showTouchpad) (if (maxHeight < 360.dp) 48.dp else 68.dp) else 0.dp
+                                val remainingBodyH = (maxHeight - dynamicRowTouchH - touchpadBudget - 8.dp).coerceAtLeast(140.dp)
+                                val tightScale = (remainingBodyH / 290.dp).coerceIn(0.76f, 1.0f)
+                                val dpadSize = ((48.dp * safeScale) * tightScale).coerceIn(36.dp, 54.dp)
+                                val abxySize = (((if (compactHeight) 48.dp else 50.dp) * safeScale) * tightScale).coerceIn(36.dp, 54.dp)
                                 val baseStick = when {
+                                    remainingBodyH < 210.dp -> 68.dp
+                                    remainingBodyH < 260.dp -> 78.dp
                                     showTouchpad && maxHeight < 460.dp -> 82.dp
-                                    maxHeight < 360.dp -> 86.dp
+                                    maxHeight < 360.dp -> 84.dp
                                     maxHeight < 440.dp -> 96.dp
                                     else -> 112.dp
                                 }
-                                val rawStickSize = (baseStick * safeScale).coerceIn(78.dp, 144.dp)
+                                val rawStickSize = (baseStick * safeScale).coerceIn(62.dp, 144.dp)
                                 val stickSize = if (useAsymmetricLayout && showL3R3) {
-                                    val maxSideBySideStick = (maxWidth - abxySize * 2.55f - 64.dp).coerceAtLeast(78.dp)
+                                    val maxSideBySideStick = (maxWidth - abxySize * 2.55f - 64.dp).coerceAtLeast(62.dp)
                                     rawStickSize.coerceAtMost(maxSideBySideStick)
                                 } else {
                                     rawStickSize
@@ -676,6 +673,8 @@ fun VirtualControllerPanel(
                                             gamepadStyle = gamepadStyle,
                                             effectiveAnalogTriggers = effectiveAnalogTriggers,
                                             hapticsEnabled = hapticsEnabled,
+                                            buttonHeight = dynamicRowTouchH,
+                                            visualHeight = dynamicRowVisualH,
                                             triggerWeight = 1.55f,
                                             bumperWeight = 0.75f,
                                             testTagPrefix = "gamepad",
@@ -687,6 +686,8 @@ fun VirtualControllerPanel(
                                             gamepadStyle = gamepadStyle,
                                             effectiveAnalogTriggers = effectiveAnalogTriggers,
                                             hapticsEnabled = hapticsEnabled,
+                                            buttonHeight = dynamicRowTouchH,
+                                            visualHeight = dynamicRowVisualH,
                                             triggerWeight = 1.55f,
                                             bumperWeight = 0.75f,
                                             testTagPrefix = "gamepad",
@@ -1181,5 +1182,6 @@ fun VirtualControllerPanel(
             }
 
         }
+    }
     }
 }

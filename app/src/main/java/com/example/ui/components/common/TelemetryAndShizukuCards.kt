@@ -246,6 +246,7 @@ fun ShizukuStatusCard(
     onRefresh: () -> Unit,
     onPairEmbeddedLocalAdb: (pairingPort: Int, pairingCode: String) -> Unit = { _, _ -> },
     onConnectEmbeddedLocalAdb: (connectPort: Int) -> Unit = {},
+    onAutoConnectEmbeddedLocalAdb: (() -> Unit)? = null,
     onDisconnectEmbeddedLocalAdb: () -> Unit = {},
     installStatus: String? = null,
     isInstallingApk: Boolean = false,
@@ -338,6 +339,29 @@ fun ShizukuStatusCard(
                 Text("Disconnect Local ADB (${status.embeddedAdbEndpoint})", fontWeight = FontWeight.Bold)
             }
         } else {
+            if (onAutoConnectEmbeddedLocalAdb != null) {
+                DockCompactPrimaryButton(
+                    onClick = onAutoConnectEmbeddedLocalAdb,
+                    enabled = !status.embeddedAdbBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("embedded_shizuku_auto_connect_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (status.embeddedAdbBusy) "Finding Port…" else "Auto-Connect Local ADB",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -352,7 +376,7 @@ fun ShizukuStatusCard(
                         .weight(1f)
                         .testTag("embedded_shizuku_port_input")
                 )
-                DockCompactPrimaryButton(
+                DockCompactOutlinedButton(
                     onClick = {
                         val port = connectPortText.toIntOrNull() ?: 5555
                         onConnectEmbeddedLocalAdb(port)
@@ -360,7 +384,7 @@ fun ShizukuStatusCard(
                     enabled = !status.embeddedAdbBusy,
                     modifier = Modifier.testTag("embedded_shizuku_connect_button")
                 ) {
-                    Text(if (status.embeddedAdbBusy) "Connecting…" else "Connect", fontWeight = FontWeight.Bold)
+                    Text(if (status.embeddedAdbBusy) "…" else "Connect", fontWeight = FontWeight.Bold)
                 }
             }
 

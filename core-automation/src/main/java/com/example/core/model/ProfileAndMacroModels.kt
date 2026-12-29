@@ -282,11 +282,14 @@ object StreamModeDefaults {
             )
             .copy(
                 mode = mode,
-                dpi = 240,
+                dpi = 0,
                 maxFps = 60,
                 bitrateMbps = 12f,
                 turnScreenOff = true,
-                stayAwake = true
+                stayAwake = true,
+                vdDesktopMode = false,
+                vdSingleAppMode = false,
+                launchAppPackage = ""
             )
         RemoteMode.MIRROR -> base
             .withDisplayGeometry(

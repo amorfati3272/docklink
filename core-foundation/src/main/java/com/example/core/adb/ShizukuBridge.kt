@@ -207,6 +207,10 @@ class ShizukuBridge(
         refreshStatus()
     }
 
+    fun setEmbeddedAdbBusy(busy: Boolean, error: String? = null) {
+        _status.update { it.copy(embeddedAdbBusy = busy, lastError = error) }
+    }
+
     /**
      * Runs a privileged local shell command via External Shizuku (if ready) or DockLink's
      * Embedded Local ADB bridge (`127.0.0.1`).

@@ -310,6 +310,7 @@ fun HubScreen(
     onRefreshShizukuStatus: () -> Unit = {},
     onPairEmbeddedLocalAdb: (Int, String) -> Unit = { _, _ -> },
     onConnectEmbeddedLocalAdb: (Int) -> Unit = {},
+    onAutoConnectEmbeddedLocalAdb: () -> Unit = {},
     onDisconnectEmbeddedLocalAdb: () -> Unit = {},
     onRunLocalAdbShell: suspend (String) -> Result<String> = {
         Result.failure(IllegalStateException("Local ADB bridge unavailable"))
@@ -1565,6 +1566,7 @@ fun HubScreen(
                         onRefresh = onRefreshShizukuStatus,
                         onPairEmbeddedLocalAdb = onPairEmbeddedLocalAdb,
                         onConnectEmbeddedLocalAdb = onConnectEmbeddedLocalAdb,
+                        onAutoConnectEmbeddedLocalAdb = onAutoConnectEmbeddedLocalAdb,
                         onDisconnectEmbeddedLocalAdb = onDisconnectEmbeddedLocalAdb,
                         installStatus = shizukuApkInstallStatus,
                         isInstallingApk = isInstallingShizukuApk,

@@ -42,6 +42,7 @@ import com.example.core.model.AudioSourceType
 import com.example.core.model.RemoteMode
 import com.example.core.model.StreamConfig
 import com.example.core.moonlight.MoonlightHostRoute
+import com.example.data.local.TargetDeviceEntity
 import com.example.ui.components.common.HeaderActionGrid
 import com.example.ui.components.common.HeaderActionItem
 import com.example.ui.components.common.HeaderDrawerCard
@@ -57,6 +58,7 @@ import com.example.ui.icons.filled.ExpandMore
 import com.example.ui.icons.filled.Fullscreen
 import com.example.ui.icons.filled.PhoneAndroid
 import com.example.ui.icons.filled.PowerSettingsNew
+import com.example.ui.icons.filled.StayCurrentPortrait
 import com.example.ui.icons.filled.Stop
 import com.example.ui.theme.MonoTextStyle
 
@@ -67,7 +69,8 @@ enum class StreamTransportFamily(
 ) {
     ALL("All Transports", "ALL", R.string.stream_family_all),
     SCRCPY("Screen Copy", "SCRCPY", R.string.stream_family_scrcpy),
-    REMOTE_DESKTOP("Remote Desktop", "RD", R.string.stream_family_rd)
+    REMOTE_DESKTOP("Remote Desktop", "RD", R.string.stream_family_rd),
+    THIS_DEVICE("This Device", "LOCAL", R.string.stream_family_local)
 }
 
 /**
@@ -100,18 +103,29 @@ fun StreamTransportHeader(
     onWakeHost: (() -> Unit)? = null,
     onCopyCommand: (() -> Unit)? = null,
     liveSnapshotText: String? = null,
+    savedDevices: List<TargetDeviceEntity> = emptyList(),
+    selectedDeviceId: Long? = null,
+    connectedEndpoint: String? = null,
+    embeddedLocalAdbEndpoint: String = "",
+    onSelectDevice: (TargetDeviceEntity) -> Unit = {},
+    onSelectLocalAdbDevice: (() -> Unit)? = null,
+    onDisconnectDevice: (() -> Unit)? = null,
+    videoStretchMode: com.example.core.moonlight.MoonlightVideoStretchMode = com.example.core.moonlight.MoonlightVideoStretchMode.FIT,
+    onSelectVideoStretchMode: ((com.example.core.moonlight.MoonlightVideoStretchMode) -> Unit)? = null,
     isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var drawerExpanded by rememberSaveable { mutableStateOf(false) }
     val isRdFamily = activeFamily == StreamTransportFamily.REMOTE_DESKTOP
     val isAllFamily = activeFamily == StreamTransportFamily.ALL
+    val isLocalFamily = activeFamily == StreamTransportFamily.THIS_DEVICE
     val isRdEffective = isRdFamily || (isAllFamily && activeMode.isPcRemote)
     val isMoonlight = activeMode == RemoteMode.MOONLIGHT
     val dotColor = when {
         isStreaming && isRdEffective -> MaterialTheme.colorScheme.tertiary
         isStreaming -> MaterialTheme.colorScheme.secondary
         isRdFamily -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)
+        isLocalFamily -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
         isAllFamily -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.75f)
         else -> MaterialTheme.colorScheme.outline
     }
@@ -211,9 +225,10 @@ fun StreamTransportHeader(
                 icon = when (activeFamily) {
                     StreamTransportFamily.SCRCPY -> Icons.Filled.PhoneAndroid
                     StreamTransportFamily.REMOTE_DESKTOP -> Icons.Filled.DesktopWindows
+                    StreamTransportFamily.THIS_DEVICE -> Icons.Filled.StayCurrentPortrait
                     StreamTransportFamily.ALL -> Icons.Filled.Devices
                 },
-                contentDescription = "Cycle Screen Copy, Remote Desktop, or All Transports",
+                contentDescription = "Cycle Screen Copy, Remote Desktop, This Device, or All Transports",
                 onClick = onCycleFamily,
                 testTag = "stream_transport_cycle_btn"
             )
@@ -224,7 +239,7 @@ fun StreamTransportHeader(
             enter = DockMotion.panelEnter,
             exit = DockMotion.panelExit
         ) {
-            HeaderDrawerCard(maxHeight = 380.dp) {
+            HeaderDrawerCard(maxHeight = 440.dp) {
                 // Zone 1: Full-width segmented Transport selector (zero clipping)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HeaderDrawerSectionLabel(text = stringResource(R.string.stream_drawer_transport_header))
@@ -259,9 +274,86 @@ fun StreamTransportHeader(
                                     onSelectFamily(StreamTransportFamily.REMOTE_DESKTOP)
                                     drawerExpanded = false
                                 }
+                            ),
+                            HeaderSegmentItem(
+                                label = stringResource(R.string.stream_family_local_short),
+                                icon = Icons.Filled.StayCurrentPortrait,
+                                selected = activeFamily == StreamTransportFamily.THIS_DEVICE,
+                                testTag = "stream_family_chip_local",
+                                onClick = {
+                                    onSelectFamily(StreamTransportFamily.THIS_DEVICE)
+                                    drawerExpanded = false
+                                }
                             )
                         )
                     )
+                }
+
+                // Zone 1.5: Device selector (split between Local ADB / This Device and remote scrcpy targets)
+                if (savedDevices.isNotEmpty() || onSelectLocalAdbDevice != null || embeddedLocalAdbEndpoint.isNotBlank()) {
+                    val connectedDotColor = MaterialTheme.colorScheme.secondary
+                    val showLocalAdbItem = onSelectLocalAdbDevice != null &&
+                        (activeFamily == StreamTransportFamily.THIS_DEVICE || activeFamily == StreamTransportFamily.ALL)
+                    val showRemoteDevices = activeFamily != StreamTransportFamily.THIS_DEVICE
+                    val deviceItems = buildList {
+                        if (showLocalAdbItem) {
+                            val isLocalConnected = embeddedLocalAdbEndpoint.isNotBlank() &&
+                                (connectedEndpoint.isNullOrBlank() || connectedEndpoint.equals(embeddedLocalAdbEndpoint, ignoreCase = true))
+                            val isLocalSelected = activeFamily == StreamTransportFamily.THIS_DEVICE ||
+                                isLocalConnected ||
+                                (!connectedEndpoint.isNullOrBlank() && connectedEndpoint.startsWith("127.0.0.1"))
+                            add(
+                                HeaderActionItem(
+                                    label = stringResource(R.string.stream_drawer_device_local_adb),
+                                    subtitle = embeddedLocalAdbEndpoint.ifBlank { "127.0.0.1 · Local Dock" },
+                                    icon = Icons.Filled.PhoneAndroid,
+                                    selected = isLocalSelected,
+                                    statusDotColor = if (isLocalConnected || isLocalSelected) connectedDotColor else null,
+                                    testTag = "stream_drawer_device_local_adb",
+                                    onClick = {
+                                        drawerExpanded = false
+                                        if (activeFamily != StreamTransportFamily.THIS_DEVICE) {
+                                            onSelectFamily(StreamTransportFamily.THIS_DEVICE)
+                                        } else {
+                                            onSelectLocalAdbDevice?.invoke()
+                                        }
+                                    }
+                                )
+                            )
+                        }
+                        if (showRemoteDevices) {
+                            savedDevices.filterNot {
+                                val h = it.host.trim().lowercase()
+                                h == "127.0.0.1" || h == "localhost" || h == "::1"
+                            }.forEach { dev ->
+                                val ep = "${dev.host}:${dev.adbPort}"
+                                val isConnected = ep.equals(connectedEndpoint, ignoreCase = true)
+                                val isSelected = isConnected ||
+                                    (connectedEndpoint.isNullOrBlank() && selectedDeviceId == dev.id)
+                                add(
+                                    HeaderActionItem(
+                                        label = dev.name.ifBlank { dev.host },
+                                        subtitle = ep,
+                                        icon = Icons.Filled.Devices,
+                                        selected = isSelected,
+                                        statusDotColor = if (isConnected) connectedDotColor else null,
+                                        testTag = "stream_drawer_device_${dev.id}",
+                                        onClick = {
+                                            drawerExpanded = false
+                                            onSelectDevice(dev)
+                                        }
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (deviceItems.isNotEmpty()) {
+                        HeaderDrawerDivider()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HeaderDrawerSectionLabel(text = stringResource(R.string.stream_drawer_device_header))
+                            HeaderActionGrid(items = deviceItems, columns = 2)
+                        }
+                    }
                 }
 
                 // Zone 2: Context row (Route for Moonlight, Audio for Mic/Audio, Live snapshot when active)
@@ -294,6 +386,41 @@ fun StreamTransportHeader(
                                     selected = activeHostRoute == MoonlightHostRoute.LAN,
                                     testTag = "stream_drawer_route_lan",
                                     onClick = { onSelectHostRoute(MoonlightHostRoute.LAN) }
+                                )
+                            )
+                        )
+                    }
+                }
+
+                if (activeMode != RemoteMode.MIC_AUDIO && onSelectVideoStretchMode != null) {
+                    HeaderDrawerDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HeaderDrawerSectionLabel(text = "Viewport Scaling")
+                        HeaderSegmentedRow(
+                            items = listOf(
+                                HeaderSegmentItem(
+                                    label = stringResource(R.string.pipeline_stretch_fit),
+                                    selected = videoStretchMode == com.example.core.moonlight.MoonlightVideoStretchMode.FIT,
+                                    testTag = "stream_drawer_stretch_fit",
+                                    onClick = {
+                                        onSelectVideoStretchMode(com.example.core.moonlight.MoonlightVideoStretchMode.FIT)
+                                    }
+                                ),
+                                HeaderSegmentItem(
+                                    label = stringResource(R.string.pipeline_stretch_fill),
+                                    selected = videoStretchMode == com.example.core.moonlight.MoonlightVideoStretchMode.FILL,
+                                    testTag = "stream_drawer_stretch_fill",
+                                    onClick = {
+                                        onSelectVideoStretchMode(com.example.core.moonlight.MoonlightVideoStretchMode.FILL)
+                                    }
+                                ),
+                                HeaderSegmentItem(
+                                    label = stringResource(R.string.pipeline_stretch_stretch),
+                                    selected = videoStretchMode == com.example.core.moonlight.MoonlightVideoStretchMode.STRETCH,
+                                    testTag = "stream_drawer_stretch_stretch",
+                                    onClick = {
+                                        onSelectVideoStretchMode(com.example.core.moonlight.MoonlightVideoStretchMode.STRETCH)
+                                    }
                                 )
                             )
                         )
@@ -390,6 +517,19 @@ fun StreamTransportHeader(
                                 onClick = {
                                     drawerExpanded = false
                                     onCopyCommand()
+                                }
+                            )
+                        )
+                    }
+                    if (onDisconnectDevice != null && (!connectedEndpoint.isNullOrBlank() || isStreaming || selectedDeviceId != null || activeFamily == StreamTransportFamily.THIS_DEVICE)) {
+                        add(
+                            HeaderActionItem(
+                                label = "Unlink",
+                                icon = Icons.Filled.PowerSettingsNew,
+                                testTag = "stream_drawer_unlink_btn",
+                                onClick = {
+                                    drawerExpanded = false
+                                    onDisconnectDevice()
                                 }
                             )
                         )
